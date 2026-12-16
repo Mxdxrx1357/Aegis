@@ -47,6 +47,8 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "apps.accounts.apps.AccountsConfig",
+    "apps.workspaces.apps.WorkspacesConfig",
     "apps.markets.apps.MarketsConfig",
 ]
 
@@ -106,6 +108,8 @@ else:
 
 # --- Authentication -----------------------------------------------------------
 
+AUTH_USER_MODEL = "accounts.User"
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -144,4 +148,10 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
+    # Rates for views that set throttle_classes. Used by the auth endpoints.
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_login_ip": "10/min",
+        "auth_login_email": "5/min",
+        "auth_signup": "10/hour",
+    },
 }

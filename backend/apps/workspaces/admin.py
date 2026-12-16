@@ -1,0 +1,40 @@
+from django.contrib import admin
+
+from .models import AuditLog, Membership, Workspace
+
+
+class MembershipInline(admin.TabularInline):
+    model = Membership
+    extra = 0
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(Workspace)
+class WorkspaceAdmin(admin.ModelAdmin):
+    list_display = ("name", "slug", "created_by", "is_active", "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "slug")
+    readonly_fields = ("id", "created_at", "updated_at")
+    inlines = (MembershipInline,)
+
+
+@admin.register(Membership)
+class MembershipAdmin(admin.ModelAdmin):
+    list_display = ("workspace", "user", "role", "created_at")
+    list_filter = ("role",)
+    search_fields = ("workspace__name", "user__email")
+    list_select_related = ("workspace", "user")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(AuditLog)
+class AuditLogAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "workspace", "actor", "action", "target_type", "target_id")
+    list_filter = ("action",)
+    search_fields = ("action", "target_id", "actor__email")
+    list_select_related = ("workspace", "actor")
+    readonly_fields = ("created_at",)
+
+    def has_change_permission(self, request, obj=None):
+        # Audit rows are append-only.
+        return False

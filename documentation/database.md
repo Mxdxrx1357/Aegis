@@ -17,9 +17,9 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
 
 | Entity | Purpose | Scope | State |
 | --- | --- | --- | --- |
-| User | Authentication | global | Planned (milestone 3) |
-| Workspace | Tenant isolation | global | Planned (milestone 3) |
-| Membership | Workspace permissions | workspace | Planned (milestone 3) |
+| User | Authentication | global | Implemented (milestone 3) |
+| Workspace | Tenant isolation | global | Implemented (milestone 3) |
+| Membership | Workspace permissions | workspace | Implemented (milestone 3) |
 | Instrument | Tradable asset definitions | shared | Implemented |
 | Candle | Historical OHLCV data | shared | Implemented |
 | Strategy | Strategy metadata | workspace | Planned |
@@ -29,7 +29,7 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
 | PaperOrder | Simulated orders | workspace | Planned |
 | PaperFill | Simulated executions | workspace | Planned |
 | Portfolio | Portfolio composition | workspace | Planned |
-| AuditLog | Important user and system events | workspace | Planned |
+| AuditLog | Important user and system events | workspace | Implemented (milestone 3) |
 
 ## 3. Implemented: market data
 
@@ -76,7 +76,51 @@ The model blocks impossible bars. The ingestion pipeline must also handle:
 - corporate actions for equities,
 - exchange sessions and holidays.
 
-## 4. Storage growth plan
+## 4. Implemented: identity and tenancy
+
+### `User` (`accounts`)
+
+- Custom user model (`AUTH_USER_MODEL = "accounts.User"`), primary key UUID.
+- `email`: login identifier, `UNIQUE`, stored lowercase. A unique constraint
+  on `Lower("email")` makes uniqueness case-insensitive.
+- `full_name` (optional), `is_active`, `is_staff`, `is_superuser`,
+  `date_joined`, `created_at`, `updated_at`.
+- Password is hashed with Django's default hasher. No plain-text password is
+  stored.
+
+### `Workspace` (`workspaces`)
+
+- Primary key UUID. `name`, unique `slug` (max 63), `created_by` FK to User
+  (`PROTECT`), `is_active`, timestamps.
+- Check constraints `workspace_name_not_empty` and `workspace_slug_not_empty`.
+- Deleting the creator is blocked while the workspace exists.
+
+### `Membership` (`workspaces`)
+
+- Links `user` and `workspace` with a `role` (`owner`, `admin`, `member`,
+  `viewer`), default `member`.
+- `UNIQUE (workspace, user)` named `membership_unique_workspace_user`.
+- Check constraint `membership_valid_role` limits the role values.
+- Index on `(user, role)`.
+- Both foreign keys use `CASCADE`: deleting a workspace or a user removes the
+  membership.
+
+### `AuditLog` (`workspaces`)
+
+- Append-only. `workspace` FK (`CASCADE`), optional `actor` FK (`SET_NULL`),
+  `action`, `target_type`, `target_id`, JSON `metadata`, `created_at` (UTC).
+- Check constraint `audit_log_action_not_empty`.
+- Ordered newest first.
+
+### Rules in code
+
+- `apps.workspaces.services.create_workspace` creates the workspace and the
+  owner's `owner` membership in one transaction. It builds a unique slug from
+  the name when none is given.
+- `apps.workspaces.services.add_member` adds a user with a role and rejects
+  duplicate memberships and unknown roles.
+
+## 5. Storage growth plan
 
 Candles grow without bound. Start with ordinary PostgreSQL and:
 
@@ -86,7 +130,7 @@ Candles grow without bound. Start with ordinary PostgreSQL and:
 - evaluate partitioning by time (declarative partitioning) and TimescaleDB
   only after measuring real query and ingest performance.
 
-## 5. Money and quantity conventions
+## 6. Money and quantity conventions
 
 | Data | Type |
 | --- | --- |
@@ -98,7 +142,7 @@ Candles grow without bound. Start with ordinary PostgreSQL and:
 `float` is allowed inside numerical algorithms, but never for stored money,
 prices, quantities or order parameters.
 
-## 6. Migrations
+## 7. Migrations
 
 - One migration per logical change. Commit migrations with the code change.
 - Never edit an applied migration.
