@@ -65,14 +65,21 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
   timestamps, so admin and forms give friendly errors. The database constraint
   is the final authority.
 
-### Data-quality checks added with ingestion (milestone 4)
+### Data-quality checks in ingestion (milestone 4)
 
-The model blocks impossible bars. The ingestion pipeline must also handle:
+The model blocks impossible bars. `apps.markets.ingestion` also handles:
+
+- timestamp alignment to the timeframe grid (implemented: unaligned rows are
+  rejected),
+- timezone-aware UTC timestamps and `Decimal` values only (implemented),
+- duplicate deliveries (implemented: upsert on the unique key),
+- duplicate timestamps inside one batch (implemented: last row wins),
+- bad rows are reported with a reason and are not written (implemented).
+
+The following items still need work in provider adapters and scheduled jobs:
 
 - gaps and missing bars,
-- duplicate deliveries (upsert on the unique key),
 - stale or out-of-order feeds,
-- timestamp alignment to the timeframe grid,
 - corporate actions for equities,
 - exchange sessions and holidays.
 

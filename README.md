@@ -15,7 +15,7 @@ aegis/
 │   ├── apps/
 │   │   ├── accounts/        Authentication (milestone 3, models done)
 │   │   ├── workspaces/      Tenancy and permissions (milestone 3, models done)
-│   │   ├── markets/         Instruments and historical candles (milestone 4)
+│   │   ├── markets/         Instruments and historical candles (milestone 4, models, read API and ingestion done)
 │   │   ├── strategies/      Strategy metadata and versions (milestone 5)
 │   │   ├── backtesting/     Historical simulation (milestone 6)
 │   │   ├── paper_trading/   Virtual order execution (milestone 7)
@@ -76,9 +76,17 @@ login require an authenticated session.
 | GET | `/api/v1/auth/me/` | Current user |
 | GET | `/api/v1/workspaces/` | Workspaces of the current user |
 | POST | `/api/v1/workspaces/` | Create a workspace (caller becomes owner) |
+| GET | `/api/v1/instruments/` | List instruments. Filters: `market`, `exchange`, `search` |
+| GET | `/api/v1/instruments/{id}/` | One instrument |
+| GET | `/api/v1/instruments/{id}/candles/` | Historical candles. Query: `timeframe` (required), `start`, `end`, `limit` |
 
 Login is rate limited per IP address and per email address. Signup is rate
-limited per IP address. Rates are in `REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]`.
+limited per IP address. Candle reads are rate limited per user. Rates are in
+`REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]`.
+
+Market data is shared: any signed-in user can read instruments and candles.
+Ingestion is a service call (`apps.markets.ingestion.ingest_candles` or
+`ingest_from_adapter`) for now; it is not scheduled by Celery yet.
 
 ## Documentation
 
@@ -94,7 +102,7 @@ limited per IP address. Rates are in `REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]`.
 | 1 | Architecture and technical specification | Done |
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
-| 4 | Market instruments and data ingestion | In progress (models done) |
+| 4 | Market instruments and data ingestion | In progress (models, read API and ingestion service done) |
 | 5 | Mathematical strategy engine | Pending |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |
