@@ -153,5 +153,6 @@ REST_FRAMEWORK = {
         "auth_login_ip": "10/min",
         "auth_login_email": "5/min",
         "auth_signup": "10/hour",
+        "candle_read": "60/min",
     },
 }

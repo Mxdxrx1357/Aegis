@@ -1,0 +1,116 @@
+from django.utils.dateparse import parse_datetime
+from rest_framework import status
+from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
+
+from .models import Candle, Instrument
+from .selectors import DEFAULT_CANDLE_LIMIT, MAX_CANDLE_LIMIT, get_candles, list_instruments
+from .serializers import CandleSerializer, InstrumentSerializer
+
+
+class InstrumentListView(ListAPIView):
+    """List instruments. Shared market data: any signed-in user can read it."""
+
+    serializer_class = InstrumentSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        params = self.request.query_params
+        market = params.get("market")
+        if market is not None:
+            market = market.strip().upper()
+            if market not in Instrument.Market.values:
+                raise DRFValidationError(
+                    {
+                        "market": "Unknown market. Use one of: "
+                        f"{', '.join(Instrument.Market.values)}."
+                    }
+                )
+        return list_instruments(
+            market=market,
+            exchange=params.get("exchange"),
+            search=params.get("search"),
+        )
+
+
+class InstrumentDetailView(RetrieveAPIView):
+    """Return one instrument by its UUID."""
+
+    queryset = Instrument.objects.all()
+    serializer_class = InstrumentSerializer
+    permission_classes = [IsAuthenticated]
+
+
+class CandleListView(APIView):
+    """Return historical candles for one instrument.
+
+    Query parameters: ``timeframe`` (required), ``start`` and ``end`` (ISO 8601
+    with timezone offset), ``limit`` (default 500, maximum 1000). Candles are
+    returned oldest first.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "candle_read"
+
+    def get(self, request, pk):
+        try:
+            instrument = Instrument.objects.get(pk=pk)
+        except Instrument.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        params = request.query_params
+        timeframe = params.get("timeframe")
+        if not timeframe:
+            raise DRFValidationError({"timeframe": "This query parameter is required."})
+        if timeframe not in Candle.Timeframe.values:
+            raise DRFValidationError(
+                {
+                    "timeframe": "Unknown timeframe. Use one of: "
+                    f"{', '.join(Candle.Timeframe.values)}."
+                }
+            )
+
+        start = self._parse_datetime(params.get("start"), "start")
+        end = self._parse_datetime(params.get("end"), "end")
+        limit = self._parse_limit(params.get("limit"))
+
+        candles = get_candles(
+            instrument=instrument,
+            timeframe=timeframe,
+            start=start,
+            end=end,
+            limit=limit,
+        )
+        return Response(CandleSerializer(candles, many=True).data)
+
+    @staticmethod
+    def _parse_datetime(raw: str | None, field: str):
+        if raw is None or raw == "":
+            return None
+        value = parse_datetime(raw)
+        if value is None:
+            raise DRFValidationError(
+                {field: "Use an ISO 8601 datetime, for example 2025-01-01T12:00:00Z."}
+            )
+        if value.tzinfo is None:
+            raise DRFValidationError(
+                {field: "Datetime must include a timezone offset, for example Z or +00:00."}
+            )
+        return value
+
+    @staticmethod
+    def _parse_limit(raw: str | None) -> int:
+        if raw is None or raw == "":
+            return DEFAULT_CANDLE_LIMIT
+        try:
+            limit = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise DRFValidationError({"limit": "Limit must be a whole number."}) from exc
+        if limit < 1:
+            raise DRFValidationError({"limit": "Limit must be at least 1."})
+        return min(limit, MAX_CANDLE_LIMIT)
