@@ -1,0 +1,305 @@
+"""Market data ingestion.
+
+How it fits together
+--------------------
+- A ``MarketDataAdapter`` fetches candles from one source (a CSV file, an
+  exchange API, a vendor export) and returns ``CandleRecord`` rows. Adapters do
+  not touch the database.
+- ``ingest_candles`` validates rows, removes duplicates inside the batch and
+  writes the result with one bulk upsert on ``(instrument, timeframe,
+  timestamp)``. A repeated delivery updates the row; it does not fail.
+- Invalid rows are not written. Each one is reported in the result with a
+  reason, so callers can log or alert on it.
+
+All timestamps are timezone-aware UTC and mark the start of the bar.
+"""
+
+import csv
+import io
+from dataclasses import dataclass, field
+from datetime import datetime, timezone as dt_timezone
+from decimal import Decimal, InvalidOperation
+from typing import Iterable, Protocol
+
+from django.db import transaction
+
+from .models import Candle, Instrument
+
+# Timeframe to bar length. "1w" and "1mo" are not fixed lengths, so they have
+# their own alignment rules below.
+_FIXED_TIMEFRAME_SECONDS = {
+    Candle.Timeframe.M1: 60,
+    Candle.Timeframe.M5: 300,
+    Candle.Timeframe.M15: 900,
+    Candle.Timeframe.M30: 1800,
+    Candle.Timeframe.H1: 3600,
+    Candle.Timeframe.H4: 14400,
+    Candle.Timeframe.D1: 86400,
+}
+
+
+@dataclass(frozen=True)
+class CandleRecord:
+    """One candle row before validation and storage."""
+
+    timestamp: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal = Decimal("0")
+
+
+@dataclass(frozen=True)
+class RejectedRow:
+    """A row that failed validation. ``index`` is the position in the input."""
+
+    index: int
+    reason: str
+    timestamp: datetime | None = None
+
+
+@dataclass
+class IngestionResult:
+    inserted: int = 0
+    updated: int = 0
+    rejected: list[RejectedRow] = field(default_factory=list)
+
+    @property
+    def accepted(self) -> int:
+        return self.inserted + self.updated
+
+
+class MarketDataAdapter(Protocol):
+    """A source of candle data for one instrument and timeframe."""
+
+    def fetch_candles(
+        self,
+        *,
+        instrument: Instrument,
+        timeframe: str,
+        start: datetime,
+        end: datetime,
+    ) -> Iterable[CandleRecord]: ...
+
+
+def is_aligned(timestamp: datetime, timeframe: str) -> bool:
+    """Return True when ``timestamp`` sits on the bar grid of ``timeframe``.
+
+    - Minute and hour bars must start on a whole multiple of the bar length
+      from midnight UTC.
+    - Day bars must start at 00:00 UTC.
+    - Week bars must start on Monday 00:00 UTC.
+    - Month bars must start on day 1 at 00:00 UTC.
+    """
+    if timestamp.tzinfo is None:
+        return False
+    ts = timestamp.astimezone(dt_timezone.utc)
+    if ts.second != 0 or ts.microsecond != 0:
+        return False
+
+    seconds = _FIXED_TIMEFRAME_SECONDS.get(timeframe)
+    if seconds is not None:
+        midnight = ts.replace(hour=0, minute=0, second=0, microsecond=0)
+        return int((ts - midnight).total_seconds()) % seconds == 0
+
+    if timeframe == Candle.Timeframe.W1:
+        return ts.weekday() == 0 and ts.hour == 0 and ts.minute == 0
+    if timeframe == Candle.Timeframe.MN1:
+        return ts.day == 1 and ts.hour == 0 and ts.minute == 0
+    return False
+
+
+def validate_record(record: CandleRecord, timeframe: str) -> str | None:
+    """Return a reason string when ``record`` is invalid, else None."""
+    timestamp = record.timestamp
+    if not isinstance(timestamp, datetime):
+        return "timestamp is missing"
+    if timestamp.tzinfo is None:
+        return "timestamp must include a timezone"
+    if not is_aligned(timestamp, timeframe):
+        return f"timestamp is not aligned to the {timeframe} grid"
+
+    prices = {
+        "open": record.open,
+        "high": record.high,
+        "low": record.low,
+        "close": record.close,
+    }
+    for name, value in prices.items():
+        if not isinstance(value, Decimal):
+            return f"{name} must be a Decimal"
+        if value <= 0:
+            return f"{name} must be greater than zero"
+    if record.low > record.open or record.low > record.close or record.low > record.high:
+        return "low must not exceed open, close or high"
+    if record.high < record.open or record.high < record.close:
+        return "high must be at least open and close"
+
+    if not isinstance(record.volume, Decimal):
+        return "volume must be a Decimal"
+    if record.volume < 0:
+        return "volume cannot be negative"
+    return None
+
+
+def ingest_candles(
+    *,
+    instrument: Instrument,
+    timeframe: str,
+    records: Iterable[CandleRecord],
+) -> IngestionResult:
+    """Validate and upsert candles for one instrument and timeframe.
+
+    Rules:
+    - Rows are validated with ``validate_record``. Invalid rows go to
+      ``result.rejected`` and are not written.
+    - If the same timestamp appears more than once in the batch, the last row
+      wins.
+    - A row that matches an existing ``(instrument, timeframe, timestamp)``
+      updates the existing row instead of inserting a new one.
+    """
+    if timeframe not in Candle.Timeframe.values:
+        raise ValueError(f"Unknown timeframe: {timeframe!r}")
+
+    result = IngestionResult()
+    unique: dict[datetime, CandleRecord] = {}
+
+    for index, record in enumerate(records):
+        reason = validate_record(record, timeframe)
+        if reason is not None:
+            ts = record.timestamp if isinstance(record.timestamp, datetime) else None
+            result.rejected.append(RejectedRow(index=index, reason=reason, timestamp=ts))
+            continue
+        timestamp = record.timestamp.astimezone(dt_timezone.utc)
+        unique[timestamp] = CandleRecord(
+            timestamp=timestamp,
+            open=record.open,
+            high=record.high,
+            low=record.low,
+            close=record.close,
+            volume=record.volume,
+        )
+
+    if not unique:
+        return result
+
+    existing = set(
+        Candle.objects.filter(
+            instrument=instrument,
+            timeframe=timeframe,
+            timestamp__in=list(unique),
+        ).values_list("timestamp", flat=True)
+    )
+
+    objects = [
+        Candle(
+            instrument=instrument,
+            timeframe=timeframe,
+            timestamp=timestamp,
+            open=record.open,
+            high=record.high,
+            low=record.low,
+            close=record.close,
+            volume=record.volume,
+        )
+        for timestamp, record in sorted(unique.items())
+    ]
+
+    with transaction.atomic():
+        Candle.objects.bulk_create(
+            objects,
+            update_conflicts=True,
+            unique_fields=["instrument", "timeframe", "timestamp"],
+            update_fields=["open", "high", "low", "close", "volume", "updated_at"],
+        )
+
+    result.inserted = sum(1 for ts in unique if ts not in existing)
+    result.updated = len(unique) - result.inserted
+    return result
+
+
+def ingest_from_adapter(
+    *,
+    adapter: MarketDataAdapter,
+    instrument: Instrument,
+    timeframe: str,
+    start: datetime,
+    end: datetime,
+) -> IngestionResult:
+    """Fetch candles from ``adapter`` and ingest them."""
+    records = adapter.fetch_candles(
+        instrument=instrument,
+        timeframe=timeframe,
+        start=start,
+        end=end,
+    )
+    return ingest_candles(instrument=instrument, timeframe=timeframe, records=records)
+
+
+class CandleCSVAdapter:
+    """Read candles from CSV text with a header row.
+
+    Columns: ``timestamp,open,high,low,close,volume``. ``volume`` is optional.
+    ``timestamp`` must be ISO 8601. A value without a timezone offset is read
+    as UTC. ``start`` and ``end`` must be timezone-aware.
+
+    Rows with unreadable numbers or timestamps raise ``ValueError`` with the
+    line number.
+    """
+
+    COLUMNS = ("timestamp", "open", "high", "low", "close")
+    OPTIONAL_COLUMNS = ("volume",)
+
+    def __init__(self, csv_text: str, *, delimiter: str = ","):
+        self.csv_text = csv_text
+        self.delimiter = delimiter
+
+    def fetch_candles(
+        self,
+        *,
+        instrument: Instrument,
+        timeframe: str,
+        start: datetime,
+        end: datetime,
+    ) -> list[CandleRecord]:
+        if start.tzinfo is None or end.tzinfo is None:
+            raise ValueError("start and end must be timezone-aware")
+        records: list[CandleRecord] = []
+        reader = csv.DictReader(io.StringIO(self.csv_text), delimiter=self.delimiter)
+        header = reader.fieldnames or []
+        missing = [name for name in self.COLUMNS if name not in header]
+        if missing:
+            raise ValueError(f"CSV is missing required columns: {', '.join(missing)}")
+
+        for line_number, row in enumerate(reader, start=2):
+            try:
+                timestamp = self._parse_timestamp(row["timestamp"])
+                values = {name: Decimal((row[name] or "").strip()) for name in self.COLUMNS[1:]}
+                volume = Decimal((row.get("volume") or "0").strip() or "0")
+            except (InvalidOperation, ValueError) as exc:
+                raise ValueError(f"CSV line {line_number}: {exc}") from exc
+
+            record = CandleRecord(
+                timestamp=timestamp,
+                volume=volume,
+                **values,
+            )
+            # The adapter returns rows in the requested window. Rows outside it
+            # are dropped here; invalid rows stay in the list for reporting.
+            if timestamp.tzinfo is not None:
+                ts = timestamp.astimezone(dt_timezone.utc)
+                if ts < start or ts > end:
+                    continue
+            records.append(record)
+        return records
+
+    @staticmethod
+    def _parse_timestamp(raw: str) -> datetime:
+        raw = (raw or "").strip()
+        if not raw:
+            raise ValueError("timestamp is empty")
+        value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=dt_timezone.utc)
+        return value
