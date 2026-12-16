@@ -13,8 +13,8 @@ aegis/
 ├── backend/                 Django + DRF application
 │   ├── config/              Project settings and URLs
 │   ├── apps/
-│   │   ├── accounts/        Authentication (milestone 3)
-│   │   ├── workspaces/      Tenancy and permissions (milestone 3)
+│   │   ├── accounts/        Authentication (milestone 3, models done)
+│   │   ├── workspaces/      Tenancy and permissions (milestone 3, models done)
 │   │   ├── markets/         Instruments and historical candles (milestone 4)
 │   │   ├── strategies/      Strategy metadata and versions (milestone 5)
 │   │   ├── backtesting/     Historical simulation (milestone 6)
@@ -63,6 +63,23 @@ $env:POSTGRES_PORT = "5432"
 python manage.py migrate
 ```
 
+## API (v1)
+
+Session-based REST endpoints under `/api/v1/`. All endpoints except signup and
+login require an authenticated session.
+
+| Method | Path | Purpose |
+| ------ | ---- | ------- |
+| POST | `/api/v1/auth/signup/` | Create an account and start a session |
+| POST | `/api/v1/auth/login/` | Start a session with email and password |
+| POST | `/api/v1/auth/logout/` | End the session |
+| GET | `/api/v1/auth/me/` | Current user |
+| GET | `/api/v1/workspaces/` | Workspaces of the current user |
+| POST | `/api/v1/workspaces/` | Create a workspace (caller becomes owner) |
+
+Login is rate limited per IP address and per email address. Signup is rate
+limited per IP address. Rates are in `REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]`.
+
 ## Documentation
 
 - [Architecture](documentation/architecture.md)
@@ -76,7 +93,7 @@ python manage.py migrate
 | - | --------- | ------ |
 | 1 | Architecture and technical specification | Done |
 | 2 | Repository and Django initialization | Done |
-| 3 | Workspace and authentication system | Next |
+| 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | In progress (models done) |
 | 5 | Mathematical strategy engine | Pending |
 | 6 | Backtesting framework | Pending |

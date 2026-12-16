@@ -134,7 +134,7 @@ Non-negotiable:
 | --- | --- | --- |
 | 1 | Architecture and technical specification | Done |
 | 2 | Repository and Django initialization | Done |
-| 3 | Workspace and authentication system | Next |
+| 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | In progress |
 | 5 | Mathematical strategy engine | Pending |
 | 6 | Backtesting framework | Pending |
