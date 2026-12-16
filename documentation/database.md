@@ -1,0 +1,105 @@
+# Project Aegis — Database Design
+
+PostgreSQL is the production database. SQLite is used only for schema tests.
+
+## 1. Rules
+
+1. Financial values use `Decimal`, never binary floating-point.
+2. All timestamps are stored in UTC. Django runs with `USE_TZ = True`,
+   `TIME_ZONE = "UTC"`.
+3. Historical candles are unique on `(instrument, timeframe, timestamp)`.
+4. Strategy versions are immutable once used in a backtest.
+5. Every user-owned resource is scoped to a workspace. Shared market data is
+   the exception: instruments and candles are not duplicated per tenant.
+6. Market data is shared where licensing permits.
+
+## 2. Entities
+
+| Entity | Purpose | Scope | State |
+| --- | --- | --- | --- |
+| User | Authentication | global | Planned (milestone 3) |
+| Workspace | Tenant isolation | global | Planned (milestone 3) |
+| Membership | Workspace permissions | workspace | Planned (milestone 3) |
+| Instrument | Tradable asset definitions | shared | Implemented |
+| Candle | Historical OHLCV data | shared | Implemented |
+| Strategy | Strategy metadata | workspace | Planned |
+| StrategyVersion | Versioned algorithm definitions | workspace | Planned |
+| BacktestRun | Simulation results | workspace | Planned |
+| PaperAccount | Virtual trading accounts | workspace | Planned |
+| PaperOrder | Simulated orders | workspace | Planned |
+| PaperFill | Simulated executions | workspace | Planned |
+| Portfolio | Portfolio composition | workspace | Planned |
+| AuditLog | Important user and system events | workspace | Planned |
+
+## 3. Implemented: market data
+
+### `Instrument`
+
+- Primary key: UUID (safe to expose in URLs, stable across environments).
+- Identity: `UNIQUE (market, exchange, symbol)`. The same ticker on two
+  exchanges or in two markets is two instruments.
+- Prices and quantities:
+  - `tick_size`, `lot_size`, `contract_size`: `Decimal(28,10)` /
+    `Decimal(36,12)`, all constrained to be greater than zero.
+- `timezone`: IANA name of the venue session, default `UTC`.
+- `is_active`: false for delisted or untracked instruments.
+- `metadata`: JSON for venue-specific attributes. Use it sparingly; promote
+  fields to columns when queries depend on them.
+- Deletion is not allowed while candles exist (`on_delete=PROTECT`).
+
+### `Candle`
+
+- Primary key: auto-incrementing big integer. High-volume append-only data does
+  not benefit from a 16-byte UUID key.
+- `instrument` FK, `timeframe` (`1m, 5m, 15m, 30m, 1h, 4h, 1d, 1w, 1mo`),
+  `timestamp` (start of bar, UTC).
+- `open`, `high`, `low`, `close`: `Decimal(28,10)`, greater than zero.
+- `volume`: `Decimal(36,12)`, greater than or equal to zero.
+- Unique constraint: `(instrument, timeframe, timestamp)`.
+- Check constraint `candle_valid_ohlc`:
+  `low <= open`, `low <= close`, `low <= high`, `high >= open`, `high >= close`,
+  all prices `> 0`.
+- Check constraint `candle_non_negative_volume`.
+- Index on `(timeframe, timestamp)` for cross-market scans.
+- Python-level `clean()` repeats the OHLCV checks and rejects naive
+  timestamps, so admin and forms give friendly errors. The database constraint
+  is the final authority.
+
+### Data-quality checks added with ingestion (milestone 4)
+
+The model blocks impossible bars. The ingestion pipeline must also handle:
+
+- gaps and missing bars,
+- duplicate deliveries (upsert on the unique key),
+- stale or out-of-order feeds,
+- timestamp alignment to the timeframe grid,
+- corporate actions for equities,
+- exchange sessions and holidays.
+
+## 4. Storage growth plan
+
+Candles grow without bound. Start with ordinary PostgreSQL and:
+
+- keep the unique B-tree index on `(instrument, timeframe, timestamp)`,
+- consider `BRIN` indexes on `timestamp` for large tables,
+- batch bulk upserts (`bulk_create(..., update_conflicts=True)`),
+- evaluate partitioning by time (declarative partitioning) and TimescaleDB
+  only after measuring real query and ingest performance.
+
+## 5. Money and quantity conventions
+
+| Data | Type |
+| --- | --- |
+| Prices | `Decimal(28,10)` |
+| Quantities, volumes, contract sizes | `Decimal(36,12)` |
+| Fees, cash balances (planned) | `Decimal(28,10)` |
+| Ratios (planned) | `Decimal` where stored; research metrics may use `float64` inside NumPy |
+
+`float` is allowed inside numerical algorithms, but never for stored money,
+prices, quantities or order parameters.
+
+## 6. Migrations
+
+- One migration per logical change. Commit migrations with the code change.
+- Never edit an applied migration.
+- Every schema constraint needs a test that proves it rejects bad data.
