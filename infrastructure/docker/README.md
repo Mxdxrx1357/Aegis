@@ -36,6 +36,10 @@ The script builds the image, creates a small "Sandbox verification" workspace
 with hourly candles and a simple strategy, submits one backtest through the
 Docker sandbox and prints the result. It exits with code 1 on any failure.
 
+The opt-in backend test `tests.test_sandbox_docker` builds the image and runs
+one backtest through the Docker sandbox. It is skipped unless
+`AEGIS_TEST_DOCKER=1` is set.
+
 ## Later service images
 
 - `backend.Dockerfile` — Django web and Celery worker image.

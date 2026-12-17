@@ -4,6 +4,7 @@ import type {
   PaperAccount,
   PaperAccountDetail,
   PaperOrder,
+  PaperStrategyLink,
 } from "./types";
 
 export type CreateAccountInput = {
@@ -19,6 +20,20 @@ export type CreateOrderInput = {
   order_type: string;
   quantity: string;
   limit_price?: string;
+};
+
+export type CreateStrategyLinkInput = {
+  version_id: string;
+  instrument_id: string;
+  timeframe: string;
+  quantity: string;
+  parameters?: Record<string, unknown>;
+};
+
+export type UpdateStrategyLinkInput = {
+  is_active?: boolean;
+  quantity?: string;
+  parameters?: Record<string, unknown>;
 };
 
 export function listAccounts(workspaceId: string): Promise<PaperAccount[]> {
@@ -75,5 +90,54 @@ export function cancelOrder(
   return apiFetch<PaperOrder>(
     `/workspaces/${workspaceId}/paper/accounts/${accountId}/orders/${orderId}/cancel/`,
     { method: "POST" },
+  );
+}
+
+export function listStrategyLinks(
+  workspaceId: string,
+  accountId: string,
+): Promise<PaperStrategyLink[]> {
+  return apiFetch<PaperStrategyLink[]>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/strategies/`,
+  );
+}
+
+export function createStrategyLink(
+  workspaceId: string,
+  accountId: string,
+  input: CreateStrategyLinkInput,
+): Promise<PaperStrategyLink> {
+  return apiFetch<PaperStrategyLink>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/strategies/`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function updateStrategyLink(
+  workspaceId: string,
+  accountId: string,
+  linkId: string,
+  input: UpdateStrategyLinkInput,
+): Promise<PaperStrategyLink> {
+  return apiFetch<PaperStrategyLink>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/strategies/${linkId}/`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function deleteStrategyLink(
+  workspaceId: string,
+  accountId: string,
+  linkId: string,
+): Promise<void> {
+  return apiFetch<void>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/strategies/${linkId}/`,
+    { method: "DELETE" },
   );
 }

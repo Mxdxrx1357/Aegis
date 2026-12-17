@@ -57,3 +57,25 @@ export type PaperAccountDetail = PaperAccount & {
   equity: string;
   positions: PaperPosition[];
 };
+
+export type PaperStrategyLink = {
+  id: string;
+  account_id: string;
+  strategy_id: string;
+  strategy_name: string;
+  version_id: string;
+  version_number: number;
+  instrument_id: string;
+  instrument_symbol: string;
+  instrument_exchange: string;
+  timeframe: string;
+  quantity: string;
+  parameters: Record<string, unknown>;
+  is_active: boolean;
+  last_signal: number | null;
+  last_candle_at: string | null;
+  last_error: string;
+  created_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+};

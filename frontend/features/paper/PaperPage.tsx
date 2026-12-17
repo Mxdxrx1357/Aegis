@@ -9,23 +9,49 @@ import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
 import { listAllInstruments } from "@/features/backtesting/api";
 import type { Instrument } from "@/features/backtesting/types";
-import { listWorkspaces } from "@/features/strategies/api";
-import type { Workspace } from "@/features/strategies/types";
+import {
+  listStrategies,
+  listVersions,
+  listWorkspaces,
+} from "@/features/strategies/api";
+import type {
+  Strategy,
+  StrategyVersion,
+  Workspace,
+} from "@/features/strategies/types";
 
 import {
   cancelOrder,
   createAccount,
+  createStrategyLink,
+  deleteStrategyLink,
   getAccount,
   listAccounts,
   listOrders,
+  listStrategyLinks,
   placeOrder,
+  updateStrategyLink,
 } from "./api";
-import type { PaperAccount, PaperAccountDetail, PaperOrder } from "./types";
+import type {
+  PaperAccount,
+  PaperAccountDetail,
+  PaperOrder,
+  PaperStrategyLink,
+} from "./types";
+
+const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1mo"];
 
 function amount(value: string | undefined | null): string {
   if (value === null || value === undefined) return "—";
   const number = Number(value);
   return Number.isFinite(number) ? number.toFixed(2) : value;
+}
+
+function signalLabel(value: number | null): string {
+  if (value === 1) return "Long";
+  if (value === 0) return "Flat";
+  if (value === -1) return "Short (close long)";
+  return "—";
 }
 
 export default function PaperPage() {
@@ -39,6 +65,14 @@ export default function PaperPage() {
   const [accountId, setAccountId] = useState("");
   const [account, setAccount] = useState<PaperAccountDetail | null>(null);
   const [orders, setOrders] = useState<PaperOrder[]>([]);
+  const [links, setLinks] = useState<PaperStrategyLink[]>([]);
+  const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [strategyId, setStrategyId] = useState("");
+  const [versions, setVersions] = useState<StrategyVersion[]>([]);
+  const [versionId, setVersionId] = useState("");
+  const [linkInstrumentId, setLinkInstrumentId] = useState("");
+  const [linkTimeframe, setLinkTimeframe] = useState("1h");
+  const [linkQuantity, setLinkQuantity] = useState("1");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -77,6 +111,9 @@ export default function PaperPage() {
         setInstrumentId((current) =>
           list.some((item) => item.id === current) ? current : (list[0]?.id ?? ""),
         );
+        setLinkInstrumentId((current) =>
+          list.some((item) => item.id === current) ? current : (list[0]?.id ?? ""),
+        );
       })
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
@@ -113,28 +150,77 @@ export default function PaperPage() {
   }, [user, workspaceId]);
 
   async function refreshAccountDetail(targetWorkspace: string, targetAccount: string) {
-    const [detail, orderList] = await Promise.all([
+    const [detail, orderList, linkList] = await Promise.all([
       getAccount(targetWorkspace, targetAccount),
       listOrders(targetWorkspace, targetAccount),
+      listStrategyLinks(targetWorkspace, targetAccount),
     ]);
     setAccount(detail);
     setOrders(orderList);
+    setLinks(linkList);
     await refreshAccounts(targetWorkspace, targetAccount);
   }
 
   useEffect(() => {
+    setStrategies([]);
+    setStrategyId("");
+    setVersions([]);
+    setVersionId("");
+    if (!user || !workspaceId) return;
+    let active = true;
+    listStrategies(workspaceId)
+      .then((list) => {
+        if (!active) return;
+        setStrategies(list);
+        setStrategyId((current) =>
+          list.some((item) => item.id === current) ? current : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId]);
+
+  useEffect(() => {
+    setVersions([]);
+    setVersionId("");
+    if (!user || !workspaceId || !strategyId) return;
+    let active = true;
+    listVersions(workspaceId, strategyId)
+      .then((list) => {
+        if (!active) return;
+        setVersions(list);
+        setVersionId((current) =>
+          list.some((item) => item.id === current) ? current : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId, strategyId]);
+
+  useEffect(() => {
     setAccount(null);
     setOrders([]);
+    setLinks([]);
     if (!user || !workspaceId || !accountId) return;
     let active = true;
     Promise.all([
       getAccount(workspaceId, accountId),
       listOrders(workspaceId, accountId),
+      listStrategyLinks(workspaceId, accountId),
     ])
-      .then(([detail, orderList]) => {
+      .then(([detail, orderList, linkList]) => {
         if (!active) return;
         setAccount(detail);
         setOrders(orderList);
+        setLinks(linkList);
       })
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
@@ -196,6 +282,54 @@ export default function PaperPage() {
     } finally {
       setBusy(null);
     }
+  }
+
+  async function handleCreateLink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!accountId || !versionId || !linkInstrumentId) return;
+    setBusy("link");
+    setActionError(null);
+    try {
+      await createStrategyLink(workspaceId, accountId, {
+        version_id: versionId,
+        instrument_id: linkInstrumentId,
+        timeframe: linkTimeframe,
+        quantity: linkQuantity,
+      });
+      await refreshAccountDetail(workspaceId, accountId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runLinkAction(key: string, action: () => Promise<unknown>) {
+    if (!accountId) return;
+    setBusy(key);
+    setActionError(null);
+    try {
+      await action();
+      await refreshAccountDetail(workspaceId, accountId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function handleToggleLink(link: PaperStrategyLink) {
+    void runLinkAction(`link-${link.id}`, () =>
+      updateStrategyLink(workspaceId, accountId, link.id, {
+        is_active: !link.is_active,
+      }),
+    );
+  }
+
+  function handleDeleteLink(linkId: string) {
+    void runLinkAction(`link-${linkId}`, () =>
+      deleteStrategyLink(workspaceId, accountId, linkId),
+    );
   }
 
   return (
@@ -432,6 +566,167 @@ export default function PaperPage() {
                         {busy === "order" ? "Placing…" : "Place order"}
                       </button>
                     </form>
+                  </section>
+
+                  <section className="card">
+                    <h2>Strategy links</h2>
+                    <p className="muted">
+                      An active link runs its strategy version when a new candle
+                      arrives and places market orders in this account.
+                    </p>
+                    {links.length === 0 ? (
+                      <p className="muted">No strategy versions linked to this account.</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Strategy</th>
+                              <th>Version</th>
+                              <th>Instrument</th>
+                              <th>Timeframe</th>
+                              <th>Quantity</th>
+                              <th>Status</th>
+                              <th>Last candle</th>
+                              <th>Last signal</th>
+                              <th>Last error</th>
+                              <th>Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {links.map((link) => (
+                              <tr key={link.id}>
+                                <td>{link.strategy_name}</td>
+                                <td>v{link.version_number}</td>
+                                <td>
+                                  {link.instrument_exchange}:{link.instrument_symbol}
+                                </td>
+                                <td>{link.timeframe}</td>
+                                <td>{link.quantity}</td>
+                                <td>{link.is_active ? "Active" : "Paused"}</td>
+                                <td>
+                                  {link.last_candle_at
+                                    ? new Date(link.last_candle_at).toLocaleString()
+                                    : "—"}
+                                </td>
+                                <td>{signalLabel(link.last_signal)}</td>
+                                <td>{link.last_error || "—"}</td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="secondary"
+                                    onClick={() => handleToggleLink(link)}
+                                    disabled={busy === `link-${link.id}`}
+                                  >
+                                    {link.is_active ? "Pause" : "Activate"}
+                                  </button>{" "}
+                                  <button
+                                    type="button"
+                                    className="secondary"
+                                    onClick={() => handleDeleteLink(link.id)}
+                                    disabled={busy === `link-${link.id}`}
+                                  >
+                                    Delete
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <h3>Link a strategy version</h3>
+                    {strategies.length === 0 ? (
+                      <p className="muted">
+                        This workspace has no strategies yet. Create a strategy and
+                        a version first.
+                      </p>
+                    ) : (
+                      <form onSubmit={handleCreateLink}>
+                        <div className="grid">
+                          <div className="field">
+                            <label htmlFor="link-strategy">Strategy</label>
+                            <select
+                              id="link-strategy"
+                              value={strategyId}
+                              onChange={(event) => setStrategyId(event.target.value)}
+                            >
+                              {strategies.map((item) => (
+                                <option key={item.id} value={item.id}>
+                                  {item.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="link-version">Version</label>
+                            <select
+                              id="link-version"
+                              value={versionId}
+                              onChange={(event) => setVersionId(event.target.value)}
+                            >
+                              {versions.length === 0 ? (
+                                <option value="">No versions</option>
+                              ) : null}
+                              {versions.map((item) => (
+                                <option key={item.id} value={item.id}>
+                                  v{item.version}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="link-instrument">Instrument</label>
+                            <select
+                              id="link-instrument"
+                              value={linkInstrumentId}
+                              onChange={(event) => setLinkInstrumentId(event.target.value)}
+                            >
+                              {instruments.length === 0 ? (
+                                <option value="">No instruments</option>
+                              ) : null}
+                              <option value="">Select instrument</option>
+                              {instruments.map((item) => (
+                                <option key={item.id} value={item.id}>
+                                  {item.exchange}:{item.symbol}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="link-timeframe">Timeframe</label>
+                            <select
+                              id="link-timeframe"
+                              value={linkTimeframe}
+                              onChange={(event) => setLinkTimeframe(event.target.value)}
+                            >
+                              {TIMEFRAMES.map((item) => (
+                                <option key={item} value={item}>
+                                  {item}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="field">
+                            <label htmlFor="link-quantity">Quantity</label>
+                            <input
+                              id="link-quantity"
+                              value={linkQuantity}
+                              onChange={(event) => setLinkQuantity(event.target.value)}
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={
+                            busy === "link" || !versionId || !linkInstrumentId
+                          }
+                        >
+                          {busy === "link" ? "Linking…" : "Link strategy version"}
+                        </button>
+                      </form>
+                    )}
                   </section>
 
                   <section className="card">
