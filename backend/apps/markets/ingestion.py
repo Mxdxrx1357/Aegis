@@ -17,7 +17,7 @@ All timestamps are timezone-aware UTC and mark the start of the bar.
 import csv
 import io
 from dataclasses import dataclass, field
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
 from typing import Iterable, Protocol
 
@@ -108,6 +108,28 @@ def is_aligned(timestamp: datetime, timeframe: str) -> bool:
     if timeframe == Candle.Timeframe.MN1:
         return ts.day == 1 and ts.hour == 0 and ts.minute == 0
     return False
+
+
+def floor_to_timeframe(timestamp: datetime, timeframe: str) -> datetime:
+    """Return the start of the ``timeframe`` bar that contains ``timestamp``.
+
+    The result is timezone-aware UTC and sits on the same grid that
+    ``is_aligned`` checks.
+    """
+    if timestamp.tzinfo is None:
+        raise ValueError("timestamp must be timezone-aware")
+    if timeframe not in Candle.Timeframe.values:
+        raise ValueError(f"Unknown timeframe: {timeframe!r}")
+    ts = timestamp.astimezone(dt_timezone.utc)
+    midnight = ts.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    seconds = _FIXED_TIMEFRAME_SECONDS.get(timeframe)
+    if seconds is not None:
+        elapsed = int((ts - midnight).total_seconds())
+        return midnight + timedelta(seconds=elapsed - elapsed % seconds)
+    if timeframe == Candle.Timeframe.W1:
+        return midnight - timedelta(days=midnight.weekday())
+    return midnight.replace(day=1)
 
 
 def validate_record(record: CandleRecord, timeframe: str) -> str | None:

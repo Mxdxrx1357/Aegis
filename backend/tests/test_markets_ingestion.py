@@ -8,6 +8,7 @@ from django.test import TestCase
 from apps.markets.ingestion import (
     CandleCSVAdapter,
     CandleRecord,
+    floor_to_timeframe,
     ingest_candles,
     ingest_from_adapter,
     is_aligned,
@@ -67,6 +68,31 @@ class AlignmentTests(TestCase):
 
     def test_naive_timestamp_is_not_aligned(self):
         self.assertFalse(is_aligned(datetime(2025, 1, 1, 12), "1h"))
+
+
+class FloorToTimeframeTests(TestCase):
+    def test_floors_to_bar_grid(self):
+        self.assertEqual(
+            floor_to_timeframe(utc(2025, 1, 1, 12, 34, 56), "1h"), utc(2025, 1, 1, 12)
+        )
+        self.assertEqual(
+            floor_to_timeframe(utc(2025, 1, 1, 12, 34), "15m"), utc(2025, 1, 1, 12, 30)
+        )
+        self.assertEqual(floor_to_timeframe(utc(2025, 1, 1, 12, 34), "1d"), utc(2025, 1, 1))
+        # 2025-01-08 is a Wednesday. The week bar starts on Monday 2025-01-06.
+        self.assertEqual(floor_to_timeframe(utc(2025, 1, 8, 12), "1w"), utc(2025, 1, 6))
+        self.assertEqual(floor_to_timeframe(utc(2025, 1, 15, 12), "1mo"), utc(2025, 1, 1))
+
+    def test_grid_timestamps_do_not_change(self):
+        self.assertEqual(floor_to_timeframe(utc(2025, 1, 1, 12), "1h"), utc(2025, 1, 1, 12))
+
+    def test_naive_timestamp_raises(self):
+        with self.assertRaises(ValueError):
+            floor_to_timeframe(datetime(2025, 1, 1, 12), "1h")
+
+    def test_unknown_timeframe_raises(self):
+        with self.assertRaises(ValueError):
+            floor_to_timeframe(utc(2025, 1, 1, 12), "2h")
 
 
 class ValidateRecordTests(TestCase):
