@@ -96,8 +96,8 @@ a separate sandboxed worker with:
 - market data passed in as arrays, not database connections,
 - results returned as structured JSON.
 
-The exact sandbox mechanism is recorded in an ADR before the strategy engine is
-built.
+The exact sandbox mechanism is recorded in ADR 0007 before the strategy engine
+is built.
 
 ## 4. Technology decisions
 
@@ -136,7 +136,7 @@ Non-negotiable:
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | Done |
-| 5 | Mathematical strategy engine | Pending |
+| 5 | Mathematical strategy engine | In progress (analytics library and isolation ADR done; strategy runner and sandbox pending) |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |
 | 8 | Frontend dashboard and analytics | Pending |

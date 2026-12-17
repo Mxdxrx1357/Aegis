@@ -121,6 +121,15 @@ celery -A config beat -l info
 On Windows, add `-P solo` to the worker command. Initial history for a new
 instrument is loaded by hand with `ingest_from_adapter`.
 
+`apps.analytics` is a plain Python package (NumPy, SciPy) with no Django models
+and no database access. It provides returns (`simple_returns`, `log_returns`,
+`cumulative_returns`, `equity_curve`), descriptive statistics, indicators
+(`sma`, `ema`, `rsi`, `macd`, `bollinger_bands`) and risk metrics
+(`max_drawdown`, `sharpe_ratio`, `sortino_ratio`, `calmar_ratio`). Functions
+take lists, NumPy arrays or pandas Series and calculate in `float64`. Stored
+prices and quantities stay `Decimal`. See ADR 0007 for the strategy sandbox
+decision.
+
 ## Documentation
 
 - [Architecture](documentation/architecture.md)
@@ -136,7 +145,7 @@ instrument is loaded by hand with `ingest_from_adapter`.
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | Done |
-| 5 | Mathematical strategy engine | Pending |
+| 5 | Mathematical strategy engine | In progress (analytics library and isolation ADR done; strategy runner and sandbox pending) |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |
 | 8 | Frontend dashboard and analytics | Pending |
