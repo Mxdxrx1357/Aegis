@@ -6,6 +6,7 @@ stores pending limit orders. Pending limit orders fill later through
 ``process_pending_orders``.
 """
 
+import logging
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
@@ -13,13 +14,34 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from apps.backtesting.engine import MAX_BACKTEST_CANDLES
 from apps.markets.models import Candle, Instrument
+from apps.strategies.models import StrategyVersion
+from apps.strategies.runner import (
+    StrategyInputError,
+    StrategyOutputError,
+    StrategyRunner,
+    StrategySandboxError,
+    run_strategy_version,
+    validate_parameters,
+)
 from apps.workspaces.models import Workspace
+from apps.workspaces.services import record_audit_event
 
-from .models import PaperAccount, PaperFill, PaperOrder
+from .models import PaperAccount, PaperFill, PaperOrder, PaperStrategyLink
 
+logger = logging.getLogger(__name__)
 MONEY_QUANT = Decimal("0.0000000001")
 QUANTITY_QUANT = Decimal("0.000000000001")
+SANDBOX_FAILURE_MESSAGE = "The strategy sandbox failed."
+MAX_HISTORY_CANDLES = MAX_BACKTEST_CANDLES
+
+
+def get_runner() -> StrategyRunner:
+    """Return the runner for automatic paper trading. Tests patch this function."""
+    from apps.strategies.sandbox import DockerSandboxRunner
+
+    return DockerSandboxRunner()
 
 
 def _money(value: Decimal) -> Decimal:
@@ -65,15 +87,25 @@ def create_account(
     base_currency = (base_currency or "USD").strip().upper()
     if not base_currency:
         raise ValidationError({"base_currency": "Base currency cannot be empty."})
-    return PaperAccount.objects.create(
-        workspace=workspace,
-        name=name,
-        base_currency=base_currency,
-        initial_cash=_money(initial_cash),
-        cash=_money(initial_cash),
-        fee_rate=fee_rate,
-        created_by=created_by,
-    )
+    with transaction.atomic():
+        account = PaperAccount.objects.create(
+            workspace=workspace,
+            name=name,
+            base_currency=base_currency,
+            initial_cash=_money(initial_cash),
+            cash=_money(initial_cash),
+            fee_rate=fee_rate,
+            created_by=created_by,
+        )
+        record_audit_event(
+            workspace=workspace,
+            action="paper_account.created",
+            actor=created_by,
+            target_type="paper_account",
+            target_id=str(account.id),
+            metadata={"name": account.name},
+        )
+    return account
 
 
 def held_quantity(account: PaperAccount, instrument: Instrument) -> Decimal:
@@ -211,36 +243,59 @@ def place_order(
         )
         if order_type == PaperOrder.OrderType.MARKET:
             _fill_order(order, _money(market_price))
+            action = "paper_order.filled"
         else:
             crosses = (
                 side == PaperOrder.Side.BUY and market_price <= limit_price
             ) or (side == PaperOrder.Side.SELL and market_price >= limit_price)
+            action = "paper_order.placed"
             if crosses:
                 try:
                     # A savepoint keeps the rejected order when the fill fails.
                     with transaction.atomic():
                         _fill_order(order, limit_price)
+                    action = "paper_order.filled"
                 except ValidationError as exc:
                     order.status = PaperOrder.Status.REJECTED
                     order.reject_reason = "Insufficient cash or position at fill time."
                     order.save(update_fields=["status", "reject_reason", "updated_at"])
+                    action = "paper_order.rejected"
                     failure = exc
+        record_audit_event(
+            workspace=account.workspace,
+            action=action,
+            actor=created_by,
+            target_type="paper_order",
+            target_id=str(order.id),
+            metadata={"status": order.status},
+        )
     if failure is not None:
         raise failure
     order.refresh_from_db()
     return order
 
 
-def cancel_order(*, account: PaperAccount, order: PaperOrder) -> PaperOrder:
+def cancel_order(*, account: PaperAccount, order: PaperOrder, actor=None) -> PaperOrder:
     """Cancel a pending order. Non-pending orders raise ``ValidationError``."""
     if order.account_id != account.id:
         raise ValidationError({"order": "Order does not belong to this account."})
-    if order.status != PaperOrder.Status.PENDING:
-        raise ValidationError({"status": "Only pending orders can be cancelled."})
     with transaction.atomic():
-        order.status = PaperOrder.Status.CANCELLED
-        order.save(update_fields=["status", "updated_at"])
-    return order
+        locked = PaperOrder.objects.select_for_update().filter(pk=order.pk).first()
+        if locked is None:
+            raise ValidationError({"order": "Order does not exist."})
+        if locked.status != PaperOrder.Status.PENDING:
+            raise ValidationError({"status": "Only pending orders can be cancelled."})
+        locked.status = PaperOrder.Status.CANCELLED
+        locked.save(update_fields=["status", "updated_at"])
+        record_audit_event(
+            workspace=account.workspace,
+            action="paper_order.cancelled",
+            actor=actor,
+            target_type="paper_order",
+            target_id=str(locked.id),
+            metadata={"status": locked.status},
+        )
+    return locked
 
 
 def process_pending_orders(*, account: PaperAccount | None = None) -> int:
@@ -256,25 +311,313 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
         queryset = queryset.filter(account=account)
     changed = 0
     for order in queryset:
-        price = latest_price(order.instrument)
-        if price is None:
-            continue
-        crosses = (
-            order.side == PaperOrder.Side.BUY and price <= order.limit_price
-        ) or (order.side == PaperOrder.Side.SELL and price >= order.limit_price)
-        if not crosses:
-            continue
         with transaction.atomic():
-            locked = PaperAccount.objects.select_for_update().get(pk=order.account_id)
-            order.account = locked
+            # Lock the order and check its status again. Another worker or a
+            # cancel request may have changed it since the query above.
+            locked_order = (
+                PaperOrder.objects.select_for_update()
+                .select_related("account", "instrument")
+                .filter(pk=order.pk, status=PaperOrder.Status.PENDING)
+                .first()
+            )
+            if locked_order is None:
+                continue
+            price = latest_price(locked_order.instrument)
+            if price is None:
+                continue
+            crosses = (
+                locked_order.side == PaperOrder.Side.BUY and price <= locked_order.limit_price
+            ) or (
+                locked_order.side == PaperOrder.Side.SELL and price >= locked_order.limit_price
+            )
+            if not crosses:
+                continue
+            locked_account = PaperAccount.objects.select_for_update().get(
+                pk=locked_order.account_id
+            )
+            locked_order.account = locked_account
+            action = "paper_order.filled"
             try:
-                _fill_order(order, order.limit_price)
+                _fill_order(locked_order, locked_order.limit_price)
             except ValidationError:
-                order.status = PaperOrder.Status.REJECTED
-                order.reject_reason = "Insufficient cash or position at fill time."
-                order.save(update_fields=["status", "reject_reason", "updated_at"])
+                locked_order.status = PaperOrder.Status.REJECTED
+                locked_order.reject_reason = "Insufficient cash or position at fill time."
+                locked_order.save(
+                    update_fields=["status", "reject_reason", "updated_at"]
+                )
+                action = "paper_order.rejected"
+            record_audit_event(
+                workspace=locked_account.workspace,
+                action=action,
+                actor=None,
+                target_type="paper_order",
+                target_id=str(locked_order.id),
+                metadata={"status": locked_order.status},
+            )
             changed += 1
     return changed
+
+
+def _latest_candle_time(instrument: Instrument, timeframe: str):
+    return (
+        Candle.objects.filter(instrument=instrument, timeframe=timeframe)
+        .order_by("-timestamp")
+        .values_list("timestamp", flat=True)
+        .first()
+    )
+
+
+def _clean_parameters(parameters) -> dict:
+    parameters = {} if parameters is None else parameters
+    try:
+        return dict(validate_parameters(parameters))
+    except StrategyInputError as exc:
+        raise ValidationError({"parameters": str(exc)}) from exc
+
+
+def create_strategy_link(
+    *,
+    account: PaperAccount,
+    strategy_version: StrategyVersion,
+    instrument: Instrument,
+    timeframe: str,
+    quantity,
+    parameters=None,
+    created_by=None,
+) -> PaperStrategyLink:
+    """Link a strategy version to a paper account for automatic trading."""
+    errors = {}
+    if strategy_version.strategy.workspace_id != account.workspace_id:
+        errors["strategy_version"] = "Strategy version must belong to this workspace."
+    if timeframe not in Candle.Timeframe.values:
+        errors["timeframe"] = "Unknown timeframe."
+    try:
+        quantity = Decimal(quantity)
+    except Exception:  # noqa: BLE001 - Decimal raises InvalidOperation or TypeError.
+        errors["quantity"] = "Quantity must be a number."
+        quantity = Decimal("0")
+    if quantity <= 0:
+        errors["quantity"] = "Quantity must be greater than zero."
+    if not account.is_active:
+        errors["account"] = "This paper account is not active."
+    if errors:
+        raise ValidationError(errors)
+    parameters = _clean_parameters(parameters)
+    if PaperStrategyLink.objects.filter(
+        account=account,
+        strategy_version=strategy_version,
+        instrument=instrument,
+        timeframe=timeframe,
+    ).exists():
+        raise ValidationError(
+            {"strategy_version": "This strategy version is already linked to the account for this instrument and timeframe."}
+        )
+    with transaction.atomic():
+        link = PaperStrategyLink.objects.create(
+            account=account,
+            strategy_version=strategy_version,
+            instrument=instrument,
+            timeframe=timeframe,
+            quantity=_quantity(quantity),
+            parameters=parameters,
+            last_candle_at=_latest_candle_time(instrument, timeframe),
+            created_by=created_by,
+        )
+        record_audit_event(
+            workspace=account.workspace,
+            action="paper_strategy_link.created",
+            actor=created_by,
+            target_type="paper_strategy_link",
+            target_id=str(link.id),
+            metadata={"timeframe": timeframe, "instrument": instrument.symbol},
+        )
+    return link
+
+
+def update_strategy_link(
+    *,
+    link: PaperStrategyLink,
+    is_active: bool | None = None,
+    quantity=None,
+    parameters=None,
+    actor=None,
+) -> PaperStrategyLink:
+    """Change the active flag, order size or parameters of a link."""
+    changes = {}
+    if is_active is not None:
+        changes["is_active"] = bool(is_active)
+    if quantity is not None:
+        try:
+            value = Decimal(quantity)
+        except Exception:  # noqa: BLE001
+            raise ValidationError({"quantity": "Quantity must be a number."}) from None
+        if value <= 0:
+            raise ValidationError({"quantity": "Quantity must be greater than zero."})
+        changes["quantity"] = _quantity(value)
+    if parameters is not None:
+        changes["parameters"] = _clean_parameters(parameters)
+    with transaction.atomic():
+        locked = PaperStrategyLink.objects.select_for_update().get(pk=link.pk)
+        for field, value in changes.items():
+            setattr(locked, field, value)
+        if changes:
+            locked.save(update_fields=[*changes, "updated_at"])
+            record_audit_event(
+                workspace=locked.account.workspace,
+                action="paper_strategy_link.updated",
+                actor=actor,
+                target_type="paper_strategy_link",
+                target_id=str(locked.id),
+                metadata={"is_active": locked.is_active},
+            )
+    return locked
+
+
+def delete_strategy_link(*, link: PaperStrategyLink, actor=None) -> None:
+    """Remove a link. Existing orders stay in the account."""
+    with transaction.atomic():
+        workspace = link.account.workspace
+        link_id = str(link.id)
+        link.delete()
+        record_audit_event(
+            workspace=workspace,
+            action="paper_strategy_link.deleted",
+            actor=actor,
+            target_type="paper_strategy_link",
+            target_id=link_id,
+            metadata={},
+        )
+
+
+def _first_error_message(exc: ValidationError) -> str:
+    if hasattr(exc, "message_dict"):
+        messages = []
+        for field_messages in exc.message_dict.values():
+            messages.extend(field_messages)
+        if messages:
+            return str(messages[0])
+    return str(exc.messages[0]) if exc.messages else str(exc)
+
+
+def _set_link_result(link_id, *, signal=None, error=None, update_signal=False) -> None:
+    fields = {"last_error": error or "", "updated_at": timezone.now()}
+    if update_signal:
+        fields["last_signal"] = signal
+    PaperStrategyLink.objects.filter(pk=link_id).update(**fields)
+
+
+def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> bool:
+    """Process one candle for one link. Return True when the candle was claimed."""
+    with transaction.atomic():
+        locked = (
+            PaperStrategyLink.objects.select_for_update()
+            .select_related("account", "instrument", "strategy_version")
+            .filter(pk=link.pk)
+            .first()
+        )
+        if locked is None or not locked.is_active or not locked.account.is_active:
+            return False
+        if locked.last_candle_at is not None and candle_timestamp <= locked.last_candle_at:
+            return False
+        if not Candle.objects.filter(
+            instrument=locked.instrument,
+            timeframe=locked.timeframe,
+            timestamp=candle_timestamp,
+        ).exists():
+            return False
+        # Claim the candle before running the sandbox. A second worker will
+        # skip this candle, and a failure does not retry the same bar.
+        locked.last_candle_at = candle_timestamp
+        locked.save(update_fields=["last_candle_at", "updated_at"])
+
+    candles = list(
+        Candle.objects.filter(
+            instrument=locked.instrument,
+            timeframe=locked.timeframe,
+            timestamp__lte=candle_timestamp,
+        )
+        .order_by("-timestamp")[:MAX_HISTORY_CANDLES]
+    )
+    candles.reverse()
+    prices = [float(candle.close) for candle in candles]
+    try:
+        result = run_strategy_version(
+            version=locked.strategy_version,
+            prices=prices,
+            parameters=locked.parameters or None,
+            runner=runner,
+        )
+    except StrategyInputError as exc:
+        _set_link_result(locked.pk, error=str(exc)[:200])
+        return True
+    except (StrategySandboxError, StrategyOutputError) as exc:
+        logger.warning("Paper strategy link %s failed: %s", locked.pk, exc)
+        _set_link_result(locked.pk, error=SANDBOX_FAILURE_MESSAGE)
+        return True
+
+    signal = result.signals[-1]
+    # Paper trading is long-only. A short signal (-1) and a flat signal (0)
+    # both close the long position.
+    target = locked.quantity if signal == 1 else Decimal("0")
+    held = held_quantity(locked.account, locked.instrument)
+    error = ""
+    try:
+        if target > held:
+            place_order(
+                account=locked.account,
+                instrument=locked.instrument,
+                side=PaperOrder.Side.BUY,
+                quantity=target - held,
+                created_by=None,
+            )
+        elif target < held:
+            place_order(
+                account=locked.account,
+                instrument=locked.instrument,
+                side=PaperOrder.Side.SELL,
+                quantity=held - target,
+                created_by=None,
+            )
+    except ValidationError as exc:
+        error = _first_error_message(exc)[:200]
+    _set_link_result(locked.pk, signal=signal, error=error, update_signal=True)
+    return True
+
+
+def process_new_candles(
+    *,
+    instrument: Instrument,
+    timeframe: str,
+    timestamps,
+    runner: StrategyRunner | None = None,
+) -> int:
+    """Run active strategy links when new candles for an instrument arrive.
+
+    Returns the number of link-candle pairs claimed and processed. Each link
+    handles a candle once, in timestamp order. A signal of 1 buys the link
+    quantity. A signal of 0 or -1 closes the held position.
+    """
+    timestamps = sorted({timestamp for timestamp in timestamps if timestamp is not None})
+    if not timestamps:
+        return 0
+    links = list(
+        PaperStrategyLink.objects.filter(
+            instrument=instrument,
+            timeframe=timeframe,
+            is_active=True,
+            account__is_active=True,
+        ).select_related("account", "instrument", "strategy_version")
+    )
+    if not links:
+        return 0
+    if runner is None:
+        runner = get_runner()
+    processed = 0
+    for link in links:
+        for timestamp in timestamps:
+            if _process_link_candle(link, timestamp, runner):
+                processed += 1
+    return processed
 
 
 def _positions_for(account: PaperAccount) -> list[dict]:

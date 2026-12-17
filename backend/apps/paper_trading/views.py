@@ -13,16 +13,28 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.markets.models import Instrument
+from apps.strategies.models import StrategyVersion
 from apps.workspaces.access import get_membership_or_404, require_write_role
 
-from .models import PaperAccount, PaperOrder
+from .models import PaperAccount, PaperOrder, PaperStrategyLink
 from .serializers import (
     PaperAccountCreateSerializer,
     PaperAccountSerializer,
     PaperOrderCreateSerializer,
     PaperOrderSerializer,
+    PaperStrategyLinkCreateSerializer,
+    PaperStrategyLinkSerializer,
+    PaperStrategyLinkUpdateSerializer,
 )
-from .services import account_snapshot, cancel_order, create_account, place_order
+from .services import (
+    account_snapshot,
+    cancel_order,
+    create_account,
+    create_strategy_link,
+    delete_strategy_link,
+    place_order,
+    update_strategy_link,
+)
 
 
 def _to_drf_error(exc: DjangoValidationError) -> DRFValidationError:
@@ -163,6 +175,115 @@ class PaperOrderListCreateView(APIView):
         return Response(PaperOrderSerializer(order).data, status=status.HTTP_201_CREATED)
 
 
+class PaperStrategyLinkListCreateView(APIView):
+    """List strategy links for an account and link a new version."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, account_id):
+        get_membership_or_404(request.user, workspace_id)
+        account = _get_account_or_404(workspace_id, account_id)
+        links = (
+            account.strategy_links.select_related(
+                "strategy_version__strategy", "instrument"
+            )
+        )
+        return Response(PaperStrategyLinkSerializer(links, many=True).data)
+
+    def post(self, request, workspace_id, account_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        account = _get_account_or_404(workspace_id, account_id)
+        serializer = PaperStrategyLinkCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        version = StrategyVersion.objects.filter(
+            pk=data["version_id"],
+            strategy__workspace_id=workspace_id,
+        ).first()
+        if version is None:
+            raise NotFound("Strategy version not found.")
+        instrument = Instrument.objects.filter(pk=data["instrument_id"]).first()
+        if instrument is None:
+            raise DRFValidationError({"instrument_id": "Instrument not found."})
+        try:
+            link = create_strategy_link(
+                account=account,
+                strategy_version=version,
+                instrument=instrument,
+                timeframe=data["timeframe"],
+                quantity=data["quantity"],
+                parameters=data.get("parameters") or {},
+                created_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        link = (
+            PaperStrategyLink.objects.filter(pk=link.pk)
+            .select_related("strategy_version__strategy", "instrument")
+            .first()
+        )
+        return Response(
+            PaperStrategyLinkSerializer(link).data, status=status.HTTP_201_CREATED
+        )
+
+
+class PaperStrategyLinkDetailView(APIView):
+    """Read, update or delete one strategy link of a paper account."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _get_link_or_404(self, workspace_id, account_id, link_id) -> PaperStrategyLink:
+        link = (
+            PaperStrategyLink.objects.filter(
+                pk=link_id,
+                account_id=account_id,
+                account__workspace_id=workspace_id,
+            )
+            .select_related("strategy_version__strategy", "instrument", "account")
+            .first()
+        )
+        if link is None:
+            raise NotFound("Paper strategy link not found.")
+        return link
+
+    def get(self, request, workspace_id, account_id, link_id):
+        get_membership_or_404(request.user, workspace_id)
+        link = self._get_link_or_404(workspace_id, account_id, link_id)
+        return Response(PaperStrategyLinkSerializer(link).data)
+
+    def patch(self, request, workspace_id, account_id, link_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        link = self._get_link_or_404(workspace_id, account_id, link_id)
+        serializer = PaperStrategyLinkUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            link = update_strategy_link(
+                link=link,
+                is_active=data.get("is_active"),
+                quantity=data.get("quantity"),
+                parameters=data.get("parameters"),
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        link = (
+            PaperStrategyLink.objects.filter(pk=link.pk)
+            .select_related("strategy_version__strategy", "instrument")
+            .first()
+        )
+        return Response(PaperStrategyLinkSerializer(link).data)
+
+    def delete(self, request, workspace_id, account_id, link_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        link = self._get_link_or_404(workspace_id, account_id, link_id)
+        delete_strategy_link(link=link, actor=request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class PaperOrderCancelView(APIView):
     """Cancel a pending paper order."""
 
@@ -176,7 +297,7 @@ class PaperOrderCancelView(APIView):
         if order is None:
             raise NotFound("Paper order not found.")
         try:
-            order = cancel_order(account=account, order=order)
+            order = cancel_order(account=account, order=order, actor=request.user)
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(PaperOrderSerializer(order).data)

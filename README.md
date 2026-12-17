@@ -13,13 +13,13 @@ aegis/
 ├── backend/                 Django + DRF application
 │   ├── config/              Project settings and URLs
 │   ├── apps/
-│   │   ├── accounts/        Authentication (milestone 3, models done)
-│   │   ├── workspaces/      Tenancy and permissions (milestone 3, models done)
+│   │   ├── accounts/        Authentication and sessions
+│   │   ├── workspaces/      Tenancy, permissions and audit log
 │   │   ├── markets/         Instruments and historical candles (milestone 4)
 │   │   ├── strategies/      Strategy metadata, immutable versions and sandbox runner (milestone 5)
 │   │   ├── backtesting/     Historical simulation and performance metrics (milestone 6)
 │   │   ├── paper_trading/   Virtual accounts, orders and fills (milestone 7)
-│   │   ├── portfolios/      Portfolio composition
+│   │   ├── portfolios/      Portfolio composition (planned)
 │   │   └── analytics/       Quantitative research engine
 │   ├── tests/
 │   ├── manage.py
@@ -95,6 +95,11 @@ login require an authenticated session.
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List paper orders with fills |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order (owner, admin, member) |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/` | Cancel a pending order (owner, admin, member) |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/` | List strategy links for the account |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/` | Link a strategy version for automatic trading (owner, admin, member) |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | One strategy link |
+| PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | Change active flag, quantity or parameters (owner, admin, member) |
+| DELETE | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | Delete a strategy link (owner, admin, member) |
 
 Login is rate limited per IP address and per email address. Signup is rate
 limited per IP address. Candle reads are rate limited per user. Rates are in
@@ -105,7 +110,9 @@ Ingestion is a service call (`apps.markets.ingestion.ingest_candles` or
 `ingest_from_adapter`).
 
 Workspace-scoped endpoints return 404 when the caller is not a member of the
-workspace. Viewers can read only. Owners, admins and members can create
+workspace. Viewers can read only. Services write an append-only `AuditLog`
+entry for important workspace events, for example `workspace.created`,
+`strategy.version_added`, `backtest.completed` and `paper_order.filled`. Owners, admins and members can create
 strategies and versions and run them. Strategy versions have no update or
 delete endpoints. A run takes `{"prices": [...]}` and optional `parameters`,
 returns `{"signals": [...]}`, maps input errors to 400 and sandbox errors to
@@ -140,6 +147,13 @@ The script builds the image, creates a small "Sandbox verification" workspace
 with hourly candles and a simple strategy, submits one backtest through the
 Docker sandbox and prints the result. It exits with code 1 on any failure.
 
+An opt-in test does the same inside the test suite. It is skipped unless
+`AEGIS_TEST_DOCKER=1` is set:
+
+```powershell
+$env:AEGIS_TEST_DOCKER="1"; python manage.py test tests.test_sandbox_docker
+```
+
 `apps.backtesting` runs a strategy version over stored candles with a selected
 timeframe and date range, then simulates fills with fees and slippage. Signals
 are target positions (-1 short, 0 flat, 1 long); the signal from one bar
@@ -154,6 +168,13 @@ positions are supported. Viewers can read accounts, positions and orders;
 owners, admins and members can create accounts, place orders and cancel
 pending orders. Celery Beat tries to fill pending limit orders each minute.
 See ADR 0014.
+
+A workspace can link a strategy version to a paper account for automatic
+trading. When a new candle is ingested for the link's instrument and timeframe,
+a Celery task runs the version through the sandbox and places a market order.
+Signal 1 buys the link quantity; signal 0 or -1 closes the position. The link
+is workspace-scoped, processes each candle once and stores the last error. See
+ADR 0016.
 
 `apps.markets.adapters.BinanceSpotAdapter` is the first real provider adapter.
 It reads public klines from the Binance Spot API. Example:

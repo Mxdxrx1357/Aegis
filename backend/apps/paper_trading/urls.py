@@ -5,6 +5,8 @@ from .views import (
     PaperAccountListCreateView,
     PaperOrderCancelView,
     PaperOrderListCreateView,
+    PaperStrategyLinkDetailView,
+    PaperStrategyLinkListCreateView,
 )
 
 app_name = "paper_trading"
@@ -21,5 +23,15 @@ urlpatterns = [
         "accounts/<uuid:account_id>/orders/<uuid:order_id>/cancel/",
         PaperOrderCancelView.as_view(),
         name="order-cancel",
+    ),
+    path(
+        "accounts/<uuid:account_id>/strategies/",
+        PaperStrategyLinkListCreateView.as_view(),
+        name="strategy-link-list-create",
+    ),
+    path(
+        "accounts/<uuid:account_id>/strategies/<uuid:link_id>/",
+        PaperStrategyLinkDetailView.as_view(),
+        name="strategy-link-detail",
     ),
 ]

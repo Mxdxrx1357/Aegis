@@ -2,7 +2,9 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from .models import PaperAccount, PaperFill, PaperOrder
+from django.core.exceptions import ValidationError as DjangoValidationError
+
+from .models import PaperAccount, PaperFill, PaperOrder, PaperStrategyLink
 
 
 class PaperFillSerializer(serializers.ModelSerializer):
@@ -59,6 +61,74 @@ class PaperAccountSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = fields
+
+
+class PaperStrategyLinkSerializer(serializers.ModelSerializer):
+    account_id = serializers.UUIDField(read_only=True)
+    strategy_id = serializers.UUIDField(source="strategy_version.strategy_id", read_only=True)
+    strategy_name = serializers.CharField(source="strategy_version.strategy.name", read_only=True)
+    version_id = serializers.UUIDField(source="strategy_version_id", read_only=True)
+    version_number = serializers.IntegerField(source="strategy_version.version", read_only=True)
+    instrument_id = serializers.UUIDField(read_only=True)
+    instrument_symbol = serializers.CharField(source="instrument.symbol", read_only=True)
+    instrument_exchange = serializers.CharField(source="instrument.exchange", read_only=True)
+    created_by_id = serializers.UUIDField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = PaperStrategyLink
+        fields = [
+            "id",
+            "account_id",
+            "strategy_id",
+            "strategy_name",
+            "version_id",
+            "version_number",
+            "instrument_id",
+            "instrument_symbol",
+            "instrument_exchange",
+            "timeframe",
+            "quantity",
+            "parameters",
+            "is_active",
+            "last_signal",
+            "last_candle_at",
+            "last_error",
+            "created_by_id",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class PaperStrategyLinkCreateSerializer(serializers.Serializer):
+    version_id = serializers.UUIDField()
+    instrument_id = serializers.UUIDField()
+    timeframe = serializers.CharField(max_length=4)
+    quantity = serializers.DecimalField(max_digits=36, decimal_places=12)
+    parameters = serializers.JSONField(required=False, default=dict)
+
+    def validate_parameters(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Parameters must be a JSON object.")
+        return value
+
+
+class PaperStrategyLinkUpdateSerializer(serializers.Serializer):
+    is_active = serializers.BooleanField(required=False)
+    quantity = serializers.DecimalField(
+        max_digits=36, decimal_places=12, required=False
+    )
+    parameters = serializers.JSONField(required=False)
+
+    def validate_parameters(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Parameters must be a JSON object.")
+        return value
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Provide at least one field to update.")
+        return attrs
 
 
 class PaperAccountCreateSerializer(serializers.Serializer):

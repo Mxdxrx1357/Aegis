@@ -22,8 +22,13 @@ from decimal import Decimal, InvalidOperation
 from typing import Iterable, Protocol
 
 from django.db import transaction
+from django.dispatch import Signal
 
 from .models import Candle, Instrument
+
+# Sent after a transaction commits with newly inserted candles. Receivers get
+# ``instrument_id``, ``timeframe`` and ``timestamps``.
+candles_ingested = Signal()
 
 # Timeframe to bar length. "1w" and "1mo" are not fixed lengths, so they have
 # their own alignment rules below.
@@ -238,6 +243,18 @@ def ingest_candles(
 
     result.inserted = sum(1 for ts in unique if ts not in existing)
     result.updated = len(unique) - result.inserted
+    new_timestamps = sorted(ts for ts in unique if ts not in existing)
+    if new_timestamps:
+        instrument_id = instrument.id
+        ingested_timeframe = timeframe
+        transaction.on_commit(
+            lambda: candles_ingested.send(
+                sender=ingest_candles,
+                instrument_id=instrument_id,
+                timeframe=ingested_timeframe,
+                timestamps=new_timestamps,
+            )
+        )
     return result
 
 

@@ -20,6 +20,7 @@ from django.db.models import F, Q
 
 from apps.markets.models import (
     PRICE_DECIMAL_PLACES,
+    Candle,
     PRICE_MAX_DIGITS,
     QUANTITY_DECIMAL_PLACES,
     QUANTITY_MAX_DIGITS,
@@ -210,6 +211,92 @@ class PaperOrder(models.Model):
 
     def __str__(self) -> str:
         return f"{self.side} {self.quantity} {self.instrument_id} ({self.status})"
+
+
+class PaperStrategyLink(models.Model):
+    """Links one strategy version to a paper account for automatic trading.
+
+    The link is workspace-scoped through its account. ``last_candle_at`` marks
+    the newest candle that the link has already processed, so each candle is
+    handled once.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        PaperAccount,
+        on_delete=models.CASCADE,
+        related_name="strategy_links",
+    )
+    strategy_version = models.ForeignKey(
+        "strategies.StrategyVersion",
+        on_delete=models.CASCADE,
+        related_name="paper_strategy_links",
+    )
+    instrument = models.ForeignKey(
+        "markets.Instrument",
+        on_delete=models.PROTECT,
+        related_name="paper_strategy_links",
+    )
+    timeframe = models.CharField(max_length=4, choices=Candle.Timeframe.choices)
+    quantity = models.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS, decimal_places=QUANTITY_DECIMAL_PLACES
+    )
+    parameters = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Caller parameter overrides for this link.",
+    )
+    is_active = models.BooleanField(default=True)
+    last_signal = models.SmallIntegerField(null=True, blank=True)
+    last_candle_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_paper_strategy_links",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["account", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "strategy_version", "instrument", "timeframe"],
+                name="paper_strategy_link_unique",
+            ),
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0),
+                name="paper_strategy_link_positive_quantity",
+            ),
+            models.CheckConstraint(
+                condition=Q(last_signal__isnull=True) | Q(last_signal__in=[-1, 0, 1]),
+                name="paper_strategy_link_valid_signal",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if (
+            self.account_id
+            and self.strategy_version_id
+            and self.account.workspace_id != self.strategy_version.strategy.workspace_id
+        ):
+            errors["strategy_version"] = "Strategy version must belong to this workspace."
+        if self.timeframe and self.timeframe not in Candle.Timeframe.values:
+            errors["timeframe"] = "Unknown timeframe."
+        if self.quantity is not None and self.quantity <= 0:
+            errors["quantity"] = "Quantity must be greater than zero."
+        if self.parameters is not None and not isinstance(self.parameters, dict):
+            errors["parameters"] = "Parameters must be a JSON object."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self) -> str:
+        return f"{self.strategy_version} -> {self.account} ({self.instrument_id})"
 
 
 class PaperFill(models.Model):

@@ -1,9 +1,14 @@
 """Celery tasks for paper trading."""
 
+from datetime import timezone as dt_timezone
+
 from celery import shared_task
+from django.utils.dateparse import parse_datetime
+
+from apps.markets.models import Instrument
 
 from .models import PaperAccount
-from .services import process_pending_orders
+from .services import process_new_candles, process_pending_orders
 
 
 @shared_task
@@ -13,3 +18,24 @@ def process_paper_pending_orders() -> int:
     for account in PaperAccount.objects.filter(is_active=True):
         changed += process_pending_orders(account=account)
     return changed
+
+
+@shared_task
+def run_paper_strategy_links(instrument_id, timeframe: str, timestamps) -> int:
+    """Run paper strategy links for newly arrived candles."""
+    instrument = Instrument.objects.filter(pk=instrument_id).first()
+    if instrument is None:
+        return 0
+    parsed = []
+    for raw in timestamps:
+        value = parse_datetime(raw) if isinstance(raw, str) else raw
+        if value is None:
+            continue
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=dt_timezone.utc)
+        parsed.append(value)
+    return process_new_candles(
+        instrument=instrument,
+        timeframe=timeframe,
+        timestamps=parsed,
+    )

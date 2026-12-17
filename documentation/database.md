@@ -28,6 +28,7 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
 | PaperAccount | Virtual trading accounts | workspace | Implemented (milestone 7) |
 | PaperOrder | Simulated orders | workspace | Implemented (milestone 7) |
 | PaperFill | Simulated executions | workspace | Implemented (milestone 7) |
+| PaperStrategyLink | Strategy version linked to a paper account | workspace | Implemented |
 | Portfolio | Portfolio composition | workspace | Planned |
 | AuditLog | Important user and system events | workspace | Implemented (milestone 3) |
 
@@ -119,6 +120,13 @@ The following items still need work in provider adapters and scheduled jobs:
   `action`, `target_type`, `target_id`, JSON `metadata`, `created_at` (UTC).
 - Check constraint `audit_log_action_not_empty`.
 - Ordered newest first.
+- Services call `apps.workspaces.services.record_audit_event`. The current
+  events are `workspace.created`, `workspace.member_added`,
+  `strategy.created`, `strategy.version_added`, `backtest.completed`,
+  `backtest.failed`, `paper_account.created`, `paper_order.placed`,
+  `paper_order.filled`, `paper_order.rejected`, `paper_order.cancelled`,
+  `paper_strategy_link.created`, `paper_strategy_link.updated` and
+  `paper_strategy_link.deleted`.
 
 ### Rules in code
 
@@ -211,6 +219,19 @@ The following items still need work in provider adapters and scheduled jobs:
   `price` and `fee` `Decimal(28,10)`, `filled_at` UTC. Check constraints
   require positive quantity and price and non-negative fee.
 
+### `PaperStrategyLink` (`paper_trading`)
+
+- Primary key UUID. `account` FK (`CASCADE`), `strategy_version` FK
+  (`CASCADE`), `instrument` FK (`PROTECT`), `timeframe`, positive `quantity`
+  `Decimal(36,12)`, `parameters` JSON object, `is_active`, `last_signal`
+  (-1, 0, 1 or null), `last_candle_at` (UTC), `last_error`, `created_by`
+  (`SET_NULL`), timestamps.
+- `UNIQUE (account, strategy_version, instrument, timeframe)` named
+  `paper_strategy_link_unique`.
+- Check constraints: positive quantity and valid last signal.
+- Scoped to the account's workspace. The service rejects a strategy version
+  from another workspace. See ADR 0016.
+
 ## 8. Storage growth plan
 
 Candles grow without bound. Start with ordinary PostgreSQL and:
@@ -221,19 +242,19 @@ Candles grow without bound. Start with ordinary PostgreSQL and:
 - evaluate partitioning by time (declarative partitioning) and TimescaleDB
   only after measuring real query and ingest performance.
 
-## 7. Money and quantity conventions
+## 9. Money and quantity conventions
 
 | Data | Type |
 | --- | --- |
 | Prices | `Decimal(28,10)` |
 | Quantities, volumes, contract sizes | `Decimal(36,12)` |
-| Fees, cash balances (planned) | `Decimal(28,10)` |
-| Ratios (planned) | `Decimal` where stored; research metrics may use `float64` inside NumPy |
+| Fees, cash balances | `Decimal(28,10)` |
+| Stored rates | `Decimal(10,8)`; research metrics may use `float64` inside NumPy |
 
 `float` is allowed inside numerical algorithms, but never for stored money,
 prices, quantities or order parameters.
 
-## 8. Migrations
+## 10. Migrations
 
 - One migration per logical change. Commit migrations with the code change.
 - Never edit an applied migration.
