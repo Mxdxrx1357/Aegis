@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     "apps.accounts.apps.AccountsConfig",
     "apps.workspaces.apps.WorkspacesConfig",
     "apps.markets.apps.MarketsConfig",
+    "apps.strategies.apps.StrategiesConfig",
 ]
 
 MIDDLEWARE = [

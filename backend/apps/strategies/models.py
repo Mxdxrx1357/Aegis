@@ -1,0 +1,138 @@
+"""Strategy metadata and immutable version definitions.
+
+Design notes
+------------
+- Strategies belong to a workspace. A version belongs to one strategy, so it
+  is workspace-scoped through its strategy.
+- ``StrategyVersion`` rows are immutable. The model refuses updates to a saved
+  row and the queryset refuses ``update()``.
+- A version stores source code and parameters as data. Code never runs in the
+  Django process (ADR 0007).
+- All timestamps are stored in UTC (``USE_TZ = True``).
+"""
+
+import uuid
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models import Q
+
+from apps.workspaces.models import Workspace
+
+
+class Strategy(models.Model):
+    """A workspace's trading idea. Its code lives in version rows."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="strategies",
+    )
+    name = models.CharField(max_length=150)
+    description = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_strategies",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["workspace", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "name"],
+                name="strategy_unique_workspace_name",
+            ),
+            models.CheckConstraint(
+                condition=~Q(name=""),
+                name="strategy_name_not_empty",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        self.name = (self.name or "").strip()
+        if not self.name:
+            raise ValidationError({"name": "Strategy name cannot be empty."})
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class ImmutableVersionQuerySet(models.QuerySet):
+    """Version rows cannot be changed after they are created."""
+
+    def update(self, **kwargs):
+        raise ValidationError("Strategy versions are immutable and cannot be changed.")
+
+
+class StrategyVersion(models.Model):
+    """One immutable snapshot of a strategy's code and parameters."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    strategy = models.ForeignKey(
+        Strategy,
+        on_delete=models.CASCADE,
+        related_name="versions",
+    )
+    version = models.PositiveIntegerField(
+        help_text="Version number within the strategy, starting at 1.",
+    )
+    code = models.TextField(
+        help_text="Strategy source code as text. It never runs in the Django process.",
+    )
+    parameters = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Default parameter values as a JSON object.",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_strategy_versions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    objects = ImmutableVersionQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["strategy", "-version"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["strategy", "version"],
+                name="strategy_version_unique_number",
+            ),
+            models.CheckConstraint(
+                condition=Q(version__gte=1),
+                name="strategy_version_positive_number",
+            ),
+            models.CheckConstraint(
+                condition=~Q(code=""),
+                name="strategy_version_code_not_empty",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if not (self.code or "").strip():
+            raise ValidationError({"code": "Strategy code cannot be empty."})
+        if self.version is not None and self.version < 1:
+            raise ValidationError({"version": "Version number must be at least 1."})
+        if not isinstance(self.parameters, dict):
+            raise ValidationError({"parameters": "Parameters must be a JSON object."})
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Strategy versions are immutable and cannot be changed.")
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.strategy.name} v{self.version}"
