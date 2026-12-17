@@ -100,6 +100,11 @@ class BacktestListCreateView(APIView):
                 created_by=request.user,
             )
         except BacktestExecutionError as exc:
+            if exc.concurrency:
+                return Response(
+                    {"id": str(exc.run.id), "detail": str(exc)},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
             if exc.input_error:
                 return Response(
                     {"id": str(exc.run.id), "detail": str(exc)},

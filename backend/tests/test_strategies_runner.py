@@ -23,7 +23,11 @@ from apps.strategies.runner import (
     validate_parameters,
     validate_prices,
 )
-from apps.strategies.sandbox import MAX_STDERR_CHARS, DockerSandboxRunner
+from apps.strategies.sandbox import (
+    DEFAULT_SECCOMP_PROFILE,
+    MAX_STDERR_CHARS,
+    DockerSandboxRunner,
+)
 from apps.strategies.services import add_strategy_version, create_strategy
 from apps.workspaces.services import create_workspace
 
@@ -247,11 +251,26 @@ class DockerSandboxRunnerTests(SimpleTestCase):
             ("--memory", "256m"),
             ("--cpus", "1"),
             ("--pids-limit", "64"),
+            ("--cap-drop", "ALL"),
         ):
             self.assertEqual(command[command.index(flag) + 1], value)
+        self.assertIn("no-new-privileges", command)
+        self.assertIn(f"seccomp={DEFAULT_SECCOMP_PROFILE.resolve()}", command)
+        self.assertTrue(DEFAULT_SECCOMP_PROFILE.is_file())
+        profile = json.loads(DEFAULT_SECCOMP_PROFILE.read_text(encoding="utf-8"))
+        self.assertEqual(profile["defaultAction"], "SCMP_ACT_ERRNO")
+        allowed = {name for rule in profile["syscalls"] for name in rule["names"]}
+        self.assertFalse(allowed & {"socket", "connect", "mount", "ptrace", "setuid"})
         self.assertIn("/tmp:rw,size=16m,noexec,nosuid", command)
         self.assertNotIn("--volume", command)
         self.assertNotIn("-v", command)
+
+    def test_custom_seccomp_profile_is_used_and_missing_profile_fails(self):
+        with self.assertRaises(ValueError):
+            DockerSandboxRunner(seccomp_profile="/no/such/seccomp.json")
+
+        runner = DockerSandboxRunner(seccomp_profile=DEFAULT_SECCOMP_PROFILE)
+        self.assertIn(f"seccomp={DEFAULT_SECCOMP_PROFILE.resolve()}", runner.build_command())
 
     def test_custom_docker_command_is_used(self):
         runner = DockerSandboxRunner(docker_command=["podman"])

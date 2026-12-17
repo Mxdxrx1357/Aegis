@@ -18,6 +18,7 @@ from apps.workspaces.access import get_membership_or_404, require_write_role
 
 from .models import Strategy, StrategyVersion
 from .runner import (
+    StrategyConcurrencyError,
     StrategyInputError,
     StrategyOutputError,
     StrategyRunner,
@@ -173,6 +174,10 @@ class StrategyVersionRunView(APIView):
             )
         except StrategyInputError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except StrategyConcurrencyError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
         except (StrategyOutputError, StrategySandboxError) as exc:
             logger.warning("Strategy run failed for %s: %s", version, exc)
             return Response(

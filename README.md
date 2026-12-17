@@ -134,7 +134,13 @@ docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
 
 The image runs `harness.py` as user `65534:65534`. It reads one JSON request
 on stdin and writes `{"signals": [...]}` on stdout. Docker is required for
-real strategy runs; the backend never runs strategy code on the host.
+real strategy runs; the backend never runs strategy code on the host. The
+runner adds `--network none`, a read-only root, a small `/tmp` tmpfs,
+`--cap-drop ALL`, `--security-opt no-new-privileges` and a seccomp profile
+from `infrastructure/docker/sandbox/seccomp.json`. The image base is pinned by
+digest. Each workspace can have at most
+`SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE` (default 2) sandbox runs at once;
+over the limit returns 429. See ADR 0017.
 
 To build the image and run one real backtest end to end with one command, run
 from the repository root with the backend virtualenv active:

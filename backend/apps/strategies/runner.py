@@ -33,6 +33,13 @@ class StrategySandboxError(StrategyRunnerError):
     """The sandbox could not run the strategy or returned an unusable answer."""
 
 
+SANDBOX_CONCURRENCY_MESSAGE = "Too many sandbox runs for this workspace. Try again later."
+
+
+class StrategyConcurrencyError(StrategyRunnerError):
+    """The workspace already has the maximum number of sandbox runs active."""
+
+
 @dataclass(frozen=True)
 class StrategyRunRequest:
     """Validated input for one strategy run."""
@@ -185,4 +192,7 @@ def run_strategy_version(
             raise StrategyInputError("parameters must be a JSON object.")
         merged.update(parameters)
     request = build_request(code=version.code, prices=prices, parameters=merged)
-    return runner.run(request)
+    from .concurrency import sandbox_run_slot
+
+    with sandbox_run_slot(version.strategy.workspace_id):
+        return runner.run(request)

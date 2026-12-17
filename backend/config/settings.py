@@ -189,6 +189,16 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
+# --- Strategy sandbox ---------------------------------------------------------
+# Each workspace may have this many strategy sandbox runs at the same time.
+# A slot row expires after the TTL so a crashed worker does not block the
+# workspace forever.
+
+SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE = int(
+    os.environ.get("SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE", "2")
+)
+SANDBOX_SLOT_TTL_SECONDS = int(os.environ.get("SANDBOX_SLOT_TTL_SECONDS", "120"))
+
 # --- Market data sync ---------------------------------------------------------
 # What the scheduled Binance sync fetches on each run: the timeframes to keep
 # up to date and how far back to refetch. The lookback rewrites recent bars and

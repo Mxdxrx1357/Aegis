@@ -13,6 +13,8 @@ from django.utils import timezone
 from apps.markets.models import Candle, Instrument
 from apps.strategies.models import StrategyVersion
 from apps.strategies.runner import (
+    SANDBOX_CONCURRENCY_MESSAGE,
+    StrategyConcurrencyError,
     StrategyInputError,
     StrategyOutputError,
     StrategyRunner,
@@ -52,10 +54,18 @@ def _serialise_timestamp(value) -> str:
 class BacktestExecutionError(RuntimeError):
     """A stored failed backtest run. ``input_error`` marks a caller error."""
 
-    def __init__(self, run: BacktestRun, message: str, *, input_error: bool = False):
+    def __init__(
+        self,
+        run: BacktestRun,
+        message: str,
+        *,
+        input_error: bool = False,
+        concurrency: bool = False,
+    ):
         super().__init__(message)
         self.run = run
         self.input_error = input_error
+        self.concurrency = concurrency
 
 
 def execute_backtest(
@@ -165,6 +175,25 @@ def execute_backtest(
             metadata={"status": run.status},
         )
         raise BacktestExecutionError(run, str(exc), input_error=True) from exc
+    except StrategyConcurrencyError as exc:
+        BacktestRun.objects.filter(pk=run.pk).update(
+            status=BacktestRun.Status.FAILED,
+            error_message=SANDBOX_CONCURRENCY_MESSAGE,
+            updated_at=timezone.now(),
+        )
+        run.status = BacktestRun.Status.FAILED
+        run.error_message = SANDBOX_CONCURRENCY_MESSAGE
+        record_audit_event(
+            workspace=workspace,
+            action="backtest.failed",
+            actor=created_by,
+            target_type="backtest_run",
+            target_id=str(run.id),
+            metadata={"status": run.status},
+        )
+        raise BacktestExecutionError(
+            run, SANDBOX_CONCURRENCY_MESSAGE, concurrency=True
+        ) from exc
     except (StrategySandboxError, StrategyOutputError) as exc:
         logger.warning("Backtest failed for %s: %s", strategy_version, exc)
         BacktestRun.objects.filter(pk=run.pk).update(

@@ -18,6 +18,7 @@ from apps.backtesting.engine import MAX_BACKTEST_CANDLES
 from apps.markets.models import Candle, Instrument
 from apps.strategies.models import StrategyVersion
 from apps.strategies.runner import (
+    StrategyConcurrencyError,
     StrategyInputError,
     StrategyOutputError,
     StrategyRunner,
@@ -548,6 +549,9 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
             runner=runner,
         )
     except StrategyInputError as exc:
+        _set_link_result(locked.pk, error=str(exc)[:200])
+        return True
+    except StrategyConcurrencyError as exc:
         _set_link_result(locked.pk, error=str(exc)[:200])
         return True
     except (StrategySandboxError, StrategyOutputError) as exc:

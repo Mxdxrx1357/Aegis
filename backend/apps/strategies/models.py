@@ -136,3 +136,22 @@ class StrategyVersion(models.Model):
 
     def __str__(self) -> str:
         return f"{self.strategy.name} v{self.version}"
+
+
+class SandboxSlot(models.Model):
+    """One active strategy sandbox run, used for the workspace limit."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="sandbox_slots",
+    )
+    expires_at = models.DateTimeField(db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"Sandbox slot for {self.workspace_id} until {self.expires_at}"

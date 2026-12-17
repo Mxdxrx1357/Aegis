@@ -24,6 +24,7 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
 | Candle | Historical OHLCV data | shared | Implemented |
 | Strategy | Strategy metadata | workspace | Implemented (milestone 5) |
 | StrategyVersion | Versioned algorithm definitions | workspace | Implemented (milestone 5) |
+| SandboxSlot | Active sandbox run slot per workspace | workspace | Implemented |
 | BacktestRun | Simulation results | workspace | Implemented (milestone 6) |
 | PaperAccount | Virtual trading accounts | workspace | Implemented (milestone 7) |
 | PaperOrder | Simulated orders | workspace | Implemented (milestone 7) |
@@ -160,6 +161,13 @@ The following items still need work in provider adapters and scheduled jobs:
   `StrategyVersion.objects.update()` raises `ValidationError`. Deleting a
   strategy or workspace removes versions by cascade.
 - Ordered newest version first within a strategy.
+
+### `SandboxSlot` (`strategies`)
+
+- Primary key UUID. `workspace` FK (`CASCADE`, related name `sandbox_slots`),
+  `expires_at` (UTC, indexed), `created_at`.
+- One row per active sandbox run. The service deletes the row after the run
+  and removes expired rows before it checks the workspace limit. See ADR 0017.
 
 ### Rules in code
 

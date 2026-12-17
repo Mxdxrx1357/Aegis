@@ -13,9 +13,12 @@ docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
 ```
 
 The image runs `harness.py` with only the Python standard library, as user
-`65534:65534`. The runner adds `--network none`, a read-only root filesystem,
-a 16 MB `/tmp` tmpfs, memory/CPU/process limits and a wall-clock timeout.
-Strategy code must define:
+`65534:65534`. The base image is pinned by SHA-256 digest. The runner adds
+`--network none`, a read-only root filesystem, a 16 MB `/tmp` tmpfs,
+`--cap-drop ALL`, `--security-opt no-new-privileges`, the seccomp profile in
+`sandbox/seccomp.json`, memory/CPU/process limits and a wall-clock timeout.
+Sandbox runs are capped per workspace by `SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE`
+(default 2). Strategy code must define:
 
 ```python
 def generate_signals(prices, parameters):

@@ -9,6 +9,7 @@ See ADR 0010 for the input and output checks.
 import json
 import subprocess
 from collections.abc import Sequence
+from pathlib import Path
 
 from .runner import (
     StrategyRunRequest,
@@ -24,6 +25,13 @@ DEFAULT_MAX_OUTPUT_BYTES = 1_000_000
 MAX_STDERR_CHARS = 500
 # nobody:nogroup. The sandbox image must allow this user to read the code.
 SANDBOX_USER = "65534:65534"
+DEFAULT_SECCOMP_PROFILE = (
+    Path(__file__).resolve().parents[3]
+    / "infrastructure"
+    / "docker"
+    / "sandbox"
+    / "seccomp.json"
+)
 
 
 class DockerSandboxRunner:
@@ -36,6 +44,7 @@ class DockerSandboxRunner:
         timeout: float = DEFAULT_TIMEOUT,
         max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
         docker_command: Sequence[str] = ("docker",),
+        seccomp_profile: str | Path | None = None,
     ):
         if timeout <= 0:
             raise ValueError("timeout must be greater than zero.")
@@ -45,6 +54,10 @@ class DockerSandboxRunner:
         self.timeout = timeout
         self.max_output_bytes = max_output_bytes
         self.docker_command = list(docker_command)
+        profile = DEFAULT_SECCOMP_PROFILE if seccomp_profile is None else seccomp_profile
+        self.seccomp_profile = Path(profile).resolve()
+        if not self.seccomp_profile.is_file():
+            raise ValueError(f"Seccomp profile not found: {self.seccomp_profile}")
 
     def build_command(self) -> list[str]:
         return [
@@ -57,6 +70,12 @@ class DockerSandboxRunner:
             "--read-only",
             "--tmpfs",
             "/tmp:rw,size=16m,noexec,nosuid",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--security-opt",
+            f"seccomp={self.seccomp_profile}",
             "--user",
             SANDBOX_USER,
             "--memory",
