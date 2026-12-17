@@ -11,5 +11,13 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/strategies/",
         include("apps.strategies.urls"),
     ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/backtests/",
+        include("apps.backtesting.urls"),
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/paper/",
+        include("apps.paper_trading.urls"),
+    ),
     path("api/v1/instruments/", include("apps.markets.urls")),
 ]

@@ -32,4 +32,4 @@ def get_membership_or_404(user, workspace_id) -> Membership:
 def require_write_role(membership: Membership) -> None:
     """Raise 403 when ``membership`` has the read-only viewer role."""
     if membership.role not in WRITE_ROLES:
-        raise PermissionDenied("Your role in this workspace cannot make changes.")
+        raise PermissionDenied("Your role in this workspace is read-only.")

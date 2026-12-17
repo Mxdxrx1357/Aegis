@@ -1,5 +1,7 @@
 """API tests for workspace-scoped strategies and immutable versions."""
 
+from unittest.mock import patch
+
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
@@ -7,6 +9,11 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.strategies.models import StrategyVersion
+from apps.strategies.runner import (
+    FakeStrategyRunner,
+    StrategyInputError,
+    StrategySandboxError,
+)
 from apps.strategies.services import add_strategy_version, create_strategy
 from apps.workspaces.models import Membership
 from apps.workspaces.services import add_member, create_workspace
@@ -403,3 +410,149 @@ class StrategyVersionDetailApiTests(StrategyApiTestCase):
         self.version.refresh_from_db()
         self.assertEqual(self.version.code, "return [1]")
         self.assertEqual(self.version.version, 1)
+
+
+class StrategyVersionRunApiTests(StrategyApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.version = add_strategy_version(
+            strategy=self.strategy,
+            code="def generate_signals(prices, parameters):\n    return [0] * len(prices)\n",
+            parameters={"window": 5},
+            created_by=self.owner,
+        )
+
+    def run_url(self, version=None, strategy=None, workspace=None):
+        return reverse(
+            "strategies:version-run",
+            kwargs={
+                "workspace_id": (workspace or self.workspace).id,
+                "strategy_id": (strategy or self.strategy).id,
+                "version_id": (version or self.version).id,
+            },
+        )
+
+    def run_with(self, fake, payload=None, user=None):
+        self.authenticate(user or self.member)
+        with patch("apps.strategies.views.get_runner", return_value=fake):
+            return self.client.post(
+                self.run_url(),
+                payload if payload is not None else {"prices": [100, 101]},
+                format="json",
+            )
+
+    def test_run_requires_authentication(self):
+        fake = FakeStrategyRunner()
+        with patch("apps.strategies.views.get_runner", return_value=fake):
+            response = self.client.post(self.run_url(), {"prices": [100]}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(fake.calls, [])
+
+    def test_viewer_cannot_run(self):
+        fake = FakeStrategyRunner()
+
+        response = self.run_with(fake, user=self.viewer)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(fake.calls, [])
+
+    def test_non_member_gets_404(self):
+        fake = FakeStrategyRunner()
+
+        response = self.run_with(fake, user=self.outsider)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(fake.calls, [])
+
+    def test_owner_admin_and_member_can_run(self):
+        for user in (self.owner, self.admin, self.member):
+            fake = FakeStrategyRunner(signals=[1, 0])
+            response = self.run_with(fake, user=user)
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data, {"signals": [1, 0]})
+            self.assertEqual(len(fake.calls), 1)
+            request = fake.calls[0]
+            self.assertEqual(request.code, self.version.code)
+            self.assertEqual(request.prices, [100.0, 101.0])
+            self.assertEqual(request.parameters, {"window": 5})
+
+    def test_run_parameters_override_version_defaults(self):
+        fake = FakeStrategyRunner()
+
+        response = self.run_with(
+            fake, {"prices": [100, 101, 102], "parameters": {"window": 10}}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(fake.calls[0].parameters, {"window": 10})
+        self.assertEqual(response.data, {"signals": [0, 0, 0]})
+
+    def test_run_rejects_bad_prices_in_serializer(self):
+        fake = FakeStrategyRunner()
+
+        for payload in ({}, {"prices": []}, {"prices": ["abc"]}):
+            response = self.run_with(fake, payload)
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn("prices", response.data)
+        self.assertEqual(fake.calls, [])
+
+    def test_run_maps_input_error_to_400(self):
+        fake = FakeStrategyRunner()
+
+        response = self.run_with(fake, {"prices": [100, -5]})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("greater than zero", response.data["detail"])
+        self.assertEqual(fake.calls, [])
+
+    def test_run_rejects_non_object_parameters(self):
+        fake = FakeStrategyRunner()
+
+        response = self.run_with(fake, {"prices": [100], "parameters": [1, 2]})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("parameters", response.data)
+        self.assertEqual(fake.calls, [])
+
+    def test_run_maps_sandbox_error_to_generic_502(self):
+        fake = FakeStrategyRunner(error=StrategySandboxError("internal trap details"))
+
+        response = self.run_with(fake)
+
+        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(response.data, {"detail": "The strategy sandbox failed."})
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_run_maps_output_error_to_502(self):
+        fake = FakeStrategyRunner(signals=[1])
+
+        response = self.run_with(fake, {"prices": [100, 101]})
+
+        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertIn("detail", response.data)
+
+    def test_runner_input_error_from_runner_is_mapped_to_400(self):
+        fake = FakeStrategyRunner(error=StrategyInputError("bad data"))
+
+        response = self.run_with(fake)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data, {"detail": "bad data"})
+
+    def test_run_version_from_other_strategy_or_workspace_returns_404(self):
+        other_strategy = create_strategy(workspace=self.workspace, name="Carry")
+        fake = FakeStrategyRunner()
+        self.authenticate(self.member)
+        with patch("apps.strategies.views.get_runner", return_value=fake):
+            response = self.client.post(
+                self.run_url(strategy=other_strategy), {"prices": [100]}, format="json"
+            )
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+            other_workspace = create_workspace(name="Other Desk", owner=self.outsider)
+            response = self.client.post(
+                self.run_url(workspace=other_workspace), {"prices": [100]}, format="json"
+            )
+            self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(fake.calls, [])

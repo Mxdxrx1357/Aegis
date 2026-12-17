@@ -5,6 +5,7 @@ from .views import (
     StrategyListCreateView,
     StrategyVersionDetailView,
     StrategyVersionListCreateView,
+    StrategyVersionRunView,
 )
 
 app_name = "strategies"
@@ -21,5 +22,10 @@ urlpatterns = [
         "<uuid:strategy_id>/versions/<uuid:version_id>/",
         StrategyVersionDetailView.as_view(),
         name="version-detail",
+    ),
+    path(
+        "<uuid:strategy_id>/versions/<uuid:version_id>/run/",
+        StrategyVersionRunView.as_view(),
+        name="version-run",
     ),
 ]

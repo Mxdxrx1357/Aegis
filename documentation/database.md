@@ -24,10 +24,10 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
 | Candle | Historical OHLCV data | shared | Implemented |
 | Strategy | Strategy metadata | workspace | Implemented (milestone 5) |
 | StrategyVersion | Versioned algorithm definitions | workspace | Implemented (milestone 5) |
-| BacktestRun | Simulation results | workspace | Planned |
-| PaperAccount | Virtual trading accounts | workspace | Planned |
-| PaperOrder | Simulated orders | workspace | Planned |
-| PaperFill | Simulated executions | workspace | Planned |
+| BacktestRun | Simulation results | workspace | Implemented (milestone 6) |
+| PaperAccount | Virtual trading accounts | workspace | Implemented (milestone 7) |
+| PaperOrder | Simulated orders | workspace | Implemented (milestone 7) |
+| PaperFill | Simulated executions | workspace | Implemented (milestone 7) |
 | Portfolio | Portfolio composition | workspace | Planned |
 | AuditLog | Important user and system events | workspace | Implemented (milestone 3) |
 
@@ -163,7 +163,55 @@ The following items still need work in provider adapters and scheduled jobs:
 - Strategy code is stored as text only. It never runs in the Django process
   (ADR 0007).
 
-## 6. Storage growth plan
+## 6. Implemented: backtesting (milestone 6)
+
+### `BacktestRun` (`backtesting`)
+
+- Primary key UUID. `workspace` FK (`CASCADE`), `strategy_version` FK
+  (`CASCADE`), `instrument` FK (`PROTECT`), `timeframe`, `start`, `end`,
+  `initial_capital` `Decimal(28,10)`, `fee_rate` `Decimal(10,8)`,
+  `slippage_bps` `Decimal(10,4)`, `parameters` JSON object.
+- `status`: `pending`, `running`, `completed` or `failed`. `error_message`
+  stores the generic sandbox message for sandbox failures.
+- `metrics` JSON (floats from the analytics package), `equity_curve` JSON list
+  of `{timestamp, equity}` and `trades` JSON list of
+  `{timestamp, side, quantity, price, fee}`. Money values in JSON are decimal
+  strings.
+- Check constraints: positive initial capital, `0 <= fee_rate < 1`,
+  non-negative slippage, `end > start`, valid status.
+- Index on `(workspace, -created_at)`.
+- A backtest is workspace-scoped directly and pins one strategy version. The
+  service rejects a version from another workspace.
+
+## 7. Implemented: paper trading (milestone 7)
+
+### `PaperAccount` (`paper_trading`)
+
+- Primary key UUID. `workspace` FK (`CASCADE`), `name` (unique per
+  workspace), `base_currency`, `initial_cash`, `cash`, `fee_rate`,
+  `is_active`, `created_by` (`SET_NULL`), timestamps.
+- Check constraints: non-empty name, positive initial cash, non-negative cash
+  and `0 <= fee_rate < 1`.
+
+### `PaperOrder` (`paper_trading`)
+
+- Primary key UUID. `account` FK (`CASCADE`), `instrument` FK (`PROTECT`),
+  `side` (`buy`/`sell`), `order_type` (`market`/`limit`), `quantity`
+  `Decimal(36,12)`, optional `limit_price` `Decimal(28,10)`, `status`
+  (`pending`, `filled`, `cancelled`, `rejected`), `reject_reason`, `created_by`
+  (`SET_NULL`), `created_at`, `updated_at`, `filled_at`.
+- Check constraints: positive quantity, valid side/type/status, and
+  `(order_type = 'market' AND limit_price IS NULL) OR (order_type = 'limit' AND
+  limit_price > 0)`.
+- Indexes on `(account, -created_at)` and `(account, status)`.
+
+### `PaperFill` (`paper_trading`)
+
+- Primary key UUID. `order` FK (`CASCADE`), `quantity` `Decimal(36,12)`,
+  `price` and `fee` `Decimal(28,10)`, `filled_at` UTC. Check constraints
+  require positive quantity and price and non-negative fee.
+
+## 8. Storage growth plan
 
 Candles grow without bound. Start with ordinary PostgreSQL and:
 

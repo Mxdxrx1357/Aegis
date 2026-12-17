@@ -53,3 +53,8 @@ class StrategyVersionCreateSerializer(serializers.Serializer):
     # service so the error shape stays the same.
     code = serializers.CharField(trim_whitespace=False)
     parameters = serializers.JSONField(required=False)
+
+
+class StrategyRunSerializer(serializers.Serializer):
+    prices = serializers.ListField(child=serializers.FloatField(), allow_empty=False)
+    parameters = serializers.DictField(required=False)

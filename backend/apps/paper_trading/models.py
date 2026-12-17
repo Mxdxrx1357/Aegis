@@ -1,0 +1,253 @@
+"""Paper trading models: virtual accounts, simulated orders and fills.
+
+Design notes
+------------
+- Every account belongs to a workspace. Orders belong to one account and one
+  instrument (shared market data).
+- Money and quantities use ``Decimal``. Account currency is metadata only in
+  v0.1; all amounts on an account are in its base currency.
+- Only long positions are supported. A sell cannot exceed the held quantity.
+- Orders fill against the latest stored candle close for the instrument
+  (ADR 0014).
+"""
+
+import uuid
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models import F, Q
+
+from apps.markets.models import (
+    PRICE_DECIMAL_PLACES,
+    PRICE_MAX_DIGITS,
+    QUANTITY_DECIMAL_PLACES,
+    QUANTITY_MAX_DIGITS,
+)
+from apps.workspaces.models import Workspace
+
+RATE_MAX_DIGITS = 10
+RATE_DECIMAL_PLACES = 8
+
+
+class PaperAccount(models.Model):
+    """A virtual trading account with a cash balance."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="paper_accounts",
+    )
+    name = models.CharField(max_length=120)
+    base_currency = models.CharField(max_length=12, default="USD")
+    initial_cash = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES
+    )
+    cash = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES
+    )
+    fee_rate = models.DecimalField(
+        max_digits=RATE_MAX_DIGITS,
+        decimal_places=RATE_DECIMAL_PLACES,
+        default="0.001",
+        help_text="Fraction of traded notional charged as a fee, for example 0.001 = 0.1%.",
+    )
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_paper_accounts",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["workspace", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "name"],
+                name="paper_account_unique_workspace_name",
+            ),
+            models.CheckConstraint(
+                condition=~Q(name=""),
+                name="paper_account_name_not_empty",
+            ),
+            models.CheckConstraint(
+                condition=Q(initial_cash__gt=0),
+                name="paper_account_positive_initial_cash",
+            ),
+            models.CheckConstraint(
+                condition=Q(cash__gte=0),
+                name="paper_account_non_negative_cash",
+            ),
+            models.CheckConstraint(
+                condition=Q(fee_rate__gte=0) & Q(fee_rate__lt=1),
+                name="paper_account_valid_fee_rate",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        self.name = (self.name or "").strip()
+        self.base_currency = (self.base_currency or "").strip().upper()
+        if not self.name:
+            errors["name"] = "Account name cannot be empty."
+        if self.initial_cash is not None and self.initial_cash <= 0:
+            errors["initial_cash"] = "Initial cash must be greater than zero."
+        if self.cash is not None and self.cash < 0:
+            errors["cash"] = "Cash cannot be negative."
+        if self.fee_rate is not None and not (0 <= self.fee_rate < 1):
+            errors["fee_rate"] = "Fee rate must be at least 0 and less than 1."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class PaperOrder(models.Model):
+    """A simulated buy or sell order for a paper account."""
+
+    class Side(models.TextChoices):
+        BUY = "buy", "Buy"
+        SELL = "sell", "Sell"
+
+    class OrderType(models.TextChoices):
+        MARKET = "market", "Market"
+        LIMIT = "limit", "Limit"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        FILLED = "filled", "Filled"
+        CANCELLED = "cancelled", "Cancelled"
+        REJECTED = "rejected", "Rejected"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        PaperAccount,
+        on_delete=models.CASCADE,
+        related_name="orders",
+    )
+    instrument = models.ForeignKey(
+        "markets.Instrument",
+        on_delete=models.PROTECT,
+        related_name="paper_orders",
+    )
+    side = models.CharField(max_length=4, choices=Side.choices)
+    order_type = models.CharField(max_length=6, choices=OrderType.choices, default=OrderType.MARKET)
+    quantity = models.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS, decimal_places=QUANTITY_DECIMAL_PLACES
+    )
+    limit_price = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    reject_reason = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_paper_orders",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    filled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0),
+                name="paper_order_positive_quantity",
+            ),
+            models.CheckConstraint(
+                condition=Q(side__in=["buy", "sell"]),
+                name="paper_order_valid_side",
+            ),
+            models.CheckConstraint(
+                condition=Q(order_type__in=["market", "limit"]),
+                name="paper_order_valid_type",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=["pending", "filled", "cancelled", "rejected"]),
+                name="paper_order_valid_status",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(order_type="market", limit_price__isnull=True)
+                    | Q(order_type="limit", limit_price__isnull=False, limit_price__gt=0)
+                ),
+                name="paper_order_valid_limit_price",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["account", "-created_at"], name="paper_order_acct_created_idx"),
+            models.Index(fields=["account", "status"], name="paper_order_acct_status_idx"),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.quantity is not None and self.quantity <= 0:
+            errors["quantity"] = "Quantity must be greater than zero."
+        if self.order_type == self.OrderType.LIMIT:
+            if self.limit_price is None or self.limit_price <= 0:
+                errors["limit_price"] = "Limit orders need a positive limit price."
+        elif self.limit_price is not None:
+            errors["limit_price"] = "Market orders must not have a limit price."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self) -> str:
+        return f"{self.side} {self.quantity} {self.instrument_id} ({self.status})"
+
+
+class PaperFill(models.Model):
+    """One simulated execution of a paper order."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(
+        PaperOrder,
+        on_delete=models.CASCADE,
+        related_name="fills",
+    )
+    quantity = models.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS, decimal_places=QUANTITY_DECIMAL_PLACES
+    )
+    price = models.DecimalField(max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES)
+    fee = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        default="0",
+    )
+    filled_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["filled_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(quantity__gt=0),
+                name="paper_fill_positive_quantity",
+            ),
+            models.CheckConstraint(
+                condition=Q(price__gt=0),
+                name="paper_fill_positive_price",
+            ),
+            models.CheckConstraint(
+                condition=Q(fee__gte=0),
+                name="paper_fill_non_negative_fee",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.quantity} @ {self.price}"

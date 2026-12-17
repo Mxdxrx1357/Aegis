@@ -1,0 +1,299 @@
+"""Historical simulation engine for target-position signals.
+
+Rules (see ADR 0013):
+- A signal is a target position per bar: -1 short, 0 flat, 1 long.
+- The signal from bar ``i`` is executed at the open of bar ``i + 1``. This
+  avoids look-ahead bias. The last signal never trades because no later bar
+  exists.
+- When the target changes, the position is rebalanced at the open to the
+  equity value at that open, divided by the execution price and fee
+  allowance. No leverage is used.
+- Execution price includes slippage against the trade direction: buy price is
+  ``price * (1 + slip)`` and sell price is ``price * (1 - slip)``.
+- Fees are ``notional * fee_rate`` on each trade.
+- Equity is marked at each bar close. Any open position is closed at the last
+  bar close with normal costs so the final equity is cash only.
+- If equity falls to zero or below (possible with short positions), trading
+  stops and equity is fixed at zero.
+
+Money calculations use ``Decimal``. Performance metrics use the analytics
+package in ``float64``.
+"""
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+from apps.analytics.risk import (
+    annualized_return,
+    annualized_volatility,
+    calmar_ratio,
+    max_drawdown,
+    sharpe_ratio,
+    sortino_ratio,
+)
+
+PERIODS_PER_YEAR = {
+    "1m": 365 * 24 * 60,
+    "5m": 365 * 24 * 12,
+    "15m": 365 * 24 * 4,
+    "30m": 365 * 24 * 2,
+    "1h": 365 * 24,
+    "4h": 365 * 6,
+    "1d": 365,
+    "1w": 52,
+    "1mo": 12,
+}
+MAX_BACKTEST_CANDLES = 5000
+
+
+class BacktestInputError(ValueError):
+    """The backtest inputs cannot produce a simulation."""
+
+
+@dataclass(frozen=True)
+class Bar:
+    timestamp: object
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+
+
+@dataclass(frozen=True)
+class Trade:
+    timestamp: object
+    side: str
+    quantity: Decimal
+    price: Decimal
+    fee: Decimal
+
+
+@dataclass(frozen=True)
+class BacktestResult:
+    final_equity: Decimal
+    equity_curve: list[tuple[object, Decimal]]
+    trades: list[Trade]
+    metrics: dict
+
+
+def periods_per_year_for(timeframe: str) -> int:
+    try:
+        return PERIODS_PER_YEAR[timeframe]
+    except KeyError as exc:
+        raise BacktestInputError(f"Unknown timeframe: {timeframe}.") from exc
+
+
+def simulate(
+    *,
+    candles,
+    signals,
+    initial_capital: Decimal,
+    fee_rate: Decimal,
+    slippage_bps: Decimal,
+    timeframe: str = "1d",
+) -> BacktestResult:
+    """Run one simulation on ordered candles and validated signals."""
+    bars = list(candles)
+    if len(bars) < 2:
+        raise BacktestInputError("A backtest needs at least two candles.")
+    if len(bars) > MAX_BACKTEST_CANDLES:
+        raise BacktestInputError(
+            f"A backtest supports at most {MAX_BACKTEST_CANDLES} candles."
+        )
+    if len(signals) != len(bars):
+        raise BacktestInputError("Signals must have one entry per candle.")
+    initial_capital = Decimal(initial_capital)
+    fee_rate = Decimal(fee_rate)
+    slippage_bps = Decimal(slippage_bps)
+    if initial_capital <= 0:
+        raise BacktestInputError("Initial capital must be greater than zero.")
+    if not (Decimal("0") <= fee_rate < Decimal("1")):
+        raise BacktestInputError("Fee rate must be at least 0 and less than 1.")
+    if slippage_bps < 0:
+        raise BacktestInputError("Slippage cannot be negative.")
+
+    slip = slippage_bps / Decimal("10000")
+    buy_multiplier = Decimal("1") + slip
+    sell_multiplier = Decimal("1") - slip
+    if sell_multiplier <= 0:
+        raise BacktestInputError("Slippage is too large.")
+
+    cash = initial_capital
+    quantity = Decimal("0")
+    target_position = 0
+    trades: list[Trade] = []
+    equity_curve: list[tuple[object, Decimal]] = []
+
+    def execute(delta: Decimal, bar_price: Decimal, timestamp, *, fee_override=None):
+        nonlocal cash, quantity
+        if delta > 0:
+            price = bar_price * buy_multiplier
+            side = "buy"
+        else:
+            price = bar_price * sell_multiplier
+            side = "sell"
+        notional = abs(delta) * price
+        fee = notional * fee_rate if fee_override is None else fee_override
+        if delta > 0:
+            cash -= notional + fee
+        else:
+            cash += notional - fee
+        quantity += delta
+        trades.append(Trade(timestamp, side, abs(delta), price, fee))
+
+    for index, bar in enumerate(bars):
+        target = signals[index - 1] if index > 0 else 0
+        if target != target_position:
+            equity_at_open = cash + quantity * bar.open
+            if equity_at_open <= 0:
+                if quantity != 0:
+                    trades.append(
+                        Trade(
+                            bar.timestamp,
+                            "sell" if quantity > 0 else "buy",
+                            abs(quantity),
+                            bar.close,
+                            Decimal("0"),
+                        )
+                    )
+                    quantity = Decimal("0")
+                cash = Decimal("0")
+                target_position = 0
+                target = 0
+            else:
+                if target == 0:
+                    desired = Decimal("0")
+                else:
+                    exec_price = bar.open * (buy_multiplier if target > 0 else sell_multiplier)
+                    size = equity_at_open / (exec_price * (Decimal("1") + fee_rate))
+                    desired = size if target > 0 else -size
+                delta = desired - quantity
+                if delta != 0:
+                    execute(delta, bar.open, bar.timestamp)
+                target_position = target
+
+        equity = cash + quantity * bar.close
+        if equity <= 0:
+            if quantity != 0:
+                trades.append(
+                    Trade(
+                        bar.timestamp,
+                        "sell" if quantity > 0 else "buy",
+                        abs(quantity),
+                        bar.close,
+                        Decimal("0"),
+                    )
+                )
+                quantity = Decimal("0")
+                target_position = 0
+            cash = Decimal("0")
+            equity = Decimal("0")
+        equity_curve.append((bar.timestamp, equity))
+
+    last_bar = bars[-1]
+    if quantity != 0:
+        execute(-quantity, last_bar.close, last_bar.timestamp)
+        target_position = 0
+        equity_curve[-1] = (last_bar.timestamp, cash)
+
+    final_equity = cash
+    metrics = compute_metrics(
+        equity_curve=equity_curve,
+        initial_capital=initial_capital,
+        final_equity=final_equity,
+        trade_count=len(trades),
+        timeframe=timeframe,
+    )
+    return BacktestResult(
+        final_equity=final_equity,
+        equity_curve=equity_curve,
+        trades=trades,
+        metrics=metrics,
+    )
+
+
+def _optional_metric(value: float) -> float | None:
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    return value
+
+
+def compute_metrics(
+    *,
+    equity_curve: list[tuple[object, Decimal]],
+    initial_capital: Decimal,
+    final_equity: Decimal,
+    trade_count: int,
+    timeframe: str,
+) -> dict:
+    """Compute performance metrics from the equity curve.
+
+    Research metrics are ``float64``. Undefined ratios (for example Sharpe
+    with zero volatility) are stored as ``None``.
+    """
+    periods_per_year = periods_per_year_for(timeframe)
+    initial = float(initial_capital)
+    equities = [float(value) for _, value in equity_curve]
+    final = float(final_equity)
+
+    returns: list[float] = []
+    previous = initial
+    for value in equities:
+        if previous > 0:
+            returns.append(value / previous - 1.0)
+        else:
+            returns.append(0.0)
+        previous = value
+
+    total_return = final / initial - 1.0
+    path = [initial, *equities]
+    if min(path) <= 0:
+        drawdown = 1.0
+    else:
+        drawdown = max_drawdown(path)
+
+    annualized = None
+    if len(returns) >= 1 and all(value > -1 for value in returns):
+        try:
+            annualized = _optional_metric(
+                annualized_return(returns, periods_per_year=periods_per_year)
+            )
+        except ValueError:
+            annualized = None
+
+    volatility = None
+    if len(returns) >= 2:
+        volatility = _optional_metric(
+            annualized_volatility(returns, periods_per_year=periods_per_year)
+        )
+
+    sharpe = None
+    sortino = None
+    if len(returns) >= 2:
+        sharpe = _optional_metric(sharpe_ratio(returns, periods_per_year=periods_per_year))
+        sortino = _optional_metric(sortino_ratio(returns, periods_per_year=periods_per_year))
+
+    calmar = None
+    if len(returns) >= 1 and all(value > -1 for value in returns) and drawdown > 0:
+        try:
+            calmar = _optional_metric(calmar_ratio(returns, periods_per_year=periods_per_year))
+        except ValueError:
+            calmar = None
+
+    return {
+        "periods_per_year": periods_per_year,
+        "initial_capital": _money_string(initial_capital),
+        "final_equity": _money_string(final_equity),
+        "total_return": total_return,
+        "annualized_return": annualized,
+        "annualized_volatility": volatility,
+        "max_drawdown": drawdown,
+        "sharpe_ratio": sharpe,
+        "sortino_ratio": sortino,
+        "calmar_ratio": calmar,
+        "number_of_trades": trade_count,
+    }
+
+
+def _money_string(value: Decimal) -> str:
+    return format(Decimal(value).quantize(Decimal("0.0000000001")), "f")

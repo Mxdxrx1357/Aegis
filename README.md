@@ -16,16 +16,16 @@ aegis/
 │   │   ├── accounts/        Authentication (milestone 3, models done)
 │   │   ├── workspaces/      Tenancy and permissions (milestone 3, models done)
 │   │   ├── markets/         Instruments and historical candles (milestone 4)
-│   │   ├── strategies/      Strategy metadata and immutable versions (milestone 5, models done)
-│   │   ├── backtesting/     Historical simulation (milestone 6)
-│   │   ├── paper_trading/   Virtual order execution (milestone 7)
+│   │   ├── strategies/      Strategy metadata, immutable versions and sandbox runner (milestone 5)
+│   │   ├── backtesting/     Historical simulation and performance metrics (milestone 6)
+│   │   ├── paper_trading/   Virtual accounts, orders and fills (milestone 7)
 │   │   ├── portfolios/      Portfolio composition
 │   │   └── analytics/       Quantitative research engine
 │   ├── tests/
 │   ├── manage.py
 │   └── pytest.ini
-├── frontend/                Next.js + TypeScript (milestone 8)
-├── infrastructure/docker/   Docker assets
+├── frontend/                Next.js + TypeScript dashboard (milestone 8)
+├── infrastructure/docker/   Docker assets including the strategy sandbox image
 ├── documentation/           Architecture, database design, conventions, ADRs
 ├── docker-compose.yml       PostgreSQL and Redis for local development
 └── README.md
@@ -85,6 +85,16 @@ login require an authenticated session.
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/` | List versions, newest first |
 | POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/` | Add an immutable version (owner, admin, member) |
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/` | One strategy version |
+| POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/run/` | Run a version through the sandbox runner (owner, admin, member) |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/` | List backtest runs |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/` | Submit a backtest (owner, admin, member) |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/` | One backtest run with metrics, equity curve and trades |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts with cash and equity |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account (owner, admin, member) |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One paper account with positions |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List paper orders with fills |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order (owner, admin, member) |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/` | Cancel a pending order (owner, admin, member) |
 
 Login is rate limited per IP address and per email address. Signup is rate
 limited per IP address. Candle reads are rate limited per user. Rates are in
@@ -95,8 +105,11 @@ Ingestion is a service call (`apps.markets.ingestion.ingest_candles` or
 `ingest_from_adapter`).
 
 Workspace-scoped endpoints return 404 when the caller is not a member of the
-workspace. Viewers can read. Owners, admins and members can create strategies
-and versions. Strategy versions have no update or delete endpoints.
+workspace. Viewers can read only. Owners, admins and members can create
+strategies and versions and run them. Strategy versions have no update or
+delete endpoints. A run takes `{"prices": [...]}` and optional `parameters`,
+returns `{"signals": [...]}`, maps input errors to 400 and sandbox errors to
+502 (see ADR 0011).
 
 `apps.strategies.runner` defines the `StrategyRunner` interface and
 `run_strategy_version`. Inputs (code, positive prices, JSON parameters) and
@@ -104,6 +117,32 @@ outputs (`{"signals": [-1, 0, 1, ...]}` with one entry per price) are checked
 before and after a run. `DockerSandboxRunner` in `apps.strategies.sandbox`
 runs the version in a Docker container with no network. Tests use
 `FakeStrategyRunner` and never run strategy code. See ADR 0007 and ADR 0010.
+
+The sandbox image lives in `infrastructure/docker/sandbox/`. Build it from the
+repository root before using the run or backtest endpoints:
+
+```powershell
+docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
+```
+
+The image runs `harness.py` as user `65534:65534`. It reads one JSON request
+on stdin and writes `{"signals": [...]}` on stdout. Docker is required for
+real strategy runs; the backend never runs strategy code on the host.
+
+`apps.backtesting` runs a strategy version over stored candles with a selected
+timeframe and date range, then simulates fills with fees and slippage. Signals
+are target positions (-1 short, 0 flat, 1 long); the signal from one bar
+executes at the next bar's open. The stored run holds metrics (total and
+annualised return, volatility, max drawdown, Sharpe, Sortino, Calmar), the
+equity curve and trades. Money stays `Decimal`; metrics use `float64`. A run
+needs 2 to 5000 candles. See ADR 0013.
+
+`apps.paper_trading` provides virtual accounts, market and limit orders, and
+fills. The server prices orders from the latest stored candle close. Only long
+positions are supported. Viewers can read accounts, positions and orders;
+owners, admins and members can create accounts, place orders and cancel
+pending orders. Celery Beat tries to fill pending limit orders each minute.
+See ADR 0014.
 
 `apps.markets.adapters.BinanceSpotAdapter` is the first real provider adapter.
 It reads public klines from the Binance Spot API. Example:
@@ -162,7 +201,7 @@ decision.
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | Done |
-| 5 | Mathematical strategy engine | In progress (analytics library, isolation ADR, strategy models, API and runner interface done; sandbox image pending) |
-| 6 | Backtesting framework | Pending |
-| 7 | Paper trading engine | Pending |
-| 8 | Frontend dashboard and analytics | Pending |
+| 5 | Mathematical strategy engine | Done (analytics library, strategy models, API, runner, run endpoint and sandbox image/harness) |
+| 6 | Backtesting framework | Done (simulation engine, costs, metrics, API and dashboard page) |
+| 7 | Paper trading engine | Done (accounts, orders, fills, positions, API and dashboard page) |
+| 8 | Frontend dashboard and analytics | Done (strategies, backtests and paper trading pages) |

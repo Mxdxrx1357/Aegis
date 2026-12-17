@@ -1,0 +1,510 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+import AppHeader from "@/components/AppHeader";
+import SignInCard from "@/components/SignInCard";
+import { useSession } from "@/hooks/useSession";
+import { errorMessage } from "@/lib/api";
+import { listAllInstruments } from "@/features/backtesting/api";
+import type { Instrument } from "@/features/backtesting/types";
+import { listWorkspaces } from "@/features/strategies/api";
+import type { Workspace } from "@/features/strategies/types";
+
+import {
+  cancelOrder,
+  createAccount,
+  getAccount,
+  listAccounts,
+  listOrders,
+  placeOrder,
+} from "./api";
+import type { PaperAccount, PaperAccountDetail, PaperOrder } from "./types";
+
+function amount(value: string | undefined | null): string {
+  if (value === null || value === undefined) return "—";
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toFixed(2) : value;
+}
+
+export default function PaperPage() {
+  const session = useSession();
+  const { user, checking } = session;
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [instrumentId, setInstrumentId] = useState("");
+  const [accounts, setAccounts] = useState<PaperAccount[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const [account, setAccount] = useState<PaperAccountDetail | null>(null);
+  const [orders, setOrders] = useState<PaperOrder[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const [accountName, setAccountName] = useState("Paper account");
+  const [initialCash, setInitialCash] = useState("10000");
+  const [feeRate, setFeeRate] = useState("0.001");
+
+  const [side, setSide] = useState("buy");
+  const [orderType, setOrderType] = useState("market");
+  const [quantity, setQuantity] = useState("1");
+  const [limitPrice, setLimitPrice] = useState("");
+
+  useEffect(() => {
+    if (!user) {
+      setWorkspaces([]);
+      setWorkspaceId("");
+      return;
+    }
+    let active = true;
+    listWorkspaces()
+      .then((list) => {
+        if (!active) return;
+        setWorkspaces(list);
+        setWorkspaceId((current) =>
+          list.some((item) => item.id === current) ? current : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    listAllInstruments()
+      .then((list) => {
+        if (!active) return;
+        setInstruments(list);
+        setInstrumentId((current) =>
+          list.some((item) => item.id === current) ? current : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  async function refreshAccounts(targetWorkspace: string, preferId?: string) {
+    const list = await listAccounts(targetWorkspace);
+    setAccounts(list);
+    setAccountId((current) => {
+      if (preferId && list.some((item) => item.id === preferId)) return preferId;
+      if (list.some((item) => item.id === current)) return current;
+      return list[0]?.id ?? "";
+    });
+  }
+
+  useEffect(() => {
+    setAccounts([]);
+    setAccountId("");
+    setAccount(null);
+    setOrders([]);
+    if (!user || !workspaceId) return;
+    let active = true;
+    setLoadError(null);
+    refreshAccounts(workspaceId).catch((error) => {
+      if (active) setLoadError(errorMessage(error));
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId]);
+
+  async function refreshAccountDetail(targetWorkspace: string, targetAccount: string) {
+    const [detail, orderList] = await Promise.all([
+      getAccount(targetWorkspace, targetAccount),
+      listOrders(targetWorkspace, targetAccount),
+    ]);
+    setAccount(detail);
+    setOrders(orderList);
+    await refreshAccounts(targetWorkspace, targetAccount);
+  }
+
+  useEffect(() => {
+    setAccount(null);
+    setOrders([]);
+    if (!user || !workspaceId || !accountId) return;
+    let active = true;
+    Promise.all([
+      getAccount(workspaceId, accountId),
+      listOrders(workspaceId, accountId),
+    ])
+      .then(([detail, orderList]) => {
+        if (!active) return;
+        setAccount(detail);
+        setOrders(orderList);
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId, accountId]);
+
+  async function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy("account");
+    setActionError(null);
+    try {
+      const created = await createAccount(workspaceId, {
+        name: accountName,
+        initial_cash: initialCash,
+        fee_rate: feeRate,
+      });
+      await refreshAccounts(workspaceId, created.id);
+      setAccountId(created.id);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handlePlaceOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!accountId) return;
+    setBusy("order");
+    setActionError(null);
+    try {
+      await placeOrder(workspaceId, accountId, {
+        instrument_id: instrumentId,
+        side,
+        order_type: orderType,
+        quantity,
+        ...(orderType === "limit" ? { limit_price: limitPrice } : {}),
+      });
+      await refreshAccountDetail(workspaceId, accountId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleCancelOrder(orderId: string) {
+    if (!accountId) return;
+    setBusy(`cancel-${orderId}`);
+    setActionError(null);
+    try {
+      await cancelOrder(workspaceId, accountId, orderId);
+      await refreshAccountDetail(workspaceId, accountId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <main className="page">
+      <AppHeader
+        title="Paper trading"
+        user={user}
+        onSignOut={session.handleLogout}
+        signingOut={session.busy === "logout"}
+      />
+
+      {checking ? (
+        <p className="muted">Checking session…</p>
+      ) : !user ? (
+        <SignInCard session={session} />
+      ) : (
+        <>
+          {loadError ? (
+            <p className="error" role="alert">
+              {loadError}
+            </p>
+          ) : null}
+
+          <section className="card">
+            <div className="row">
+              <div className="field grow">
+                <label htmlFor="workspace">Workspace</label>
+                <select
+                  id="workspace"
+                  value={workspaceId}
+                  onChange={(event) => setWorkspaceId(event.target.value)}
+                >
+                  {workspaces.map((workspace) => (
+                    <option key={workspace.id} value={workspace.id}>
+                      {workspace.name} ({workspace.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {workspaces.length === 0 ? (
+              <p className="muted">
+                You are not a member of any workspace yet. Create one through the
+                workspaces API, then reload this page.
+              </p>
+            ) : null}
+          </section>
+
+          {workspaceId ? (
+            <>
+              {actionError ? (
+                <p className="error" role="alert">
+                  {actionError}
+                </p>
+              ) : null}
+
+              <section className="card">
+                <h2>Accounts</h2>
+                {accounts.length === 0 ? (
+                  <p className="muted">No paper accounts in this workspace yet.</p>
+                ) : (
+                  accounts.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`list-item${item.id === accountId ? " selected" : ""}`}
+                      onClick={() => setAccountId(item.id)}
+                    >
+                      <strong>{item.name}</strong>{" "}
+                      <span className="muted">
+                        — cash {amount(item.cash)} {item.base_currency}, equity{" "}
+                        {amount(item.equity)}
+                      </span>
+                    </button>
+                  ))
+                )}
+
+                <h3>New account</h3>
+                <form onSubmit={handleCreateAccount} className="row">
+                  <div className="field grow">
+                    <label htmlFor="account-name">Name</label>
+                    <input
+                      id="account-name"
+                      value={accountName}
+                      onChange={(event) => setAccountName(event.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="account-cash">Initial cash</label>
+                    <input
+                      id="account-cash"
+                      value={initialCash}
+                      onChange={(event) => setInitialCash(event.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="account-fee">Fee rate</label>
+                    <input
+                      id="account-fee"
+                      value={feeRate}
+                      onChange={(event) => setFeeRate(event.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <button type="submit" disabled={busy === "account"}>
+                      {busy === "account" ? "Creating…" : "Create account"}
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              {account ? (
+                <>
+                  <section className="card">
+                    <h2>{account.name}</h2>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Cash</span>
+                        <strong>{amount(account.cash)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Positions value</span>
+                        <strong>{amount(account.positions_value)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Equity</span>
+                        <strong>{amount(account.equity)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Currency</span>
+                        <strong>{account.base_currency}</strong>
+                      </div>
+                    </div>
+
+                    <h3>Positions</h3>
+                    {account.positions.length === 0 ? (
+                      <p className="muted">No open positions.</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Instrument</th>
+                              <th>Quantity</th>
+                              <th>Average cost</th>
+                              <th>Market price</th>
+                              <th>Market value</th>
+                              <th>Unrealized P&amp;L</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {account.positions.map((position) => (
+                              <tr key={position.instrument_id}>
+                                <td>
+                                  {position.exchange}:{position.symbol}
+                                </td>
+                                <td>{position.quantity}</td>
+                                <td>{amount(position.average_cost)}</td>
+                                <td>{amount(position.market_price)}</td>
+                                <td>{amount(position.market_value)}</td>
+                                <td>{amount(position.unrealized_pnl)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="card">
+                    <h2>Place order</h2>
+                    <form onSubmit={handlePlaceOrder}>
+                      <div className="grid">
+                        <div className="field">
+                          <label htmlFor="order-instrument">Instrument</label>
+                          <select
+                            id="order-instrument"
+                            value={instrumentId}
+                            onChange={(event) => setInstrumentId(event.target.value)}
+                          >
+                            {instruments.length === 0 ? (
+                              <option value="">No instruments</option>
+                            ) : null}
+                            {instruments.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.exchange}:{item.symbol}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="order-side">Side</label>
+                          <select
+                            id="order-side"
+                            value={side}
+                            onChange={(event) => setSide(event.target.value)}
+                          >
+                            <option value="buy">Buy</option>
+                            <option value="sell">Sell</option>
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="order-type">Order type</label>
+                          <select
+                            id="order-type"
+                            value={orderType}
+                            onChange={(event) => setOrderType(event.target.value)}
+                          >
+                            <option value="market">Market</option>
+                            <option value="limit">Limit</option>
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="order-quantity">Quantity</label>
+                          <input
+                            id="order-quantity"
+                            value={quantity}
+                            onChange={(event) => setQuantity(event.target.value)}
+                          />
+                        </div>
+                        {orderType === "limit" ? (
+                          <div className="field">
+                            <label htmlFor="order-limit">Limit price</label>
+                            <input
+                              id="order-limit"
+                              value={limitPrice}
+                              onChange={(event) => setLimitPrice(event.target.value)}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                      <button type="submit" disabled={busy === "order" || !instrumentId}>
+                        {busy === "order" ? "Placing…" : "Place order"}
+                      </button>
+                    </form>
+                  </section>
+
+                  <section className="card">
+                    <h2>Orders</h2>
+                    {orders.length === 0 ? (
+                      <p className="muted">No orders yet.</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Time</th>
+                              <th>Instrument</th>
+                              <th>Side</th>
+                              <th>Type</th>
+                              <th>Quantity</th>
+                              <th>Status</th>
+                              <th>Fill</th>
+                              <th>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {orders.map((order) => (
+                              <tr key={order.id}>
+                                <td>{new Date(order.created_at).toLocaleString()}</td>
+                                <td>{order.instrument_symbol}</td>
+                                <td>{order.side}</td>
+                                <td>
+                                  {order.order_type}
+                                  {order.limit_price ? ` @ ${amount(order.limit_price)}` : ""}
+                                </td>
+                                <td>{order.quantity}</td>
+                                <td>
+                                  {order.status}
+                                  {order.reject_reason ? ` — ${order.reject_reason}` : ""}
+                                </td>
+                                <td>
+                                  {order.fills.length === 0
+                                    ? "—"
+                                    : order.fills
+                                        .map(
+                                          (fill) =>
+                                            `${amount(fill.quantity)} @ ${amount(fill.price)} (fee ${amount(fill.fee)})`,
+                                        )
+                                        .join(", ")}
+                                </td>
+                                <td>
+                                  {order.status === "pending" ? (
+                                    <button
+                                      type="button"
+                                      className="secondary"
+                                      onClick={() => handleCancelOrder(order.id)}
+                                      disabled={busy === `cancel-${order.id}`}
+                                    >
+                                      Cancel
+                                    </button>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                </>
+              ) : null}
+            </>
+          ) : null}
+        </>
+      )}
+    </main>
+  );
+}

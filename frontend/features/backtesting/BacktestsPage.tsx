@@ -1,0 +1,555 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+import AppHeader from "@/components/AppHeader";
+import SignInCard from "@/components/SignInCard";
+import { useSession } from "@/hooks/useSession";
+import { errorMessage } from "@/lib/api";
+import { listStrategies, listVersions, listWorkspaces } from "@/features/strategies/api";
+import type { Strategy, StrategyVersion, Workspace } from "@/features/strategies/types";
+
+import {
+  createBacktest,
+  getBacktest,
+  listAllInstruments,
+  listBacktests,
+} from "./api";
+import type {
+  BacktestRun,
+  BacktestRunSummary,
+  EquityPoint,
+  Instrument,
+} from "./types";
+
+const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1mo"];
+
+function toIso(local: string): string {
+  if (!local) {
+    throw new Error("Enter a start and end date.");
+  }
+  const date = new Date(local);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error("Enter valid start and end dates.");
+  }
+  return date.toISOString();
+}
+
+function percent(value: number | null | undefined, digits = 2): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  return `${(value * 100).toFixed(digits)}%`;
+}
+
+function ratio(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  return value.toFixed(2);
+}
+
+function money(value: string | undefined): string {
+  if (!value) return "—";
+  const number = Number(value);
+  return Number.isFinite(number) ? number.toFixed(2) : value;
+}
+
+function EquityChart({ points }: { points: EquityPoint[] }) {
+  if (points.length < 2) {
+    return <p className="muted">No equity curve data.</p>;
+  }
+  const values = points.map((point) => Number(point.equity));
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const width = 720;
+  const height = 210;
+  const pad = 12;
+  const coords = values.map((value, index) => {
+    const x = pad + (index / (values.length - 1)) * (width - pad * 2);
+    const y = height - pad - ((value - min) / span) * (height - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  return (
+    <div className="chart">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="Equity curve"
+        preserveAspectRatio="none"
+      >
+        <polyline fill="none" stroke="var(--accent)" strokeWidth="2" points={coords.join(" ")} />
+      </svg>
+      <div className="chart-labels muted">
+        <span>Start: {points[0].equity.slice(0, 10)}</span>
+        <span>Low: {min.toFixed(2)}</span>
+        <span>High: {max.toFixed(2)}</span>
+        <span>End: {points[points.length - 1].equity.slice(0, 10)}</span>
+      </div>
+    </div>
+  );
+}
+
+export default function BacktestsPage() {
+  const session = useSession();
+  const { user, checking } = session;
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [strategyId, setStrategyId] = useState("");
+  const [versions, setVersions] = useState<StrategyVersion[]>([]);
+  const [versionId, setVersionId] = useState("");
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [instrumentId, setInstrumentId] = useState("");
+  const [runs, setRuns] = useState<BacktestRunSummary[]>([]);
+  const [selectedRun, setSelectedRun] = useState<BacktestRun | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [timeframe, setTimeframe] = useState("1h");
+  const [start, setStart] = useState("2025-01-01T00:00");
+  const [end, setEnd] = useState("2025-01-02T00:00");
+  const [initialCapital, setInitialCapital] = useState("10000");
+  const [feeRate, setFeeRate] = useState("0.001");
+  const [slippageBps, setSlippageBps] = useState("0");
+  const [parametersText, setParametersText] = useState("");
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setWorkspaces([]);
+      setWorkspaceId("");
+      return;
+    }
+    let active = true;
+    listWorkspaces()
+      .then((list) => {
+        if (!active) return;
+        setWorkspaces(list);
+        setWorkspaceId((current) =>
+          list.some((item) => item.id === current) ? current : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    setStrategies([]);
+    setStrategyId("");
+    setVersions([]);
+    setVersionId("");
+    setInstruments([]);
+    setInstrumentId("");
+    setRuns([]);
+    setSelectedRun(null);
+    if (!user || !workspaceId) return;
+    let active = true;
+    setLoadError(null);
+    listStrategies(workspaceId)
+      .then((list) => {
+        if (!active) return;
+        setStrategies(list);
+        setStrategyId(list[0]?.id ?? "");
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    listAllInstruments()
+      .then((list) => {
+        if (!active) return;
+        setInstruments(list);
+        setInstrumentId(list[0]?.id ?? "");
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    listBacktests(workspaceId)
+      .then((list) => {
+        if (active) setRuns(list);
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId]);
+
+  useEffect(() => {
+    setVersions([]);
+    setVersionId("");
+    if (!user || !workspaceId || !strategyId) return;
+    let active = true;
+    listVersions(workspaceId, strategyId)
+      .then((list) => {
+        if (!active) return;
+        setVersions(list);
+        setVersionId(list[0]?.id ?? "");
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId, strategyId]);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspaceId || !strategyId || !versionId || !instrumentId) {
+      setSubmitError("Choose a workspace, strategy version and instrument first.");
+      return;
+    }
+    setBusy("submit");
+    setSubmitError(null);
+    try {
+      let parameters: Record<string, unknown> | undefined;
+      if (parametersText.trim()) {
+        const parsed: unknown = JSON.parse(parametersText);
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("Parameters must be a JSON object.");
+        }
+        parameters = parsed as Record<string, unknown>;
+      }
+      const run = await createBacktest(workspaceId, {
+        strategy_id: strategyId,
+        version_id: versionId,
+        instrument_id: instrumentId,
+        timeframe,
+        start: toIso(start),
+        end: toIso(end),
+        initial_capital: initialCapital,
+        fee_rate: feeRate,
+        slippage_bps: slippageBps,
+        parameters,
+      });
+      setRuns((current) => [run, ...current]);
+      setSelectedRun(run);
+    } catch (error) {
+      setSubmitError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSelectRun(runId: string) {
+    if (!workspaceId) return;
+    setBusy("detail");
+    setSubmitError(null);
+    try {
+      const run = await getBacktest(workspaceId, runId);
+      setSelectedRun(run);
+    } catch (error) {
+      setSubmitError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <main className="page">
+      <AppHeader
+        title="Backtests"
+        user={user}
+        onSignOut={session.handleLogout}
+        signingOut={session.busy === "logout"}
+      />
+
+      {checking ? (
+        <p className="muted">Checking session…</p>
+      ) : !user ? (
+        <SignInCard session={session} />
+      ) : (
+        <>
+          {loadError ? (
+            <p className="error" role="alert">
+              {loadError}
+            </p>
+          ) : null}
+
+          <section className="card">
+            <div className="row">
+              <div className="field grow">
+                <label htmlFor="workspace">Workspace</label>
+                <select
+                  id="workspace"
+                  value={workspaceId}
+                  onChange={(event) => setWorkspaceId(event.target.value)}
+                >
+                  {workspaces.map((workspace) => (
+                    <option key={workspace.id} value={workspace.id}>
+                      {workspace.name} ({workspace.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {workspaces.length === 0 ? (
+              <p className="muted">
+                You are not a member of any workspace yet. Create one through the
+                workspaces API, then reload this page.
+              </p>
+            ) : null}
+          </section>
+
+          {workspaceId ? (
+            <>
+              <section className="card">
+                <h2>New backtest</h2>
+                <form onSubmit={handleSubmit}>
+                  {submitError ? (
+                    <p className="error" role="alert">
+                      {submitError}
+                    </p>
+                  ) : null}
+                  <div className="grid">
+                    <div className="field">
+                      <label htmlFor="bt-strategy">Strategy</label>
+                      <select
+                        id="bt-strategy"
+                        value={strategyId}
+                        onChange={(event) => setStrategyId(event.target.value)}
+                      >
+                        {strategies.length === 0 ? (
+                          <option value="">No strategies</option>
+                        ) : null}
+                        {strategies.map((strategy) => (
+                          <option key={strategy.id} value={strategy.id}>
+                            {strategy.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-version">Version</label>
+                      <select
+                        id="bt-version"
+                        value={versionId}
+                        onChange={(event) => setVersionId(event.target.value)}
+                      >
+                        {versions.length === 0 ? (
+                          <option value="">No versions</option>
+                        ) : null}
+                        {versions.map((version) => (
+                          <option key={version.id} value={version.id}>
+                            Version {version.version}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-instrument">Instrument</label>
+                      <select
+                        id="bt-instrument"
+                        value={instrumentId}
+                        onChange={(event) => setInstrumentId(event.target.value)}
+                      >
+                        {instruments.length === 0 ? (
+                          <option value="">No instruments</option>
+                        ) : null}
+                        {instruments.map((instrument) => (
+                          <option key={instrument.id} value={instrument.id}>
+                            {instrument.exchange}:{instrument.symbol}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-timeframe">Timeframe</label>
+                      <select
+                        id="bt-timeframe"
+                        value={timeframe}
+                        onChange={(event) => setTimeframe(event.target.value)}
+                      >
+                        {TIMEFRAMES.map((item) => (
+                          <option key={item} value={item}>
+                            {item}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-start">Start (local time)</label>
+                      <input
+                        id="bt-start"
+                        type="datetime-local"
+                        value={start}
+                        onChange={(event) => setStart(event.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-end">End (local time)</label>
+                      <input
+                        id="bt-end"
+                        type="datetime-local"
+                        value={end}
+                        onChange={(event) => setEnd(event.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-capital">Initial capital</label>
+                      <input
+                        id="bt-capital"
+                        value={initialCapital}
+                        onChange={(event) => setInitialCapital(event.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-fee">Fee rate (0.001 = 0.1%)</label>
+                      <input
+                        id="bt-fee"
+                        value={feeRate}
+                        onChange={(event) => setFeeRate(event.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-slippage">Slippage (basis points)</label>
+                      <input
+                        id="bt-slippage"
+                        value={slippageBps}
+                        onChange={(event) => setSlippageBps(event.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-parameters">Parameters (JSON, optional)</label>
+                      <input
+                        id="bt-parameters"
+                        value={parametersText}
+                        onChange={(event) => setParametersText(event.target.value)}
+                        placeholder="{}"
+                      />
+                    </div>
+                  </div>
+                  <button type="submit" disabled={busy === "submit"}>
+                    {busy === "submit" ? "Running backtest…" : "Run backtest"}
+                  </button>
+                </form>
+              </section>
+
+              <section className="card">
+                <h2>Backtest runs</h2>
+                {runs.length === 0 ? (
+                  <p className="muted">No backtest runs in this workspace yet.</p>
+                ) : (
+                  runs.map((run) => (
+                    <button
+                      key={run.id}
+                      type="button"
+                      className={`list-item${selectedRun?.id === run.id ? " selected" : ""}`}
+                      onClick={() => handleSelectRun(run.id)}
+                    >
+                      <strong>
+                        {run.strategy_name} v{run.version} on {run.instrument_symbol} ({run.timeframe})
+                      </strong>{" "}
+                      <span className="muted">
+                        — {run.status}
+                        {typeof run.metrics.total_return === "number"
+                          ? `, return ${percent(run.metrics.total_return)}`
+                          : ""}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </section>
+
+              {selectedRun ? (
+                <section className="card">
+                  <h2>
+                    {selectedRun.strategy_name} v{selectedRun.version} on{" "}
+                    {selectedRun.instrument_symbol}
+                  </h2>
+                  {selectedRun.status === "failed" ? (
+                    <p className="error" role="alert">
+                      {selectedRun.error_message || "The backtest failed."}
+                    </p>
+                  ) : (
+                    <>
+                      <div className="metrics">
+                        <div className="metric">
+                          <span className="muted">Total return</span>
+                          <strong>{percent(selectedRun.metrics.total_return)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Final equity</span>
+                          <strong>{money(selectedRun.metrics.final_equity)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Max drawdown</span>
+                          <strong>{percent(selectedRun.metrics.max_drawdown)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Annualized return</span>
+                          <strong>{percent(selectedRun.metrics.annualized_return)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Volatility</span>
+                          <strong>{percent(selectedRun.metrics.annualized_volatility)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Sharpe ratio</span>
+                          <strong>{ratio(selectedRun.metrics.sharpe_ratio)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Sortino ratio</span>
+                          <strong>{ratio(selectedRun.metrics.sortino_ratio)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Calmar ratio</span>
+                          <strong>{ratio(selectedRun.metrics.calmar_ratio)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Trades</span>
+                          <strong>{selectedRun.metrics.number_of_trades ?? 0}</strong>
+                        </div>
+                      </div>
+
+                      <h3>Equity curve</h3>
+                      <EquityChart points={selectedRun.equity_curve} />
+
+                      <h3>Trades</h3>
+                      {selectedRun.trades.length === 0 ? (
+                        <p className="muted">No trades.</p>
+                      ) : (
+                        <div className="table-wrap">
+                          <table className="table">
+                            <thead>
+                              <tr>
+                                <th>Time</th>
+                                <th>Side</th>
+                                <th>Quantity</th>
+                                <th>Price</th>
+                                <th>Fee</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {selectedRun.trades.map((trade, index) => (
+                                <tr key={`${trade.timestamp}-${index}`}>
+                                  <td>{trade.timestamp}</td>
+                                  <td>{trade.side}</td>
+                                  <td>{trade.quantity}</td>
+                                  <td>{trade.price}</td>
+                                  <td>{trade.fee}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              ) : null}
+            </>
+          ) : null}
+        </>
+      )}
+    </main>
+  );
+}

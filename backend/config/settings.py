@@ -38,6 +38,17 @@ SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 SECURE_SSL_REDIRECT = not DEBUG and os.environ.get("DJANGO_SECURE_SSL", "true") == "true"
 
+# Origins allowed to send unsafe requests with the CSRF cookie. The Next.js
+# dev server proxies /api/v1 with the browser Origin header, so local dev
+# trusts the frontend origins by default. Production sets the env variable.
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if DEBUG and not CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS = ["http://127.0.0.1:3000", "http://localhost:3000"]
+
 # --- Applications -------------------------------------------------------------
 
 INSTALLED_APPS = [
@@ -52,6 +63,8 @@ INSTALLED_APPS = [
     "apps.workspaces.apps.WorkspacesConfig",
     "apps.markets.apps.MarketsConfig",
     "apps.strategies.apps.StrategiesConfig",
+    "apps.backtesting.apps.BacktestingConfig",
+    "apps.paper_trading.apps.PaperTradingConfig",
 ]
 
 MIDDLEWARE = [
@@ -156,6 +169,7 @@ REST_FRAMEWORK = {
         "auth_login_email": "5/min",
         "auth_signup": "10/hour",
         "candle_read": "60/min",
+        "backtest_submit": "60/hour",
     },
 }
 
@@ -168,6 +182,10 @@ CELERY_BEAT_SCHEDULE = {
     "sync-binance-candles": {
         "task": "apps.markets.tasks.sync_binance_candles",
         "schedule": 15 * 60.0,
+    },
+    "process-paper-pending-orders": {
+        "task": "apps.paper_trading.tasks.process_paper_pending_orders",
+        "schedule": 60.0,
     },
 }
 

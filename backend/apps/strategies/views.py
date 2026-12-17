@@ -5,6 +5,8 @@ non-member gets 404. Viewers can read; owners, admins and members can create
 strategies and versions. Versions have no update or delete endpoints.
 """
 
+import logging
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
@@ -15,13 +17,24 @@ from rest_framework.views import APIView
 from apps.workspaces.access import get_membership_or_404, require_write_role
 
 from .models import Strategy, StrategyVersion
+from .runner import (
+    StrategyInputError,
+    StrategyOutputError,
+    StrategyRunner,
+    StrategySandboxError,
+    run_strategy_version,
+)
+from .sandbox import DockerSandboxRunner
 from .serializers import (
     StrategyCreateSerializer,
+    StrategyRunSerializer,
     StrategySerializer,
     StrategyVersionCreateSerializer,
     StrategyVersionSerializer,
 )
 from .services import add_strategy_version, create_strategy
+
+logger = logging.getLogger(__name__)
 
 
 def _to_drf_error(exc: DjangoValidationError) -> DRFValidationError:
@@ -35,6 +48,22 @@ def _get_strategy_or_404(workspace_id, strategy_id) -> Strategy:
     if strategy is None:
         raise NotFound("Strategy not found.")
     return strategy
+
+
+def _get_version_or_404(workspace_id, strategy_id, version_id) -> StrategyVersion:
+    version = StrategyVersion.objects.filter(
+        strategy_id=strategy_id,
+        strategy__workspace_id=workspace_id,
+        pk=version_id,
+    ).first()
+    if version is None:
+        raise NotFound("Strategy version not found.")
+    return version
+
+
+def get_runner() -> StrategyRunner:
+    """Return the runner for the run endpoint. Tests patch this function."""
+    return DockerSandboxRunner()
 
 
 class StrategyListCreateView(APIView):
@@ -115,11 +144,39 @@ class StrategyVersionDetailView(APIView):
 
     def get(self, request, workspace_id, strategy_id, version_id):
         get_membership_or_404(request.user, workspace_id)
-        version = StrategyVersion.objects.filter(
-            strategy_id=strategy_id,
-            strategy__workspace_id=workspace_id,
-            pk=version_id,
-        ).first()
-        if version is None:
-            raise NotFound("Strategy version not found.")
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
         return Response(StrategyVersionSerializer(version).data)
+
+
+class StrategyVersionRunView(APIView):
+    """Run one strategy version through the runner and return its signals.
+
+    Owners, admins and members can run. A viewer gets 403. Invalid input is
+    a 400; sandbox and output failures are a 502 with a generic message.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, strategy_id, version_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        serializer = StrategyRunSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            result = run_strategy_version(
+                version=version,
+                prices=data["prices"],
+                parameters=data.get("parameters"),
+                runner=get_runner(),
+            )
+        except StrategyInputError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except (StrategyOutputError, StrategySandboxError) as exc:
+            logger.warning("Strategy run failed for %s: %s", version, exc)
+            return Response(
+                {"detail": "The strategy sandbox failed."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response({"signals": result.signals})

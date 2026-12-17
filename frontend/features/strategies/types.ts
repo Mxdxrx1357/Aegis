@@ -1,0 +1,37 @@
+export type User = {
+  id: string;
+  email: string;
+  full_name: string;
+};
+
+export type Workspace = {
+  id: string;
+  name: string;
+  slug: string;
+  role: string;
+  is_active: boolean;
+};
+
+export type Strategy = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  created_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type StrategyVersion = {
+  id: string;
+  strategy_id: string;
+  version: number;
+  code: string;
+  parameters: Record<string, unknown>;
+  created_by_id: string | null;
+  created_at: string;
+};
+
+export type RunResult = {
+  signals: number[];
+};
