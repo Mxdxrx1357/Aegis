@@ -25,6 +25,17 @@ def generate_signals(prices, parameters):
 If Docker is not available, run and backtest requests fail with a clear
 server error. There is no host fallback.
 
+To build the image and run one real backtest end to end with one command, run
+from the repository root with the backend virtualenv active:
+
+```powershell
+python scripts/verify_sandbox_backtest.py
+```
+
+The script builds the image, creates a small "Sandbox verification" workspace
+with hourly candles and a simple strategy, submits one backtest through the
+Docker sandbox and prints the result. It exits with code 1 on any failure.
+
 ## Later service images
 
 - `backend.Dockerfile` — Django web and Celery worker image.

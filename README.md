@@ -129,6 +129,17 @@ The image runs `harness.py` as user `65534:65534`. It reads one JSON request
 on stdin and writes `{"signals": [...]}` on stdout. Docker is required for
 real strategy runs; the backend never runs strategy code on the host.
 
+To build the image and run one real backtest end to end with one command, run
+from the repository root with the backend virtualenv active:
+
+```powershell
+python scripts/verify_sandbox_backtest.py
+```
+
+The script builds the image, creates a small "Sandbox verification" workspace
+with hourly candles and a simple strategy, submits one backtest through the
+Docker sandbox and prints the result. It exits with code 1 on any failure.
+
 `apps.backtesting` runs a strategy version over stored candles with a selected
 timeframe and date range, then simulates fills with fees and slippage. Signals
 are target positions (-1 short, 0 flat, 1 long); the signal from one bar
