@@ -98,6 +98,13 @@ Workspace-scoped endpoints return 404 when the caller is not a member of the
 workspace. Viewers can read. Owners, admins and members can create strategies
 and versions. Strategy versions have no update or delete endpoints.
 
+`apps.strategies.runner` defines the `StrategyRunner` interface and
+`run_strategy_version`. Inputs (code, positive prices, JSON parameters) and
+outputs (`{"signals": [-1, 0, 1, ...]}` with one entry per price) are checked
+before and after a run. `DockerSandboxRunner` in `apps.strategies.sandbox`
+runs the version in a Docker container with no network. Tests use
+`FakeStrategyRunner` and never run strategy code. See ADR 0007 and ADR 0010.
+
 `apps.markets.adapters.BinanceSpotAdapter` is the first real provider adapter.
 It reads public klines from the Binance Spot API. Example:
 
@@ -155,7 +162,7 @@ decision.
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | Done |
-| 5 | Mathematical strategy engine | In progress (analytics library, isolation ADR, strategy models and API done; strategy runner and sandbox pending) |
+| 5 | Mathematical strategy engine | In progress (analytics library, isolation ADR, strategy models, API and runner interface done; sandbox image pending) |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |
 | 8 | Frontend dashboard and analytics | Pending |
