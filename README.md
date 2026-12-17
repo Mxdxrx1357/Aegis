@@ -16,7 +16,7 @@ aegis/
 │   │   ├── accounts/        Authentication (milestone 3, models done)
 │   │   ├── workspaces/      Tenancy and permissions (milestone 3, models done)
 │   │   ├── markets/         Instruments and historical candles (milestone 4)
-│   │   ├── strategies/      Strategy metadata and versions (milestone 5)
+│   │   ├── strategies/      Strategy metadata and immutable versions (milestone 5, models done)
 │   │   ├── backtesting/     Historical simulation (milestone 6)
 │   │   ├── paper_trading/   Virtual order execution (milestone 7)
 │   │   ├── portfolios/      Portfolio composition
@@ -145,7 +145,7 @@ decision.
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | Done |
-| 5 | Mathematical strategy engine | In progress (analytics library and isolation ADR done; strategy runner and sandbox pending) |
+| 5 | Mathematical strategy engine | In progress (analytics library, isolation ADR and strategy models done; strategy runner and sandbox pending) |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |
 | 8 | Frontend dashboard and analytics | Pending |

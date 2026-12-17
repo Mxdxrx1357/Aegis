@@ -22,8 +22,8 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
 | Membership | Workspace permissions | workspace | Implemented (milestone 3) |
 | Instrument | Tradable asset definitions | shared | Implemented |
 | Candle | Historical OHLCV data | shared | Implemented |
-| Strategy | Strategy metadata | workspace | Planned |
-| StrategyVersion | Versioned algorithm definitions | workspace | Planned |
+| Strategy | Strategy metadata | workspace | Implemented (milestone 5) |
+| StrategyVersion | Versioned algorithm definitions | workspace | Implemented (milestone 5) |
 | BacktestRun | Simulation results | workspace | Planned |
 | PaperAccount | Virtual trading accounts | workspace | Planned |
 | PaperOrder | Simulated orders | workspace | Planned |
@@ -128,7 +128,42 @@ The following items still need work in provider adapters and scheduled jobs:
 - `apps.workspaces.services.add_member` adds a user with a role and rejects
   duplicate memberships and unknown roles.
 
-## 5. Storage growth plan
+## 5. Implemented: strategies (milestone 5)
+
+### `Strategy` (`strategies`)
+
+- Primary key UUID. `workspace` FK (`CASCADE`), `name`, `description`,
+  optional `created_by` FK (`SET_NULL`), timestamps.
+- `UNIQUE (workspace, name)` named `strategy_unique_workspace_name`.
+- Check constraint `strategy_name_not_empty`.
+- Ordered by workspace and name.
+
+### `StrategyVersion` (`strategies`)
+
+- Primary key UUID. `strategy` FK (`CASCADE`, related name `versions`),
+  `version` (positive integer), `code` (text), `parameters` (JSON object),
+  optional `created_by` FK (`SET_NULL`), `created_at` only (no `updated_at`).
+- Workspace-scoped through `strategy.workspace`; there is no second workspace
+  column.
+- `UNIQUE (strategy, version)` named `strategy_version_unique_number`.
+- Check constraints `strategy_version_positive_number` (`version >= 1`) and
+  `strategy_version_code_not_empty`.
+- Immutable: `save()` on a saved row raises `ValidationError` and
+  `StrategyVersion.objects.update()` raises `ValidationError`. Deleting a
+  strategy or workspace removes versions by cascade.
+- Ordered newest version first within a strategy.
+
+### Rules in code
+
+- `apps.strategies.services.create_strategy` strips the name and rejects
+  empty or duplicate names in the same workspace.
+- `apps.strategies.services.add_strategy_version` rejects empty code and
+  non-object parameters, then assigns the next version number inside one
+  transaction. The unique constraint is the final authority.
+- Strategy code is stored as text only. It never runs in the Django process
+  (ADR 0007).
+
+## 6. Storage growth plan
 
 Candles grow without bound. Start with ordinary PostgreSQL and:
 
@@ -138,7 +173,7 @@ Candles grow without bound. Start with ordinary PostgreSQL and:
 - evaluate partitioning by time (declarative partitioning) and TimescaleDB
   only after measuring real query and ingest performance.
 
-## 6. Money and quantity conventions
+## 7. Money and quantity conventions
 
 | Data | Type |
 | --- | --- |
@@ -150,7 +185,7 @@ Candles grow without bound. Start with ordinary PostgreSQL and:
 `float` is allowed inside numerical algorithms, but never for stored money,
 prices, quantities or order parameters.
 
-## 7. Migrations
+## 8. Migrations
 
 - One migration per logical change. Commit migrations with the code change.
 - Never edit an applied migration.
