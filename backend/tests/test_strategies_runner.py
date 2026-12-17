@@ -1,0 +1,362 @@
+"""Tests for the strategy runner interface, validation and sandbox runner.
+
+No test needs Docker or a network. The Docker runner tests replace
+``subprocess.run`` with a fake.
+"""
+
+import json
+import subprocess
+from unittest.mock import patch
+
+from django.test import SimpleTestCase, TestCase
+
+from apps.accounts.models import User
+from apps.strategies.runner import (
+    FakeStrategyRunner,
+    StrategyInputError,
+    StrategyOutputError,
+    StrategyRunRequest,
+    StrategySandboxError,
+    build_request,
+    run_strategy_version,
+    validate_output,
+    validate_parameters,
+    validate_prices,
+)
+from apps.strategies.sandbox import MAX_STDERR_CHARS, DockerSandboxRunner
+from apps.strategies.services import add_strategy_version, create_strategy
+from apps.workspaces.services import create_workspace
+
+
+class BuildRequestTests(SimpleTestCase):
+    def test_builds_valid_request(self):
+        request = build_request(
+            code="return [0]",
+            prices=[100, 101.5],
+            parameters={"window": 5, "nested": {"flag": True, "limit": None}},
+        )
+
+        self.assertEqual(request.code, "return [0]")
+        self.assertEqual(request.prices, [100.0, 101.5])
+        self.assertEqual(request.parameters["window"], 5)
+        self.assertEqual(
+            request.to_payload(),
+            {
+                "code": "return [0]",
+                "prices": [100.0, 101.5],
+                "parameters": {"window": 5, "nested": {"flag": True, "limit": None}},
+            },
+        )
+
+    def test_prices_may_be_a_tuple_and_parameters_default_to_empty_object(self):
+        request = build_request(code="return []", prices=(1, 2))
+
+        self.assertEqual(request.prices, [1.0, 2.0])
+        self.assertEqual(request.parameters, {})
+
+    def test_rejects_bad_code(self):
+        for code in ("", "   ", None, 123):
+            with self.assertRaises(StrategyInputError):
+                build_request(code=code, prices=[100])
+
+    def test_rejects_bad_prices(self):
+        bad_inputs = [
+            "100",
+            b"100",
+            [],
+            None,
+            [100, "101"],
+            [100, True],
+            [100, float("nan")],
+            [100, float("inf")],
+            [100, 0],
+            [100, -5],
+        ]
+        for prices in bad_inputs:
+            with self.assertRaises(StrategyInputError, msg=str(prices)):
+                validate_prices(prices)
+
+    def test_rejects_bad_parameters(self):
+        bad_inputs = [
+            [1, 2],
+            "window=5",
+            None,
+            {1: "int key"},
+            {"window": float("nan")},
+            {"window": float("inf")},
+            {"window": object()},
+            {"window": (1, 2)},
+        ]
+        for parameters in bad_inputs:
+            with self.assertRaises(StrategyInputError, msg=str(parameters)):
+                validate_parameters(parameters)
+
+
+class ValidateOutputTests(SimpleTestCase):
+    def test_accepts_valid_signals(self):
+        result = validate_output({"signals": [-1, 0, 1]}, expected_length=3)
+
+        self.assertEqual(result.signals, [-1, 0, 1])
+
+    def test_rejects_non_object_or_extra_keys(self):
+        for payload in ([0, 1], "signals", {"signals": [0], "extra": 1}):
+            with self.assertRaises(StrategyOutputError):
+                validate_output(payload, expected_length=1)
+
+    def test_rejects_missing_or_non_list_signals(self):
+        for payload in ({}, {"signals": "0"}, {"signals": 0}):
+            with self.assertRaises(StrategyOutputError):
+                validate_output(payload, expected_length=1)
+
+    def test_rejects_wrong_signal_count(self):
+        with self.assertRaises(StrategyOutputError) as ctx:
+            validate_output({"signals": [0, 1]}, expected_length=3)
+        self.assertIn("3", str(ctx.exception))
+
+    def test_rejects_signals_outside_allowed_values(self):
+        for signal in (2, -2, 0.5, 1.0, True, "1", None):
+            with self.assertRaises(StrategyOutputError, msg=str(signal)):
+                validate_output({"signals": [signal]}, expected_length=1)
+
+
+class FakeStrategyRunnerTests(SimpleTestCase):
+    def test_returns_configured_signals_and_records_calls(self):
+        runner = FakeStrategyRunner(signals=[1, 0])
+        request = build_request(code="return []", prices=[100, 101])
+
+        result = runner.run(request)
+
+        self.assertEqual(result.signals, [1, 0])
+        self.assertEqual(runner.calls, [request])
+
+    def test_defaults_to_flat_signals_for_each_price(self):
+        runner = FakeStrategyRunner()
+
+        result = runner.run(build_request(code="return []", prices=[1, 2, 3]))
+
+        self.assertEqual(result.signals, [0, 0, 0])
+
+    def test_raises_configured_error(self):
+        runner = FakeStrategyRunner(error=StrategySandboxError("down"))
+
+        with self.assertRaises(StrategySandboxError):
+            runner.run(build_request(code="return []", prices=[100]))
+
+    def test_invalid_configured_signals_raise_output_error(self):
+        runner = FakeStrategyRunner(signals=[1])
+
+        with self.assertRaises(StrategyOutputError):
+            runner.run(build_request(code="return []", prices=[100, 101]))
+
+
+class RunStrategyVersionTests(TestCase):
+    def setUp(self):
+        owner = User.objects.create_user(email="owner@example.com")
+        workspace = create_workspace(name="Trading Desk", owner=owner)
+        strategy = create_strategy(workspace=workspace, name="Momentum", created_by=owner)
+        self.version = add_strategy_version(
+            strategy=strategy,
+            code="return [0] * len(prices)",
+            parameters={"window": 5, "threshold": 0.01},
+            created_by=owner,
+        )
+
+    def test_runs_version_with_its_parameters(self):
+        runner = FakeStrategyRunner(signals=[1, 0])
+
+        result = run_strategy_version(
+            version=self.version, prices=[100, 101], runner=runner
+        )
+
+        self.assertEqual(result.signals, [1, 0])
+        self.assertEqual(len(runner.calls), 1)
+        request = runner.calls[0]
+        self.assertEqual(request.code, self.version.code)
+        self.assertEqual(request.prices, [100.0, 101.0])
+        self.assertEqual(request.parameters, {"window": 5, "threshold": 0.01})
+
+    def test_caller_parameters_override_version_defaults(self):
+        runner = FakeStrategyRunner()
+
+        run_strategy_version(
+            version=self.version,
+            prices=[100, 101, 102],
+            runner=runner,
+            parameters={"window": 10, "fast": 3},
+        )
+
+        self.assertEqual(
+            runner.calls[0].parameters, {"window": 10, "threshold": 0.01, "fast": 3}
+        )
+
+    def test_invalid_input_raises_before_runner_is_called(self):
+        runner = FakeStrategyRunner()
+
+        with self.assertRaises(StrategyInputError):
+            run_strategy_version(version=self.version, prices=[100, -1], runner=runner)
+        with self.assertRaises(StrategyInputError):
+            run_strategy_version(
+                version=self.version,
+                prices=[100],
+                runner=runner,
+                parameters=[1, 2],
+            )
+
+        self.assertEqual(runner.calls, [])
+
+    def test_runner_errors_propagate(self):
+        output_runner = FakeStrategyRunner(signals=[1])
+        with self.assertRaises(StrategyOutputError):
+            run_strategy_version(version=self.version, prices=[100, 101], runner=output_runner)
+
+        sandbox_runner = FakeStrategyRunner(error=StrategySandboxError("boom"))
+        with self.assertRaises(StrategySandboxError):
+            run_strategy_version(version=self.version, prices=[100], runner=sandbox_runner)
+
+
+class DockerSandboxRunnerTests(SimpleTestCase):
+    def setUp(self):
+        self.runner = DockerSandboxRunner(image="aegis-strategy-sandbox:test")
+        self.request = build_request(
+            code="return [0] * len(prices)",
+            prices=[100, 101, 102],
+            parameters={"window": 5},
+        )
+
+    def fake_completed(self, stdout=b'{"signals": [1, 0, -1]}', stderr=b"", returncode=0):
+        return subprocess.CompletedProcess(
+            args=[], returncode=returncode, stdout=stdout, stderr=stderr
+        )
+
+    def test_command_has_isolation_flags(self):
+        command = self.runner.build_command()
+
+        self.assertEqual(command[0], "docker")
+        self.assertEqual(command[-1], "aegis-strategy-sandbox:test")
+        for flag in (
+            "run",
+            "--rm",
+            "--interactive",
+            "--read-only",
+            "--log-driver",
+        ):
+            self.assertIn(flag, command)
+        for flag, value in (
+            ("--network", "none"),
+            ("--user", "65534:65534"),
+            ("--memory", "256m"),
+            ("--cpus", "1"),
+            ("--pids-limit", "64"),
+        ):
+            self.assertEqual(command[command.index(flag) + 1], value)
+        self.assertIn("/tmp:rw,size=16m,noexec,nosuid", command)
+        self.assertNotIn("--volume", command)
+        self.assertNotIn("-v", command)
+
+    def test_custom_docker_command_is_used(self):
+        runner = DockerSandboxRunner(docker_command=["podman"])
+
+        self.assertEqual(runner.build_command()[0], "podman")
+
+    def test_runs_container_and_returns_signals(self):
+        with patch(
+            "apps.strategies.sandbox.subprocess.run",
+            return_value=self.fake_completed(),
+        ) as mocked:
+            result = self.runner.run(self.request)
+
+        self.assertEqual(result.signals, [1, 0, -1])
+        mocked.assert_called_once()
+        args, kwargs = mocked.call_args
+        self.assertEqual(args[0], self.runner.build_command())
+        self.assertEqual(kwargs["timeout"], self.runner.timeout)
+        self.assertTrue(kwargs["capture_output"])
+        self.assertFalse(kwargs["check"])
+        sent = json.loads(kwargs["input"].decode("utf-8"))
+        self.assertEqual(
+            sent,
+            {
+                "code": "return [0] * len(prices)",
+                "prices": [100.0, 101.0, 102.0],
+                "parameters": {"window": 5},
+            },
+        )
+
+    def test_missing_docker_raises_sandbox_error(self):
+        with patch(
+            "apps.strategies.sandbox.subprocess.run",
+            side_effect=FileNotFoundError("docker"),
+        ):
+            with self.assertRaises(StrategySandboxError) as ctx:
+                self.runner.run(self.request)
+
+        self.assertIn("Docker is not available", str(ctx.exception))
+
+    def test_timeout_raises_sandbox_error(self):
+        with patch(
+            "apps.strategies.sandbox.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd="docker", timeout=10),
+        ):
+            with self.assertRaises(StrategySandboxError) as ctx:
+                self.runner.run(self.request)
+
+        self.assertIn("timed out", str(ctx.exception))
+
+    def test_nonzero_exit_includes_code_and_stderr(self):
+        completed = self.fake_completed(stdout=b"", stderr=b"Traceback: boom", returncode=1)
+
+        with patch("apps.strategies.sandbox.subprocess.run", return_value=completed):
+            with self.assertRaises(StrategySandboxError) as ctx:
+                self.runner.run(self.request)
+
+        self.assertIn("code 1", str(ctx.exception))
+        self.assertIn("Traceback: boom", str(ctx.exception))
+
+    def test_long_stderr_is_truncated(self):
+        completed = self.fake_completed(stdout=b"", stderr=b"x" * 2000, returncode=2)
+
+        with patch("apps.strategies.sandbox.subprocess.run", return_value=completed):
+            with self.assertRaises(StrategySandboxError) as ctx:
+                self.runner.run(self.request)
+
+        self.assertNotIn("x" * (MAX_STDERR_CHARS + 1), str(ctx.exception))
+
+    def test_oversized_output_raises_sandbox_error(self):
+        runner = DockerSandboxRunner(max_output_bytes=10)
+        completed = self.fake_completed(stdout=b'{"signals": [0, 0, 0]}')
+
+        with patch("apps.strategies.sandbox.subprocess.run", return_value=completed):
+            with self.assertRaises(StrategySandboxError) as ctx:
+                runner.run(self.request)
+
+        self.assertIn("exceeded", str(ctx.exception))
+
+    def test_invalid_json_raises_sandbox_error(self):
+        for stdout in (b"not json", b"\xff\xfe"):
+            completed = self.fake_completed(stdout=stdout)
+            with patch("apps.strategies.sandbox.subprocess.run", return_value=completed):
+                with self.assertRaises(StrategySandboxError) as ctx:
+                    self.runner.run(self.request)
+            self.assertIn("invalid JSON", str(ctx.exception))
+
+    def test_invalid_output_schema_raises_output_error(self):
+        completed = self.fake_completed(stdout=b'{"signals": [2, 0, 0]}')
+
+        with patch("apps.strategies.sandbox.subprocess.run", return_value=completed):
+            with self.assertRaises(StrategyOutputError):
+                self.runner.run(self.request)
+
+    def test_invalid_request_raises_before_docker_is_called(self):
+        bad_request = StrategyRunRequest(code="   ", prices=[100.0], parameters={})
+
+        with patch("apps.strategies.sandbox.subprocess.run") as mocked:
+            with self.assertRaises(StrategyInputError):
+                self.runner.run(bad_request)
+
+        mocked.assert_not_called()
+
+    def test_rejects_bad_limits(self):
+        with self.assertRaises(ValueError):
+            DockerSandboxRunner(timeout=0)
+        with self.assertRaises(ValueError):
+            DockerSandboxRunner(max_output_bytes=0)
