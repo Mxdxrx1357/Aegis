@@ -79,6 +79,12 @@ login require an authenticated session.
 | GET | `/api/v1/instruments/` | List instruments. Filters: `market`, `exchange`, `search` |
 | GET | `/api/v1/instruments/{id}/` | One instrument |
 | GET | `/api/v1/instruments/{id}/candles/` | Historical candles. Query: `timeframe` (required), `start`, `end`, `limit` |
+| GET | `/api/v1/workspaces/{workspace_id}/strategies/` | List strategies in a workspace |
+| POST | `/api/v1/workspaces/{workspace_id}/strategies/` | Create a strategy (owner, admin, member) |
+| GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/` | One strategy |
+| GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/` | List versions, newest first |
+| POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/` | Add an immutable version (owner, admin, member) |
+| GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/` | One strategy version |
 
 Login is rate limited per IP address and per email address. Signup is rate
 limited per IP address. Candle reads are rate limited per user. Rates are in
@@ -87,6 +93,10 @@ limited per IP address. Candle reads are rate limited per user. Rates are in
 Market data is shared: any signed-in user can read instruments and candles.
 Ingestion is a service call (`apps.markets.ingestion.ingest_candles` or
 `ingest_from_adapter`).
+
+Workspace-scoped endpoints return 404 when the caller is not a member of the
+workspace. Viewers can read. Owners, admins and members can create strategies
+and versions. Strategy versions have no update or delete endpoints.
 
 `apps.markets.adapters.BinanceSpotAdapter` is the first real provider adapter.
 It reads public klines from the Binance Spot API. Example:
@@ -145,7 +155,7 @@ decision.
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | Done |
-| 5 | Mathematical strategy engine | In progress (analytics library, isolation ADR and strategy models done; strategy runner and sandbox pending) |
+| 5 | Mathematical strategy engine | In progress (analytics library, isolation ADR, strategy models and API done; strategy runner and sandbox pending) |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |
 | 8 | Frontend dashboard and analytics | Pending |

@@ -136,7 +136,7 @@ Non-negotiable:
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | Done |
-| 5 | Mathematical strategy engine | In progress (analytics library, isolation ADR and strategy models done; strategy runner and sandbox pending) |
+| 5 | Mathematical strategy engine | In progress (analytics library, isolation ADR, strategy models and API done; strategy runner and sandbox pending) |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |
 | 8 | Frontend dashboard and analytics | Pending |
