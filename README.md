@@ -88,6 +88,25 @@ Market data is shared: any signed-in user can read instruments and candles.
 Ingestion is a service call (`apps.markets.ingestion.ingest_candles` or
 `ingest_from_adapter`) for now; it is not scheduled by Celery yet.
 
+`apps.markets.adapters.BinanceSpotAdapter` is the first real provider adapter.
+It reads public klines from the Binance Spot API. Example:
+
+```python
+from apps.markets.adapters import BinanceSpotAdapter
+from apps.markets.ingestion import ingest_from_adapter
+
+result = ingest_from_adapter(
+    adapter=BinanceSpotAdapter(),
+    instrument=instrument,
+    timeframe="1h",
+    start=start,
+    end=end,
+)
+```
+
+Adapter tests use saved sample responses in `backend/tests/fixtures/binance/`
+and make no network calls.
+
 ## Documentation
 
 - [Architecture](documentation/architecture.md)
@@ -102,7 +121,7 @@ Ingestion is a service call (`apps.markets.ingestion.ingest_candles` or
 | 1 | Architecture and technical specification | Done |
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
-| 4 | Market instruments and data ingestion | In progress (models, read API and ingestion service done) |
+| 4 | Market instruments and data ingestion | In progress (models, read API, ingestion service and Binance adapter done; scheduling pending) |
 | 5 | Mathematical strategy engine | Pending |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |
