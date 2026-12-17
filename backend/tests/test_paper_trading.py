@@ -20,7 +20,7 @@ from apps.paper_trading.services import (
     place_order,
     process_pending_orders,
 )
-from apps.workspaces.models import Membership
+from apps.workspaces.models import AuditLog, Membership
 from apps.workspaces.services import add_member, create_workspace
 
 
@@ -75,6 +75,34 @@ class PaperTradingServiceTests(TestCase):
         with self.assertRaises(ValidationError) as ctx:
             create_account(workspace=self.workspace, name="Second")
         self.assertIn("name", ctx.exception.message_dict)
+
+    def test_services_record_audit_events(self):
+        filled = place_order(
+            account=self.account, instrument=self.instrument, side="buy", quantity=1
+        )
+        pending = place_order(
+            account=self.account,
+            instrument=self.instrument,
+            side="buy",
+            order_type="limit",
+            quantity=1,
+            limit_price=Decimal("90"),
+            created_by=self.user,
+        )
+        cancel_order(account=self.account, order=pending, actor=self.user)
+
+        entries = list(
+            AuditLog.objects.filter(workspace=self.workspace).order_by("id")
+        )
+        actions = [entry.action for entry in entries]
+        self.assertIn("paper_account.created", actions)
+        self.assertEqual(
+            [entry.action for entry in entries if entry.target_type == "paper_order"],
+            ["paper_order.filled", "paper_order.placed", "paper_order.cancelled"],
+        )
+        filled_entry = entries[-3]
+        self.assertEqual(filled_entry.target_id, str(filled.id))
+        self.assertEqual(entries[-1].actor, self.user)
 
     def test_create_account_rejects_bad_cash_or_fee(self):
         with self.assertRaises(ValidationError) as ctx:

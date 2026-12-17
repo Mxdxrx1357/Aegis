@@ -10,7 +10,35 @@ from django.utils.text import slugify
 
 from apps.accounts.models import User
 
-from .models import Membership, Workspace
+from .models import AuditLog, Membership, Workspace
+
+
+def record_audit_event(
+    *,
+    workspace: Workspace,
+    action: str,
+    actor: User | None = None,
+    target_type: str = "",
+    target_id: str = "",
+    metadata: dict | None = None,
+) -> AuditLog:
+    """Append one audit event to ``workspace``.
+
+    Callers record important events, for example ``workspace.created`` or
+    ``backtest.completed``. ``actor`` is the user who caused the event, or
+    ``None`` for system events.
+    """
+    action = (action or "").strip()
+    if not action:
+        raise ValidationError({"action": "Audit action cannot be empty."})
+    return AuditLog.objects.create(
+        workspace=workspace,
+        actor=actor,
+        action=action,
+        target_type=target_type,
+        target_id=target_id,
+        metadata=metadata or {},
+    )
 
 
 def _unique_slug(base: str) -> str:
@@ -49,6 +77,13 @@ def create_workspace(*, name: str, owner: User, slug: str | None = None) -> Work
             user=owner,
             role=Membership.Role.OWNER,
         )
+        record_audit_event(
+            workspace=workspace,
+            action="workspace.created",
+            actor=owner,
+            target_type="workspace",
+            target_id=str(workspace.id),
+        )
     return workspace
 
 
@@ -62,6 +97,15 @@ def add_member(*, workspace: Workspace, user: User, role: str = Membership.Role.
         raise ValidationError({"role": "Unknown role."})
     try:
         with transaction.atomic():
-            return Membership.objects.create(workspace=workspace, user=user, role=role)
+            membership = Membership.objects.create(workspace=workspace, user=user, role=role)
+            record_audit_event(
+                workspace=workspace,
+                action="workspace.member_added",
+                actor=user,
+                target_type="membership",
+                target_id=str(membership.id),
+                metadata={"user_id": str(user.id), "role": role},
+            )
+            return membership
     except IntegrityError as exc:
         raise ValidationError({"user": "User is already a member of this workspace."}) from exc

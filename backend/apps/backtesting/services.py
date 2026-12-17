@@ -20,6 +20,7 @@ from apps.strategies.runner import (
     run_strategy_version,
 )
 from apps.workspaces.models import Workspace
+from apps.workspaces.services import record_audit_event
 
 from .engine import (
     MAX_BACKTEST_CANDLES,
@@ -155,6 +156,14 @@ def execute_backtest(
         )
         run.status = BacktestRun.Status.FAILED
         run.error_message = str(exc)
+        record_audit_event(
+            workspace=workspace,
+            action="backtest.failed",
+            actor=created_by,
+            target_type="backtest_run",
+            target_id=str(run.id),
+            metadata={"status": run.status},
+        )
         raise BacktestExecutionError(run, str(exc), input_error=True) from exc
     except (StrategySandboxError, StrategyOutputError) as exc:
         logger.warning("Backtest failed for %s: %s", strategy_version, exc)
@@ -165,6 +174,14 @@ def execute_backtest(
         )
         run.status = BacktestRun.Status.FAILED
         run.error_message = SANDBOX_FAILURE_MESSAGE
+        record_audit_event(
+            workspace=workspace,
+            action="backtest.failed",
+            actor=created_by,
+            target_type="backtest_run",
+            target_id=str(run.id),
+            metadata={"status": run.status},
+        )
         raise BacktestExecutionError(run, SANDBOX_FAILURE_MESSAGE) from exc
 
     try:
@@ -181,6 +198,14 @@ def execute_backtest(
             status=BacktestRun.Status.FAILED,
             error_message=str(exc),
             updated_at=timezone.now(),
+        )
+        record_audit_event(
+            workspace=workspace,
+            action="backtest.failed",
+            actor=created_by,
+            target_type="backtest_run",
+            target_id=str(run.id),
+            metadata={"status": BacktestRun.Status.FAILED},
         )
         raise ValidationError({"detail": str(exc)}) from exc
 
@@ -212,5 +237,13 @@ def execute_backtest(
             "error_message",
             "updated_at",
         ]
+    )
+    record_audit_event(
+        workspace=workspace,
+        action="backtest.completed",
+        actor=created_by,
+        target_type="backtest_run",
+        target_id=str(run.id),
+        metadata={"status": run.status},
     )
     return run

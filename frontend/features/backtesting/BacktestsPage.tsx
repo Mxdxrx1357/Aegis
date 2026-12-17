@@ -83,10 +83,10 @@ function EquityChart({ points }: { points: EquityPoint[] }) {
         <polyline fill="none" stroke="var(--accent)" strokeWidth="2" points={coords.join(" ")} />
       </svg>
       <div className="chart-labels muted">
-        <span>Start: {points[0].equity.slice(0, 10)}</span>
+        <span>Start: {points[0].timestamp.slice(0, 10)}</span>
         <span>Low: {min.toFixed(2)}</span>
         <span>High: {max.toFixed(2)}</span>
-        <span>End: {points[points.length - 1].equity.slice(0, 10)}</span>
+        <span>End: {points[points.length - 1].timestamp.slice(0, 10)}</span>
       </div>
     </div>
   );

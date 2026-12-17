@@ -226,3 +226,17 @@ class WorkspaceServiceTests(TestCase):
         with self.assertRaises(ValidationError) as ctx:
             add_member(workspace=workspace, user=user, role="root")
         self.assertIn("role", ctx.exception.message_dict)
+
+    def test_services_record_audit_events(self):
+        workspace = create_workspace(name="My Desk", owner=self.owner)
+        user = make_user("member@example.com")
+        membership = add_member(workspace=workspace, user=user, role=Membership.Role.ADMIN)
+
+        entries = list(AuditLog.objects.filter(workspace=workspace).order_by("id"))
+        self.assertEqual([entry.action for entry in entries], [
+            "workspace.created",
+            "workspace.member_added",
+        ])
+        self.assertEqual(entries[0].actor, self.owner)
+        self.assertEqual(entries[1].target_id, str(membership.id))
+        self.assertEqual(entries[1].metadata, {"user_id": str(user.id), "role": "admin"})

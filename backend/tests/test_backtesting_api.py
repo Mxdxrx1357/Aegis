@@ -21,7 +21,7 @@ from apps.strategies.runner import (
     StrategySandboxError,
 )
 from apps.strategies.services import add_strategy_version, create_strategy
-from apps.workspaces.models import Membership
+from apps.workspaces.models import AuditLog, Membership
 from apps.workspaces.services import add_member, create_workspace
 
 
@@ -161,6 +161,17 @@ class BacktestCreateApiTests(BacktestingTestCase):
         # The runner got the close prices and merged parameters.
         self.assertEqual(fake.calls[0].prices, [100.0, 101.0, 102.0, 103.0])
         self.assertEqual(fake.calls[0].parameters, {"window": 5})
+
+    def test_completed_backtest_records_audit_event(self):
+        fake = FakeStrategyRunner(signals=[1, 1, 1, 1])
+
+        response = self.submit(fake, user=self.member)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        entry = AuditLog.objects.get(workspace=self.workspace, action="backtest.completed")
+        self.assertEqual(entry.actor, self.member)
+        self.assertEqual(entry.target_id, response.data["id"])
+        self.assertEqual(entry.metadata, {"status": "completed"})
 
     def test_parameters_override_version_defaults(self):
         fake = FakeStrategyRunner(signals=[0, 0, 0, 0])

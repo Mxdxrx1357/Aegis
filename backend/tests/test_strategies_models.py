@@ -9,7 +9,7 @@ from django.test import TestCase
 from apps.accounts.models import User
 from apps.strategies.models import Strategy, StrategyVersion
 from apps.strategies.services import add_strategy_version, create_strategy
-from apps.workspaces.models import Workspace
+from apps.workspaces.models import AuditLog, Workspace
 from apps.workspaces.services import create_workspace
 
 
@@ -233,6 +233,22 @@ class StrategyServiceTests(TestCase):
         second = create_strategy(workspace=other, name="Momentum")
 
         self.assertNotEqual(first.pk, second.pk)
+
+    def test_services_record_audit_events(self):
+        strategy = create_strategy(
+            workspace=self.workspace, name="Momentum", created_by=self.owner
+        )
+        add_strategy_version(strategy=strategy, code="return []", created_by=self.owner)
+
+        actions = list(
+            AuditLog.objects.filter(workspace=self.workspace)
+            .order_by("id")
+            .values_list("action", flat=True)
+        )
+        self.assertEqual(
+            actions,
+            ["workspace.created", "strategy.created", "strategy.version_added"],
+        )
 
     def test_add_strategy_version_numbers_sequentially(self):
         strategy = create_strategy(workspace=self.workspace, name="Momentum")

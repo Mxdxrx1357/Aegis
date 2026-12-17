@@ -10,6 +10,7 @@ from django.db import transaction
 from django.db.models import Max
 
 from apps.workspaces.models import Workspace
+from apps.workspaces.services import record_audit_event
 
 from .models import Strategy, StrategyVersion
 
@@ -33,12 +34,22 @@ def create_strategy(
         raise ValidationError(
             {"name": "A strategy with this name already exists in this workspace."}
         )
-    return Strategy.objects.create(
-        workspace=workspace,
-        name=name,
-        description=(description or "").strip(),
-        created_by=created_by,
-    )
+    with transaction.atomic():
+        strategy = Strategy.objects.create(
+            workspace=workspace,
+            name=name,
+            description=(description or "").strip(),
+            created_by=created_by,
+        )
+        record_audit_event(
+            workspace=workspace,
+            action="strategy.created",
+            actor=created_by,
+            target_type="strategy",
+            target_id=str(strategy.id),
+            metadata={"name": strategy.name},
+        )
+    return strategy
 
 
 def add_strategy_version(
@@ -63,10 +74,19 @@ def add_strategy_version(
 
     with transaction.atomic():
         last_version = strategy.versions.aggregate(last=Max("version", default=0))["last"]
-        return StrategyVersion.objects.create(
+        version = StrategyVersion.objects.create(
             strategy=strategy,
             version=last_version + 1,
             code=code,
             parameters=parameters,
             created_by=created_by,
         )
+        record_audit_event(
+            workspace=strategy.workspace,
+            action="strategy.version_added",
+            actor=created_by,
+            target_type="strategy_version",
+            target_id=str(version.id),
+            metadata={"strategy_id": str(strategy.id), "version": version.version},
+        )
+    return version
