@@ -1,0 +1,198 @@
+"""Tests for the scheduled Binance candle sync task.
+
+The tests never make a network call and need no broker: they call the task
+function and the sync service directly with a fake adapter.
+"""
+
+from datetime import datetime, timedelta, timezone as dt_timezone
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.conf import settings
+from django.test import TestCase
+
+from apps.markets.adapters import MarketDataProviderError
+from apps.markets.ingestion import CandleRecord
+from apps.markets.models import Candle, Instrument
+from apps.markets.tasks import sync_binance_candles, sync_tracked_binance_candles
+from config.celery import app as celery_app
+
+
+def utc(year, month, day, hour=0, minute=0) -> datetime:
+    return datetime(year, month, day, hour, minute, tzinfo=dt_timezone.utc)
+
+
+def make_instrument(**overrides) -> Instrument:
+    data = {
+        "symbol": "BTCUSDT",
+        "name": "Bitcoin / Tether",
+        "market": Instrument.Market.CRYPTO,
+        "exchange": "BINANCE",
+        "base_currency": "BTC",
+        "quote_currency": "USDT",
+    }
+    data.update(overrides)
+    return Instrument.objects.create(**data)
+
+
+def make_record(timestamp, **overrides) -> CandleRecord:
+    data = {
+        "timestamp": timestamp,
+        "open": Decimal("100"),
+        "high": Decimal("110"),
+        "low": Decimal("95"),
+        "close": Decimal("105"),
+        "volume": Decimal("12.5"),
+    }
+    data.update(overrides)
+    return CandleRecord(**data)
+
+
+class FakeAdapter:
+    """Adapter that returns fixed records and records each call."""
+
+    def __init__(self, records_by_timeframe=None, errors=None):
+        self.records_by_timeframe = records_by_timeframe or {}
+        self.errors = errors or {}
+        self.calls: list[tuple[str, str, datetime, datetime]] = []
+
+    def fetch_candles(self, *, instrument, timeframe, start, end):
+        self.calls.append((instrument.symbol, timeframe, start, end))
+        error = self.errors.get(instrument.symbol)
+        if error is not None:
+            raise error
+        return list(self.records_by_timeframe.get(timeframe, []))
+
+
+class SyncTrackedBinanceCandlesTests(TestCase):
+    def setUp(self):
+        self.instrument = make_instrument()
+        self.now = utc(2025, 3, 10, 12, 34)
+        self.lookback = timedelta(days=2)
+
+    def sync(self, adapter, **overrides):
+        options = {
+            "adapter": adapter,
+            "now": self.now,
+            "timeframes": ["1h", "1d"],
+            "lookback": self.lookback,
+        }
+        options.update(overrides)
+        return sync_tracked_binance_candles(**options)
+
+    def test_fetches_configured_timeframes_with_aligned_windows(self):
+        adapter = FakeAdapter(
+            records_by_timeframe={
+                "1h": [make_record(utc(2025, 3, 10, 12))],
+                "1d": [make_record(utc(2025, 3, 10))],
+            }
+        )
+
+        summary = self.sync(adapter)
+
+        self.assertEqual(
+            adapter.calls,
+            [
+                ("BTCUSDT", "1h", utc(2025, 3, 8, 12), utc(2025, 3, 10, 12)),
+                ("BTCUSDT", "1d", utc(2025, 3, 8), utc(2025, 3, 10)),
+            ],
+        )
+        self.assertEqual(summary["inserted"], 2)
+        self.assertEqual(summary["updated"], 0)
+        self.assertEqual(summary["rejected"], 0)
+        self.assertEqual(summary["failed"], [])
+        self.assertEqual(Candle.objects.filter(timeframe="1h").count(), 1)
+        self.assertEqual(Candle.objects.filter(timeframe="1d").count(), 1)
+
+    def test_skips_inactive_and_non_binance_instruments(self):
+        make_instrument(symbol="ETHUSDT", base_currency="ETH", is_active=False)
+        make_instrument(
+            symbol="AAPL",
+            market=Instrument.Market.EQUITY,
+            exchange="NASDAQ",
+            base_currency="",
+            quote_currency="USD",
+        )
+        adapter = FakeAdapter(records_by_timeframe={"1h": [make_record(utc(2025, 3, 10, 12))]})
+
+        self.sync(adapter)
+
+        self.assertEqual([call[0] for call in adapter.calls], ["BTCUSDT", "BTCUSDT"])
+        self.assertEqual(Candle.objects.count(), 1)
+
+    def test_second_sync_updates_existing_candles(self):
+        adapter = FakeAdapter(
+            records_by_timeframe={
+                "1h": [make_record(utc(2025, 3, 10, 12), close=Decimal("105"))],
+                "1d": [],
+            }
+        )
+        self.sync(adapter)
+        adapter.records_by_timeframe["1h"] = [
+            make_record(utc(2025, 3, 10, 12), close=Decimal("107"))
+        ]
+
+        summary = self.sync(adapter)
+
+        self.assertEqual(summary["inserted"], 0)
+        self.assertEqual(summary["updated"], 1)
+        candle = Candle.objects.get(timeframe="1h")
+        self.assertEqual(candle.close, Decimal("107"))
+
+    def test_invalid_rows_are_counted_and_not_written(self):
+        adapter = FakeAdapter(
+            records_by_timeframe={
+                "1h": [make_record(utc(2025, 3, 10, 12), high=Decimal("101"))],
+                "1d": [],
+            }
+        )
+
+        summary = self.sync(adapter)
+
+        self.assertEqual(summary["inserted"], 0)
+        self.assertEqual(summary["rejected"], 1)
+        self.assertEqual(Candle.objects.count(), 0)
+
+    def test_provider_error_does_not_stop_other_instruments(self):
+        make_instrument(symbol="ETHUSDT", base_currency="ETH")
+        adapter = FakeAdapter(
+            records_by_timeframe={"1h": [make_record(utc(2025, 3, 10, 12))], "1d": []},
+            errors={"ETHUSDT": MarketDataProviderError("Invalid symbol.")},
+        )
+
+        summary = self.sync(adapter)
+
+        self.assertEqual(summary["inserted"], 1)
+        self.assertEqual(len(summary["failed"]), 2)
+        self.assertEqual({entry["instrument"] for entry in summary["failed"]}, {"BINANCE:ETHUSDT"})
+        self.assertIn("Invalid symbol", summary["failed"][0]["error"])
+        self.assertEqual(Candle.objects.filter(instrument__symbol="BTCUSDT").count(), 1)
+        self.assertEqual(Candle.objects.filter(instrument__symbol="ETHUSDT").count(), 0)
+
+    def test_naive_now_raises(self):
+        with self.assertRaises(ValueError):
+            self.sync(FakeAdapter(), now=datetime(2025, 3, 10, 12))
+
+
+class SyncBinanceCandlesTaskTests(TestCase):
+    def setUp(self):
+        self.instrument = make_instrument()
+
+    def test_task_uses_binance_adapter_and_ingests_candles(self):
+        adapter = FakeAdapter(
+            records_by_timeframe={
+                "1h": [make_record(utc(2025, 3, 10, 12))],
+                "1d": [make_record(utc(2025, 3, 10))],
+            }
+        )
+        with patch("apps.markets.tasks.BinanceSpotAdapter", return_value=adapter):
+            summary = sync_binance_candles()
+
+        self.assertEqual(summary["inserted"], 2)
+        self.assertEqual(Candle.objects.count(), 2)
+
+    def test_task_is_registered_and_scheduled_every_15_minutes(self):
+        entry = settings.CELERY_BEAT_SCHEDULE["sync-binance-candles"]
+        self.assertEqual(entry["task"], sync_binance_candles.name)
+        self.assertEqual(entry["schedule"], 900)
+        self.assertIn(sync_binance_candles.name, celery_app.tasks)

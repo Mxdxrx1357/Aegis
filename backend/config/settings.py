@@ -5,6 +5,7 @@ development only. See documentation/conventions.md for the settings rules.
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -156,3 +157,23 @@ REST_FRAMEWORK = {
         "candle_read": "60/min",
     },
 }
+
+# --- Celery -------------------------------------------------------------------
+# Redis is the broker. Workers and Beat read the same settings module.
+
+CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0")
+CELERY_TIMEZONE = "UTC"
+CELERY_BEAT_SCHEDULE = {
+    "sync-binance-candles": {
+        "task": "apps.markets.tasks.sync_binance_candles",
+        "schedule": 15 * 60.0,
+    },
+}
+
+# --- Market data sync ---------------------------------------------------------
+# What the scheduled Binance sync fetches on each run: the timeframes to keep
+# up to date and how far back to refetch. The lookback rewrites recent bars and
+# heals gaps; the upsert keeps repeated runs idempotent.
+
+MARKET_DATA_SYNC_TIMEFRAMES = ["1h", "1d"]
+MARKET_DATA_SYNC_LOOKBACK = timedelta(days=2)
