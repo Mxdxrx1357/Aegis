@@ -135,7 +135,7 @@ Non-negotiable:
 | 1 | Architecture and technical specification | Done |
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
-| 4 | Market instruments and data ingestion | In progress (models, read API, ingestion service and Binance adapter done; scheduling pending) |
+| 4 | Market instruments and data ingestion | Done |
 | 5 | Mathematical strategy engine | Pending |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |

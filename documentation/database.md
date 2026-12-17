@@ -78,7 +78,8 @@ The model blocks impossible bars. `apps.markets.ingestion` also handles:
 
 The following items still need work in provider adapters and scheduled jobs:
 
-- gaps and missing bars,
+- gaps and missing bars (the scheduled sync refetches the recent window and
+  heals short gaps; older gaps and gap detection still need work),
 - stale or out-of-order feeds,
 - corporate actions for equities,
 - exchange sessions and holidays.

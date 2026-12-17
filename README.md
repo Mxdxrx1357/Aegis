@@ -15,7 +15,7 @@ aegis/
 │   ├── apps/
 │   │   ├── accounts/        Authentication (milestone 3, models done)
 │   │   ├── workspaces/      Tenancy and permissions (milestone 3, models done)
-│   │   ├── markets/         Instruments and historical candles (milestone 4, models, read API and ingestion done)
+│   │   ├── markets/         Instruments and historical candles (milestone 4)
 │   │   ├── strategies/      Strategy metadata and versions (milestone 5)
 │   │   ├── backtesting/     Historical simulation (milestone 6)
 │   │   ├── paper_trading/   Virtual order execution (milestone 7)
@@ -86,7 +86,7 @@ limited per IP address. Candle reads are rate limited per user. Rates are in
 
 Market data is shared: any signed-in user can read instruments and candles.
 Ingestion is a service call (`apps.markets.ingestion.ingest_candles` or
-`ingest_from_adapter`) for now; it is not scheduled by Celery yet.
+`ingest_from_adapter`).
 
 `apps.markets.adapters.BinanceSpotAdapter` is the first real provider adapter.
 It reads public klines from the Binance Spot API. Example:
@@ -107,6 +107,20 @@ result = ingest_from_adapter(
 Adapter tests use saved sample responses in `backend/tests/fixtures/binance/`
 and make no network calls.
 
+Celery Beat runs `apps.markets.tasks.sync_binance_candles` every 15 minutes.
+It refetches the last 2 days of `1h` and `1d` candles for each active Binance
+instrument. Settings: `CELERY_BROKER_URL`, `MARKET_DATA_SYNC_TIMEFRAMES`,
+`MARKET_DATA_SYNC_LOOKBACK`. To run the worker and Beat locally, start Redis,
+then from `backend/`:
+
+```powershell
+celery -A config worker -l info
+celery -A config beat -l info
+```
+
+On Windows, add `-P solo` to the worker command. Initial history for a new
+instrument is loaded by hand with `ingest_from_adapter`.
+
 ## Documentation
 
 - [Architecture](documentation/architecture.md)
@@ -121,7 +135,7 @@ and make no network calls.
 | 1 | Architecture and technical specification | Done |
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
-| 4 | Market instruments and data ingestion | In progress (models, read API, ingestion service and Binance adapter done; scheduling pending) |
+| 4 | Market instruments and data ingestion | Done |
 | 5 | Mathematical strategy engine | Pending |
 | 6 | Backtesting framework | Pending |
 | 7 | Paper trading engine | Pending |
