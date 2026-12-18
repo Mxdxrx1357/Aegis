@@ -5,6 +5,7 @@ development only. See documentation/conventions.md for the settings rules.
 """
 
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -191,6 +192,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.paper_trading.tasks.catch_up_paper_strategy_links",
         "schedule": 60.0,
     },
+    "record-paper-equity-snapshots": {
+        "task": "apps.paper_trading.tasks.record_paper_equity_snapshots",
+        "schedule": 24 * 60 * 60.0,
+    },
 }
 
 # --- Strategy sandbox ---------------------------------------------------------
@@ -210,3 +215,31 @@ SANDBOX_SLOT_TTL_SECONDS = int(os.environ.get("SANDBOX_SLOT_TTL_SECONDS", "120")
 
 MARKET_DATA_SYNC_TIMEFRAMES = ["1h", "1d"]
 MARKET_DATA_SYNC_LOOKBACK = timedelta(days=2)
+
+# --- Logging ------------------------------------------------------------------
+# Plain text on standard output so host and container log collectors can read it.
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "plain": {
+            "format": "{asctime} {levelname} {name}: {message}",
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "plain"},
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": os.environ.get("DJANGO_LOG_LEVEL", "INFO"),
+    },
+}
+
+# --- Testing ------------------------------------------------------------------
+# Use a fast password hasher while tests run. Test passwords need no strong
+# hashing, and PBKDF2 dominates the runtime of the test suite.
+
+if "test" in sys.argv or "pytest" in Path(sys.argv[0]).name:
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
