@@ -22,6 +22,7 @@ export default function ResetPasswordPage({ uid, token }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
 
   async function handleRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -47,6 +48,7 @@ export default function ResetPasswordPage({ uid, token }: Props) {
       const result = await confirmPasswordReset(uid, token, newPassword);
       setMessage(result.detail);
       setNewPassword("");
+      setConfirmed(true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -75,22 +77,24 @@ export default function ResetPasswordPage({ uid, token }: Props) {
           </p>
         ) : null}
         {hasToken ? (
-          <form onSubmit={handleConfirm}>
-            <div className="field">
-              <label htmlFor="reset-password">New password</label>
-              <input
-                id="reset-password"
-                type="password"
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-                autoComplete="new-password"
-                required
-              />
-            </div>
-            <button type="submit" disabled={busy}>
-              {busy ? "Saving…" : "Set new password"}
-            </button>
-          </form>
+          confirmed ? null : (
+            <form onSubmit={handleConfirm}>
+              <div className="field">
+                <label htmlFor="reset-password">New password</label>
+                <input
+                  id="reset-password"
+                  type="password"
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+              <button type="submit" disabled={busy}>
+                {busy ? "Saving…" : "Set new password"}
+              </button>
+            </form>
+          )
         ) : (
           <form onSubmit={handleRequest}>
             <p className="muted">

@@ -1,19 +1,16 @@
 """Real-time Binance kline stream helpers.
 
-The stream gives closed candles as soon as each bar ends, so automatic paper
-strategy links can run without waiting for the scheduled REST sync (ADR 0027).
-Messages are parsed into ``CandleRecord`` rows and stored through the normal
-idempotent ingestion path, so the existing ``candles_ingested`` signal queues
-the paper trading task exactly like REST ingestion does.
-
-The websocket connection is injectable for tests. No test opens a network
-connection; tests pass a fake async connection.
+Closed candles are stored through the normal idempotent ingestion path, so the
+existing ``candles_ingested`` signal queues automatic paper links immediately
+(ADR 0027). The websocket connection is injectable for tests.
 """
 
 import asyncio
+import contextlib
 import inspect
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone as dt_timezone
@@ -57,14 +54,8 @@ def build_combined_stream_url(
     *,
     base_url: str,
 ) -> str:
-    """Build the Binance combined-stream websocket URL for ``(symbol, timeframe)`` pairs."""
-    names = []
-    seen = set()
-    for symbol, timeframe in streams:
-        name = kline_stream_name(symbol, timeframe)
-        if name not in seen:
-            seen.add(name)
-            names.append(name)
+    """Build the Binance combined-stream URL for ``(symbol, timeframe)`` pairs."""
+    names = list(dict.fromkeys(kline_stream_name(symbol, timeframe) for symbol, timeframe in streams))
     if not names:
         raise ValueError("At least one stream is required.")
     return f"{base_url.rstrip('/')}/stream?streams={'/'.join(names)}"
@@ -96,17 +87,15 @@ def parse_kline_message(raw: object) -> KlineEvent | None:
     kline = data.get("k")
     if not isinstance(kline, dict):
         return None
-    interval = str(kline.get("i") or "")
-    timeframe = _TIMEFRAME_BY_INTERVAL.get(interval)
+    timeframe = _TIMEFRAME_BY_INTERVAL.get(str(kline.get("i") or ""))
     if timeframe is None:
         return None
     symbol = str(data.get("s") or kline.get("s") or "").strip().upper()
     if not symbol:
         return None
     try:
-        open_ms = int(kline["t"])
         record = CandleRecord(
-            timestamp=_ms_to_datetime(open_ms),
+            timestamp=_ms_to_datetime(int(kline["t"])),
             open=Decimal(str(kline["o"])),
             high=Decimal(str(kline["h"])),
             low=Decimal(str(kline["l"])),
@@ -152,7 +141,7 @@ def ingest_kline_event(event: KlineEvent) -> int:
 
 
 def default_connect(url: str, **kwargs):
-    """Create an asyncio websocket connection using the websockets package."""
+    """Return an async websocket context manager using the websockets package."""
     from websockets.asyncio.client import connect
 
     return connect(url, **kwargs)
@@ -178,51 +167,102 @@ async def consume_kline_stream(
                 logger.exception("Could not process a real-time kline message.")
 
 
+async def _discover_streams(discover_streams) -> list[tuple[str, str]]:
+    streams = discover_streams()
+    if inspect.isawaitable(streams):
+        streams = await streams
+    return sorted(set(streams or []))
+
+
+async def _stream_connection(
+    *,
+    streams: list[tuple[str, str]],
+    url: str,
+    on_message: MessageHandler,
+    connect: Connector | None,
+    discover_streams,
+    refresh_seconds: float,
+    discovery_seconds: float,
+) -> None:
+    """Run one websocket connection until refresh time, failure or list change."""
+    connection_task = asyncio.create_task(
+        consume_kline_stream(url, on_message, connect=connect)
+    )
+    try:
+        started = time.monotonic()
+        while True:
+            remaining = refresh_seconds - (time.monotonic() - started)
+            if remaining <= 0:
+                logger.info("Refreshing real-time stream subscriptions.")
+                return
+            done, _ = await asyncio.wait(
+                {connection_task}, timeout=min(discovery_seconds, remaining)
+            )
+            if connection_task in done:
+                connection_task.result()
+                raise ConnectionError("The real-time stream connection closed.")
+            try:
+                latest = await _discover_streams(discover_streams)
+            except Exception:  # noqa: BLE001 - keep the current stream after a transient error.
+                logger.exception("Could not check real-time streams.")
+                continue
+            if latest != streams:
+                logger.info("Active real-time stream list changed; reconnecting.")
+                return
+    finally:
+        if not connection_task.done():
+            connection_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await connection_task
+
+
 async def run_stream_supervisor(
     *,
     discover_streams: Callable[[], object | Awaitable[object]],
     on_message: MessageHandler,
     base_url: str,
     refresh_seconds: float = 60.0,
+    discovery_seconds: float = 2.0,
     reconnect_seconds: float = 5.0,
     connect: Connector | None = None,
     max_connections: int | None = None,
 ) -> int:
-    """Keep a websocket connection open and refresh the stream list.
+    """Keep a websocket connection in sync with the active stream list.
 
-    Each connection runs for ``refresh_seconds``. After that it closes and
-    reconnects with a fresh ``discover_streams()`` result, so new or removed
-    paper strategy links take effect without restarting the worker.
-    ``max_connections`` exists only for tests; production leaves it as None.
+    The connection is replaced when the stream list from ``discover_streams``
+    changes, when ``refresh_seconds`` passes, or after an error. ``max_connections``
+    exists only for tests; production leaves it as None.
     """
     if refresh_seconds <= 0:
         raise ValueError("refresh_seconds must be greater than zero.")
+    if discovery_seconds <= 0:
+        raise ValueError("discovery_seconds must be greater than zero.")
     if reconnect_seconds < 0:
         raise ValueError("reconnect_seconds must not be negative.")
     connections = 0
     while max_connections is None or connections < max_connections:
         try:
-            streams = discover_streams()
-            if inspect.isawaitable(streams):
-                streams = await streams
+            streams = await _discover_streams(discover_streams)
         except Exception:  # noqa: BLE001 - retry discovery after a transient database error.
             logger.exception("Could not discover real-time streams.")
-            await asyncio.sleep(reconnect_seconds)
+            await asyncio.sleep(reconnect_seconds or discovery_seconds)
             continue
-        stream_pairs = list(streams or [])
-        if not stream_pairs:
-            logger.info("No active paper strategy links need a real-time stream.")
-            await asyncio.sleep(max(reconnect_seconds, 1.0))
+        if not streams:
+            logger.debug("No active paper strategy links need a real-time stream.")
+            await asyncio.sleep(discovery_seconds)
             continue
-        url = build_combined_stream_url(stream_pairs, base_url=base_url)
+        url = build_combined_stream_url(streams, base_url=base_url)
         connections += 1
         try:
-            await asyncio.wait_for(
-                consume_kline_stream(url, on_message, connect=connect),
-                timeout=refresh_seconds,
+            await _stream_connection(
+                streams=streams,
+                url=url,
+                on_message=on_message,
+                connect=connect,
+                discover_streams=discover_streams,
+                refresh_seconds=refresh_seconds,
+                discovery_seconds=discovery_seconds,
             )
-        except asyncio.TimeoutError:
-            logger.info("Refreshing real-time stream subscriptions.")
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - reconnect on network or provider errors.

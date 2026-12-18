@@ -8,7 +8,10 @@ All notable changes to Project Aegis are listed here. The format follows
 ### Added
 
 - Real-time Binance kline stream worker (`run_realtime_paper_stream`) that
-  stores closed candles and triggers automatic paper strategy links.
+  stores closed candles and triggers automatic paper strategy links, and
+  reconnects at once when the active stream list changes.
+- Opt-in live Binance stream integration test
+  (`AEGIS_TEST_REALTIME=1`, `tests.test_realtime_integration`).
 - Workspace alerts for strategy link failures and risk limit blocks, an audit
   log API and an `/operations` dashboard page.
 - Full production Compose stack (`docker-compose.prod.yml`), worker image with

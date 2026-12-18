@@ -31,15 +31,22 @@ Edit `.env` and set at least:
 
 - `DJANGO_SECRET_KEY`: a long random string.
 - `DJANGO_DEBUG=false`.
-- `DJANGO_ALLOWED_HOSTS=trade.example.com`.
+- `DJANGO_ALLOWED_HOSTS=trade.example.com,localhost,backend`. Keep
+  `localhost` for the internal health check and `backend` for the frontend
+  proxy.
 - `DJANGO_CSRF_TRUSTED_ORIGINS=https://trade.example.com`.
 - `POSTGRES_PASSWORD`: a strong database password.
 - `FRONTEND_URL=https://trade.example.com`.
 - `DEFAULT_FROM_EMAIL`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`,
   `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` for your SMTP server.
-- `DOCKER_GID`: the group id from step 1 (Linux hosts).
-- `REALTIME_STREAM_REFRESH_SECONDS` and `REALTIME_STREAM_RECONNECT_SECONDS`
-  if you want different stream refresh values. Defaults are 60 and 5 seconds.
+- `DOCKER_GID`: the group id from step 1 (Linux hosts). On Docker Desktop
+  for Windows or macOS, use `0` when the mounted socket is owned by root.
+- `REALTIME_STREAM_DISCOVERY_SECONDS`, `REALTIME_STREAM_REFRESH_SECONDS` and
+  `REALTIME_STREAM_RECONNECT_SECONDS` if you want different stream timings.
+  Defaults are 2, 60 and 5 seconds. The worker reconnects as soon as the
+  active stream list changes.
+- `AEGIS_FRONTEND_PORT` if the dashboard must listen on a different host port.
+  The default is 3000.
 
 `POSTGRES_HOST`, `POSTGRES_PORT`, `CELERY_BROKER_URL` and `AEGIS_API_URL` are
 set by `docker-compose.prod.yml` to internal service names. Never commit
@@ -81,10 +88,11 @@ The stack starts these services:
 | `frontend` | Next.js on `127.0.0.1:3000` |
 
 The backend health check calls `/healthz/` with `X-Forwarded-Proto: https`
-because production enables HTTPS redirects. Check it from the host:
+and `Host: localhost` because production enables HTTPS redirects and restricts
+allowed hosts. Check it from the host:
 
 ```bash
-curl -fsS -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/healthz/
+curl -fsS -H 'X-Forwarded-Proto: https' -H 'Host: localhost' http://127.0.0.1:8000/healthz/
 ```
 
 Or through your HTTPS reverse proxy after step 5.
@@ -137,8 +145,10 @@ Celery Beat schedules:
 
 The `realtime` service runs `python manage.py run_realtime_paper_stream`. It
 subscribes to Binance kline streams for active paper links, stores closed
-candles and queues the paper task immediately. The Celery worker then runs
-the strategy in the sandbox and places the paper order.
+candles and queues the paper task immediately. It checks the active stream
+list every 2 seconds by default and reconnects at once when the list changes.
+The Celery worker then runs the strategy in the sandbox and places the paper
+order.
 
 Run one Beat process only. You can run more than one Celery worker. If the
 `realtime` service stops, Beat catch-up and the scheduled sync still recover

@@ -5,17 +5,12 @@ This module finds the Binance streams needed by active paper strategy links
 and runs the async message handler without blocking the event loop.
 """
 
-import logging
-
 from asgiref.sync import sync_to_async
 
 from apps.markets.adapters.binance import INTERVALS
-from apps.markets.models import Instrument
 from apps.markets.realtime import ingest_kline_event, parse_kline_message
 
 from .models import PaperStrategyLink
-
-logger = logging.getLogger(__name__)
 
 
 def discover_paper_kline_streams() -> list[tuple[str, str]]:
@@ -48,6 +43,6 @@ async def discover_paper_kline_streams_async() -> list[tuple[str, str]]:
 async def handle_paper_kline_message(raw: object) -> int:
     """Process one websocket message; closed candles reach normal ingestion."""
     event = parse_kline_message(raw)
-    if event is None or not event.closed:
+    if event is None:
         return 0
     return await sync_to_async(ingest_kline_event)(event)

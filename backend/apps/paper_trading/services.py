@@ -537,13 +537,11 @@ def place_order(
                     order.save(update_fields=["status", "reject_reason", "updated_at"])
                     action = "paper_order.rejected"
                     failure = exc
-                    raise_alert(
-                        workspace=account.workspace,
-                        kind=Alert.Kind.RISK_LIMIT,
-                        summary="Paper order rejected.",
-                        detail=_first_error_message(exc),
-                        source_type="paper_order",
-                        source_id=str(order.id),
+                    _raise_order_alert(
+                        account,
+                        order,
+                        _first_error_message(exc),
+                        "Paper order rejected.",
                     )
         record_audit_event(
             workspace=account.workspace,
@@ -631,13 +629,11 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
                     update_fields=["status", "reject_reason", "updated_at"]
                 )
                 action = "paper_order.rejected"
-                raise_alert(
-                    workspace=locked_account.workspace,
-                    kind=Alert.Kind.RISK_LIMIT,
-                    summary="Paper limit order rejected.",
-                    detail=rejection_message,
-                    source_type="paper_order",
-                    source_id=str(locked_order.id),
+                _raise_order_alert(
+                    locked_account,
+                    locked_order,
+                    rejection_message,
+                    "Paper limit order rejected.",
                 )
             record_audit_event(
                 workspace=locked_account.workspace,
@@ -818,6 +814,21 @@ def _alert_kind_for_message(message: str) -> str:
     ):
         return Alert.Kind.RISK_LIMIT
     return Alert.Kind.LINK_FAILURE
+
+
+def _raise_order_alert(account: PaperAccount, order: PaperOrder, message: str, summary: str) -> None:
+    """Record a risk alert for a rejected order without failing the order flow."""
+    try:
+        raise_alert(
+            workspace=account.workspace,
+            kind=Alert.Kind.RISK_LIMIT,
+            summary=summary,
+            detail=message,
+            source_type="paper_order",
+            source_id=str(order.id),
+        )
+    except Exception:  # noqa: BLE001 - alert storage must not fail order processing.
+        logger.exception("Could not record alert for paper order %s", order.pk)
 
 
 def _raise_link_alert(link: PaperStrategyLink, message: str) -> None:

@@ -33,6 +33,7 @@ class Command(BaseCommand):
                     on_message=handle_paper_kline_message,
                     base_url=settings.BINANCE_KLINE_STREAM_URL,
                     refresh_seconds=settings.REALTIME_STREAM_REFRESH_SECONDS,
+                    discovery_seconds=settings.REALTIME_STREAM_DISCOVERY_SECONDS,
                     reconnect_seconds=settings.REALTIME_STREAM_RECONNECT_SECONDS,
                 )
             )

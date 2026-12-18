@@ -13,6 +13,7 @@ from apps.markets.ingestion import CandleRecord
 from apps.markets.models import Candle, Instrument
 from apps.markets.realtime import (
     build_combined_stream_url,
+    default_connect,
     ingest_kline_event,
     parse_kline_message,
     run_stream_supervisor,
@@ -60,6 +61,11 @@ class KlineParsingTests(TestCase):
         )
         self.assertEqual(event.record.close, Decimal("105"))
         self.assertEqual(event.record.volume, Decimal("12.5"))
+
+    def test_default_connect_returns_async_context_manager(self):
+        connection = default_connect("wss://stream.example.test")
+        self.assertTrue(hasattr(connection, "__aenter__"))
+        self.assertTrue(hasattr(connection, "__aexit__"))
 
     def test_parse_open_kline_and_bad_messages(self):
         event = parse_kline_message(make_payload(closed=False, interval="4h"))
@@ -259,3 +265,49 @@ class StreamSupervisorTests(TestCase):
 
         self.assertEqual(connections, 2)
         self.assertEqual(attempts["count"], 2)
+
+    def test_supervisor_reconnects_when_stream_list_changes(self):
+        stream_lists = [
+            [("BTCUSDT", "1m")],
+            [("BTCUSDT", "1m"), ("ETHUSDT", "1m")],
+            [("BTCUSDT", "1m"), ("ETHUSDT", "1m")],
+            [("ETHUSDT", "1m")],
+        ]
+        calls = {"count": 0}
+
+        def discover_streams():
+            index = min(calls["count"], len(stream_lists) - 1)
+            calls["count"] += 1
+            return stream_lists[index]
+
+        urls = []
+
+        def fake_connect(url, **kwargs):
+            urls.append(url)
+            return FakeConnection([])
+
+        started = __import__("time").monotonic()
+        connections = asyncio.run(
+            run_stream_supervisor(
+                discover_streams=discover_streams,
+                on_message=lambda raw: None,
+                base_url="wss://stream.example.test",
+                refresh_seconds=30.0,
+                discovery_seconds=0.01,
+                reconnect_seconds=0.01,
+                connect=fake_connect,
+                max_connections=2,
+            )
+        )
+        elapsed = __import__("time").monotonic() - started
+
+        self.assertEqual(connections, 2)
+        self.assertEqual(
+            urls,
+            [
+                "wss://stream.example.test/stream?streams=btcusdt@kline_1m",
+                "wss://stream.example.test/stream?streams=btcusdt@kline_1m/ethusdt@kline_1m",
+            ],
+        )
+        # The second connection starts before the 30-second refresh timeout.
+        self.assertLess(elapsed, 2.0)

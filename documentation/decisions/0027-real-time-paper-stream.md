@@ -24,10 +24,12 @@ automatic paper order placement as soon as a closed candle arrives.
    - `apps.paper_trading.realtime` discovers `(symbol, timeframe)` pairs for
      active links on active accounts in active workspaces for active Binance
      instruments.
-   - The worker refreshes its subscriptions every
-     `REALTIME_STREAM_REFRESH_SECONDS` (default 60) by reconnecting and asking
-     for the current stream list. It reconnects after errors with
-     `REALTIME_STREAM_RECONNECT_SECONDS` (default 5) delay.
+   - The worker checks the active stream list every
+     `REALTIME_STREAM_DISCOVERY_SECONDS` (default 2). When the list changes, it
+     closes the current connection and reconnects at once with the new
+     combined-stream URL. It also refreshes every
+     `REALTIME_STREAM_REFRESH_SECONDS` (default 60) and retries after errors
+     with `REALTIME_STREAM_RECONNECT_SECONDS` (default 5) delay.
    - `BINANCE_KLINE_STREAM_URL` defaults to
      `wss://stream.binance.com:9443`.
 
@@ -58,5 +60,9 @@ automatic paper order placement as soon as a closed candle arrives.
 - Only Binance Spot kline streams are supported. Other exchanges need a new
   adapter and stream provider.
 - Tests in `tests/test_realtime.py` cover parsing, closed-candle filtering,
-  stream URL building, stream discovery, ingestion dispatch and reconnect
-  behavior.
+  stream URL building, stream discovery, ingestion dispatch, reconnect
+  behavior and immediate reconnect when the active stream list changes.
+- `tests/test_realtime_integration.py` is an opt-in live test. Set
+  `AEGIS_TEST_REALTIME=1` to connect to Binance, wait for a closed 1-minute
+  BTCUSDT candle and confirm that it triggers a paper strategy link and a
+  filled paper order. Normal test runs skip it.

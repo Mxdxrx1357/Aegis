@@ -71,7 +71,8 @@ process. Aegis separates them:
 - Binance Spot adapter for public klines, tested against saved fixtures.
 - Scheduled Celery Beat sync for the latest `1h` and `1d` candles.
 - Real-time Binance kline websocket stream for closed candles used by active
-  paper links, with automatic reconnect and subscription refresh.
+  paper links, with automatic reconnect, subscription refresh and immediate
+  reconnect when the active stream list changes.
 - Candle quality checks: gaps, stale data and price jumps.
 - A public `/healthz/` endpoint for deployments.
 
@@ -314,6 +315,7 @@ development only.
 | `CELERY_BROKER_URL` | `redis://127.0.0.1:6379/0` | Celery broker. |
 | `BINANCE_KLINE_STREAM_URL` | `wss://stream.binance.com:9443` | Binance websocket base URL. |
 | `REALTIME_STREAM_REFRESH_SECONDS` | `60` | Seconds between stream subscription refreshes. |
+| `REALTIME_STREAM_DISCOVERY_SECONDS` | `2` | Seconds between checks for active stream list changes. |
 | `REALTIME_STREAM_RECONNECT_SECONDS` | `5` | Delay before reconnecting a failed stream. |
 | `FRONTEND_URL` | `http://127.0.0.1:3000` | Base URL used in password reset links. |
 | `EMAIL_BACKEND` | console in debug, SMTP in production | Django email backend. |
@@ -355,6 +357,14 @@ skipped unless `AEGIS_TEST_DOCKER=1` is set:
 AEGIS_TEST_DOCKER=1 python manage.py test tests.test_sandbox_docker
 ```
 
+The opt-in real-time test connects to the live Binance websocket, waits for
+the next closed 1-minute candle and checks that it triggers a paper strategy
+link and order. It is skipped unless `AEGIS_TEST_REALTIME=1` is set:
+
+```bash
+AEGIS_TEST_REALTIME=1 python manage.py test tests.test_realtime_integration
+```
+
 Frontend, from `frontend/`:
 
 ```bash
@@ -393,7 +403,7 @@ python manage.py test tests.test_realtime tests.test_operations_api tests.test_p
 ```
 
 Tests never run strategy code on the host. They use `FakeStrategyRunner` and
-saved Binance fixtures, so they make no network calls.
+saved Binance fixtures. Only the opt-in real-time test makes a network call.
 
 GitHub Actions runs these checks on every push and pull request. The workflow
 is in `.github/workflows/ci.yml`. It has three jobs:

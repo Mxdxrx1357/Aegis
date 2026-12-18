@@ -62,38 +62,42 @@ def raise_alert(
     detail = detail or ""
     source_type = source_type or ""
     source_id = str(source_id or "")
+    lookup = {
+        "workspace": workspace,
+        "kind": kind,
+        "source_type": source_type,
+        "source_id": source_id,
+        "is_resolved": False,
+    }
+
+    def save_existing(existing: Alert) -> Alert:
+        update_fields = []
+        if existing.summary != summary:
+            existing.summary = summary
+            update_fields.append("summary")
+        if existing.detail != detail:
+            existing.detail = detail
+            update_fields.append("detail")
+        if update_fields:
+            update_fields.append("updated_at")
+            existing.save(update_fields=update_fields)
+        return existing
+
     with transaction.atomic():
-        existing = (
-            Alert.objects.select_for_update()
-            .filter(
-                workspace=workspace,
-                kind=kind,
-                source_type=source_type,
-                source_id=source_id,
-                is_resolved=False,
-            )
-            .first()
-        )
+        existing = Alert.objects.select_for_update().filter(**lookup).first()
         if existing is not None:
-            update_fields = []
-            if existing.summary != summary:
-                existing.summary = summary
-                update_fields.append("summary")
-            if existing.detail != detail:
-                existing.detail = detail
-                update_fields.append("detail")
-            if update_fields:
-                update_fields.append("updated_at")
-                existing.save(update_fields=update_fields)
-            return existing
-        return Alert.objects.create(
-            workspace=workspace,
-            kind=kind,
-            summary=summary,
-            detail=detail,
-            source_type=source_type,
-            source_id=source_id,
-        )
+            return save_existing(existing)
+        try:
+            with transaction.atomic():
+                return Alert.objects.create(
+                    **lookup,
+                    summary=summary,
+                    detail=detail,
+                )
+        except IntegrityError:
+            # Another worker opened the same alert at the same time.
+            existing = Alert.objects.select_for_update().get(**lookup)
+            return save_existing(existing)
 
 
 def resolve_alerts(
@@ -108,11 +112,8 @@ def resolve_alerts(
     )
     if kind is not None:
         queryset = queryset.filter(kind=kind)
-    return queryset.update(
-        is_resolved=True,
-        resolved_at=timezone.now(),
-        updated_at=timezone.now(),
-    )
+    now = timezone.now()
+    return queryset.update(is_resolved=True, resolved_at=now, updated_at=now)
 
 
 def _unique_slug(base: str) -> str:

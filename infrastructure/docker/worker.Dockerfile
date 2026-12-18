@@ -5,6 +5,8 @@
 # socket into the public web container. Build from the repository root:
 #   docker build -f infrastructure/docker/worker.Dockerfile -t aegis-worker .
 
+FROM docker:27-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c AS docker-cli
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -12,13 +14,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# docker.io supplies the docker CLI used by DockerSandboxRunner.
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends docker.io ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+# Copy only the static Docker CLI from the official image.
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+RUN pip install --no-cache-dir --retries 10 --timeout 120 -r /app/requirements.txt
 
 COPY backend /app/backend
 COPY infrastructure/docker/sandbox /app/infrastructure/docker/sandbox

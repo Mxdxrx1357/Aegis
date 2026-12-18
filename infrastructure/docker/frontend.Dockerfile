@@ -21,4 +21,4 @@ WORKDIR /app
 
 COPY --from=build /app ./
 EXPOSE 3000
-CMD ["bun", "x", "next", "start", "-H", "0.0.0.0", "-p", "3000"]
+CMD ["bun", "run", "start:docker"]
