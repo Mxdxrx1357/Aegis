@@ -61,6 +61,20 @@ class BacktestAnalysisMetricsTests(SimpleTestCase):
         self.assertEqual(result.metrics["win_rate"], 0.0)
         self.assertAlmostEqual(result.metrics["buy_and_hold_return"], -0.2)
 
+    def test_position_flip_resets_average_cost_for_win_rate(self):
+        # Buy 10 at 100, sell 20 at 120 (closes long at +200, opens short 10
+        # at average cost 120), buy 10 at 110 (closes short at +100).
+        result = simulate(
+            candles=_bars([100, 100, 120, 120, 110]),
+            signals=[1, -1, -1, 0, 0],
+            initial_capital=Decimal("1000"),
+            fee_rate=Decimal("0"),
+            slippage_bps=Decimal("0"),
+        )
+        self.assertEqual([trade.side for trade in result.trades], ["buy", "sell", "buy"])
+        self.assertEqual(result.trades[1].quantity, Decimal("20"))
+        self.assertEqual(result.metrics["win_rate"], 1.0)
+
     def test_flat_strategy_has_no_win_rate(self):
         result = simulate(
             candles=_bars([100, 100, 120]),

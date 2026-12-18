@@ -241,5 +241,8 @@ LOGGING = {
 # Use a fast password hasher while tests run. Test passwords need no strong
 # hashing, and PBKDF2 dominates the runtime of the test suite.
 
-if "test" in sys.argv or "pytest" in Path(sys.argv[0]).name:
+_ARGV0 = Path(sys.argv[0]).as_posix().lower() if sys.argv else ""
+if "test" in sys.argv or "pytest" in _ARGV0:
+    # "test" covers manage.py test. "pytest" in argv[0] covers the pytest
+    # executable and `python -m pytest` (argv[0] ends in pytest/__main__.py).
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]

@@ -43,6 +43,7 @@ export type PaperAccount = {
   initial_cash: string;
   cash: string;
   fee_rate: string;
+  slippage_bps: string;
   max_order_value: string | null;
   max_position_value: string | null;
   daily_loss_limit: string | null;
@@ -59,6 +60,13 @@ export type PaperAccountDetail = PaperAccount & {
   positions_value: string;
   equity: string;
   positions: PaperPosition[];
+};
+
+export type EquityHistoryPoint = {
+  recorded_for: string;
+  cash: string;
+  positions_value: string;
+  equity: string;
 };
 
 export type PaperTradingControl = {

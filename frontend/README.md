@@ -21,6 +21,7 @@ Other scripts:
 bun run build      # type-check and production build
 bun run start      # serve the production build on 127.0.0.1:3000
 bun run typecheck  # TypeScript only
+bun run e2e        # Playwright browser tests
 ```
 
 `npm run <script>` works the same way where Node.js is installed.
@@ -37,15 +38,26 @@ bun run typecheck  # TypeScript only
 
 The pages share one session through `useSession` and one navigation header:
 
-- `/` (Strategies): lists strategies and versions for a workspace, creates a
-  new strategy version and runs the selected version through the run endpoint.
+- Sign-in card: signs in or creates a new account.
+- `/` (Strategies): creates a workspace and strategies, lists versions,
+  creates a new strategy version and runs the selected version through the
+  run endpoint.
 - `/backtests`: submits a backtest for a strategy version, instrument,
   timeframe and date range, lists runs, and shows metrics, an SVG equity
-  curve and trades for the selected run.
-- `/paper`: lists paper accounts and creates one, shows cash, equity and
-  positions, places market or limit orders, lists orders with fills and
-  cancels pending orders.
+  curve, trades and a CSV trade download for the selected run.
+- `/paper`: creates paper accounts with fee and slippage settings, shows
+  cash, equity, an SVG equity history chart and long or short positions,
+  sets risk limits, controls the workspace kill switch, places market or
+  limit orders, lists orders with fills, cancels pending orders and links
+  strategy versions.
 
 Real strategy runs need the Docker sandbox image
 (`infrastructure/docker/sandbox/`). Without Docker the pages show the
-server's generic sandbox error. See ADRs 0012, 0013, 0014 and 0015.
+server's generic sandbox error. See ADRs 0012, 0013, 0014, 0015, 0025 and
+0026.
+
+## Browser tests
+
+Playwright tests live in `e2e/`. They run against a migrated and seeded backend
+(`python manage.py seed_demo`) and the Next.js dev or production server. See
+the root README for commands. CI runs them in a separate job.

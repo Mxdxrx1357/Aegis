@@ -9,7 +9,9 @@ import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
 
 import {
+  createStrategy,
   createVersion,
+  createWorkspace,
   listStrategies,
   listVersions,
   listWorkspaces,
@@ -53,6 +55,9 @@ export default function StrategiesPage() {
   const [code, setCode] = useState(SAMPLE_CODE);
   const [parametersText, setParametersText] = useState("{}");
   const [createError, setCreateError] = useState<string | null>(null);
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [strategyName, setStrategyName] = useState("");
+  const [strategyDescription, setStrategyDescription] = useState("");
 
   const [pricesText, setPricesText] = useState("100, 101, 102, 103, 104");
   const [runParametersText, setRunParametersText] = useState("");
@@ -133,6 +138,45 @@ export default function StrategiesPage() {
     };
   }, [user, workspaceId, strategyId]);
 
+  async function handleCreateWorkspace(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspaceName.trim()) return;
+    setBusy("workspace");
+    setLoadError(null);
+    try {
+      const created = await createWorkspace(workspaceName.trim());
+      setWorkspaces((current) => [...current, created]);
+      setWorkspaceId(created.id);
+      setWorkspaceName("");
+    } catch (error) {
+      setLoadError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleCreateStrategy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspaceId || !strategyName.trim()) return;
+    setBusy("strategy");
+    setLoadError(null);
+    try {
+      const created = await createStrategy(
+        workspaceId,
+        strategyName.trim(),
+        strategyDescription.trim(),
+      );
+      setStrategies((current) => [...current, created]);
+      setStrategyId(created.id);
+      setStrategyName("");
+      setStrategyDescription("");
+    } catch (error) {
+      setLoadError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleCreateVersion(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy("create");
@@ -205,11 +249,30 @@ export default function StrategiesPage() {
               {loadError}
             </p>
           ) : null}
+          <section className="card">
+            <h2>New workspace</h2>
+            <form onSubmit={handleCreateWorkspace} className="row">
+              <div className="field grow">
+                <label htmlFor="workspace-name">Workspace name</label>
+                <input
+                  id="workspace-name"
+                  value={workspaceName}
+                  onChange={(event) => setWorkspaceName(event.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <button type="submit" disabled={busy === "workspace"}>
+                  {busy === "workspace" ? "Creating…" : "Create workspace"}
+                </button>
+              </div>
+            </form>
+          </section>
+
           {workspaces.length === 0 ? (
             <section className="card">
               <p className="muted">
-                You are not a member of any workspace yet. Create one with the
-                workspaces API, then reload this page.
+                Create your first workspace above to add strategies.
               </p>
             </section>
           ) : (
@@ -233,6 +296,34 @@ export default function StrategiesPage() {
 
               <section className="card">
                 <h2>Strategies</h2>
+                <form onSubmit={handleCreateStrategy} className="row">
+                  <div className="field grow">
+                    <label htmlFor="strategy-name">New strategy name</label>
+                    <input
+                      id="strategy-name"
+                      value={strategyName}
+                      onChange={(event) => setStrategyName(event.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="field grow">
+                    <label htmlFor="strategy-description">
+                      Description (optional)
+                    </label>
+                    <input
+                      id="strategy-description"
+                      value={strategyDescription}
+                      onChange={(event) =>
+                        setStrategyDescription(event.target.value)
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <button type="submit" disabled={busy === "strategy"}>
+                      {busy === "strategy" ? "Creating…" : "Create strategy"}
+                    </button>
+                  </div>
+                </form>
                 {strategies.length === 0 ? (
                   <p className="muted">
                     No strategies in this workspace yet.

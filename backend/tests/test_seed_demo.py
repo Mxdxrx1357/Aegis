@@ -4,8 +4,9 @@ from django.core.management import call_command
 from django.test import TestCase
 
 from apps.accounts.models import User
+from apps.backtesting.models import BacktestRun
 from apps.markets.models import Candle, Instrument
-from apps.paper_trading.models import PaperAccount, PaperOrder
+from apps.paper_trading.models import PaperAccount, PaperEquitySnapshot, PaperOrder
 from apps.strategies.models import Strategy
 from apps.workspaces.models import Workspace
 
@@ -34,6 +35,13 @@ class SeedDemoCommandTests(TestCase):
             PaperOrder.objects.filter(account=account, status="filled").count(), 1
         )
         self.assertEqual(account.strategy_links.count(), 1)
+        self.assertEqual(
+            PaperEquitySnapshot.objects.filter(account=account).count(), 3
+        )
+        run = BacktestRun.objects.get(workspace=workspace, status="completed")
+        self.assertEqual(run.strategy_version, strategy.versions.get())
+        self.assertGreater(len(run.equity_curve), 2)
+        self.assertIn("buy_and_hold_return", run.metrics)
         self.assertIn("Demo data is ready.", out.getvalue())
 
     def test_command_is_idempotent(self):

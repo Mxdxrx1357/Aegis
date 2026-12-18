@@ -293,7 +293,7 @@ def _daily_loss(account: PaperAccount, now=None) -> Decimal:
         last_prices[instrument.id] = fill.price
     start_equity = cash
     for instrument_id, quantity in quantities.items():
-        if quantity <= 0:
+        if quantity == 0:
             continue
         price = _price_at_or_before(instruments[instrument_id], day_start)
         if price is None:
@@ -316,25 +316,31 @@ def _check_risk_limits(
     notional = quantity * price
     if account.max_order_value is not None and notional > account.max_order_value:
         errors["order_value"] = "Order value exceeds the account maximum order value."
-    if side == PaperOrder.Side.BUY:
-        if account.max_position_value is not None:
-            held = held_quantity(account, instrument)
-            position_value = (held + quantity) * price
-            if position_value > account.max_position_value:
-                errors["position"] = (
-                    "Position value would exceed the account maximum position value."
-                )
-        if account.daily_loss_limit is not None:
-            if _daily_loss(account) >= account.daily_loss_limit:
-                errors["daily_loss"] = (
-                    "Daily loss limit reached. New buys are blocked until the next UTC day."
-                )
+    current = held_quantity(account, instrument)
+    delta = quantity if side == PaperOrder.Side.BUY else -quantity
+    new_quantity = current + delta
+    # Position and daily loss limits only block orders that increase risk.
+    # Orders that reduce or close a long or short position always pass.
+    increasing = abs(new_quantity) > abs(current)
+    if increasing and account.max_position_value is not None:
+        if abs(new_quantity) * price > account.max_position_value:
+            errors["position"] = (
+                "Position value would exceed the account maximum position value."
+            )
+    if increasing and account.daily_loss_limit is not None:
+        if _daily_loss(account) >= account.daily_loss_limit:
+            errors["daily_loss"] = (
+                "Daily loss limit reached. New risk is blocked until the next UTC day."
+            )
     if errors:
         raise ValidationError(errors)
 
 
 def held_quantity(account: PaperAccount, instrument: Instrument) -> Decimal:
-    """Return the unsigned quantity currently held long for ``instrument``."""
+    """Return the signed net quantity for ``instrument``.
+
+    Positive means long and negative means short.
+    """
     bought = PaperFill.objects.filter(
         order__account=account,
         order__instrument=instrument,
@@ -439,9 +445,7 @@ def _fill_order(order: PaperOrder, price: Decimal) -> PaperFill:
             raise ValidationError({"quantity": "Insufficient cash for this order."})
         account.cash = _money(account.cash - total)
     else:
-        held = held_quantity(account, order.instrument)
-        if order.quantity > held:
-            raise ValidationError({"quantity": "You cannot sell more than you hold."})
+        # Selling can reduce a long, open a short or grow a short.
         account.cash = _money(account.cash + notional - fee)
     account.save(update_fields=["cash", "updated_at"])
     order.status = PaperOrder.Status.FILLED
@@ -913,9 +917,8 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
         return True
 
     signal = result.signals[-1]
-    # Paper trading is long-only. A short signal (-1) and a flat signal (0)
-    # both close the long position.
-    target = locked.quantity if signal == 1 else Decimal("0")
+    # Signals are target positions: 1 long, 0 flat, -1 short.
+    target = locked.quantity * Decimal(signal)
     held = held_quantity(locked.account, locked.instrument)
     error = ""
     try:
@@ -1060,30 +1063,37 @@ def _positions_for(account: PaperAccount) -> list[dict]:
                 "cost_total": Decimal("0"),
             },
         )
-        if fill.order.side == PaperOrder.Side.BUY:
-            entry["quantity"] += fill.quantity
-            entry["cost_total"] += fill.quantity * fill.price
+        signed = fill.quantity if fill.order.side == PaperOrder.Side.BUY else -fill.quantity
+        quantity = entry["quantity"]
+        if quantity == 0 or (quantity > 0) == (signed > 0):
+            entry["quantity"] = quantity + signed
+            entry["cost_total"] += signed * fill.price
         else:
-            average = (
-                entry["cost_total"] / entry["quantity"] if entry["quantity"] > 0 else Decimal("0")
-            )
-            entry["quantity"] -= fill.quantity
-            entry["cost_total"] -= average * fill.quantity
-            if entry["quantity"] == 0:
+            was_long = quantity > 0
+            closed = min(abs(signed), abs(quantity))
+            average = entry["cost_total"] / quantity
+            direction = Decimal("1") if was_long else Decimal("-1")
+            new_quantity = quantity + signed
+            if new_quantity == 0:
                 entry["cost_total"] = Decimal("0")
+            elif (new_quantity > 0) != was_long:
+                # The fill flipped the position. The remainder opens at this price.
+                entry["cost_total"] = new_quantity * fill.price
+            else:
+                entry["cost_total"] -= average * closed * direction
+            entry["quantity"] = new_quantity
 
     positions = []
     for entry in state.values():
-        if entry["quantity"] <= 0:
+        quantity = entry["quantity"]
+        if quantity == 0:
             continue
         instrument = entry["instrument"]
         market_price = latest_price(instrument)
-        average_cost = entry["cost_total"] / entry["quantity"]
-        market_value = (
-            entry["quantity"] * market_price if market_price is not None else None
-        )
+        average_cost = entry["cost_total"] / quantity
+        market_value = quantity * market_price if market_price is not None else None
         unrealized = (
-            (market_price - average_cost) * entry["quantity"]
+            (market_price - average_cost) * quantity
             if market_price is not None
             else None
         )

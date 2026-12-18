@@ -1,16 +1,32 @@
 "use client";
 
+import { useState } from "react";
+
 import type { Session } from "@/hooks/useSession";
 
 export default function SignInCard({ session }: { session: Session }) {
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const isSignup = mode === "signup";
+
   return (
     <section className="card">
-      <h2>Sign in</h2>
-      <form onSubmit={session.handleLogin}>
+      <h2>{isSignup ? "Create account" : "Sign in"}</h2>
+      <form onSubmit={isSignup ? session.handleSignup : session.handleLogin}>
         {session.authError ? (
           <p className="error" role="alert">
             {session.authError}
           </p>
+        ) : null}
+        {isSignup ? (
+          <div className="field">
+            <label htmlFor="full-name">Full name (optional)</label>
+            <input
+              id="full-name"
+              value={session.fullName}
+              onChange={(event) => session.setFullName(event.target.value)}
+              autoComplete="name"
+            />
+          </div>
         ) : null}
         <div className="field">
           <label htmlFor="email">Email</label>
@@ -30,12 +46,25 @@ export default function SignInCard({ session }: { session: Session }) {
             type="password"
             value={session.password}
             onChange={(event) => session.setPassword(event.target.value)}
-            autoComplete="current-password"
+            autoComplete={isSignup ? "new-password" : "current-password"}
             required
           />
         </div>
-        <button type="submit" disabled={session.busy === "login"}>
-          {session.busy === "login" ? "Signing in…" : "Sign in"}
+        <button type="submit" disabled={session.busy === "login" || session.busy === "signup"}>
+          {isSignup
+            ? session.busy === "signup"
+              ? "Creating account…"
+              : "Create account"
+            : session.busy === "login"
+              ? "Signing in…"
+              : "Sign in"}
+        </button>{" "}
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => setMode(isSignup ? "login" : "signup")}
+        >
+          {isSignup ? "I already have an account" : "Create a new account"}
         </button>
       </form>
     </section>

@@ -19,6 +19,17 @@ export function login(email: string, password: string): Promise<User> {
   });
 }
 
+export function signup(
+  email: string,
+  password: string,
+  fullName: string,
+): Promise<User> {
+  return apiFetch<User>("/auth/signup/", {
+    method: "POST",
+    body: JSON.stringify({ email, password, full_name: fullName }),
+  });
+}
+
 export function logout(): Promise<void> {
   return apiFetch<void>("/auth/logout/", { method: "POST" });
 }
@@ -27,10 +38,28 @@ export function listWorkspaces(): Promise<Workspace[]> {
   return apiFetch<Workspace[]>("/workspaces/");
 }
 
+export function createWorkspace(name: string): Promise<Workspace> {
+  return apiFetch<Workspace>("/workspaces/", {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+}
+
 export function listStrategies(workspaceId: string): Promise<Strategy[]> {
   return apiFetch<Strategy[]>(
     `/workspaces/${workspaceId}/strategies/`,
   );
+}
+
+export function createStrategy(
+  workspaceId: string,
+  name: string,
+  description: string,
+): Promise<Strategy> {
+  return apiFetch<Strategy>(`/workspaces/${workspaceId}/strategies/`, {
+    method: "POST",
+    body: JSON.stringify({ name, description }),
+  });
 }
 
 export function listVersions(

@@ -200,7 +200,7 @@ class PaperStrategyLinkServiceTests(PaperStrategyLinkTestCase):
         sell = PaperOrder.objects.filter(side=PaperOrder.Side.SELL).get()
         self.assertEqual(sell.fills.get().price, Decimal("110"))
 
-    def test_short_signal_also_closes_long_position(self):
+    def test_short_signal_flips_long_position_to_short(self):
         self.make_link()
         add_candle(self.instrument, 105, hour=3)
         process_new_candles(
@@ -218,8 +218,11 @@ class PaperStrategyLinkServiceTests(PaperStrategyLinkTestCase):
             runner=SequenceRunner([-1]),
         )
 
-        self.assertEqual(held_quantity(self.account, self.instrument), Decimal("0"))
+        self.assertEqual(held_quantity(self.account, self.instrument), Decimal("-5"))
         self.assertEqual(PaperOrder.objects.filter(status="filled").count(), 2)
+        flip = PaperOrder.objects.order_by("created_at").last()
+        self.assertEqual(flip.side, PaperOrder.Side.SELL)
+        self.assertEqual(flip.quantity, Decimal("10"))
 
     def test_same_candle_is_processed_once(self):
         link = self.make_link()

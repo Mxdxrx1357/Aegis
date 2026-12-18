@@ -252,13 +252,16 @@ def _trade_metrics(
                 average_cost = Decimal("0")
             position = new_position
         else:
+            was_long = position > 0
             closed = min(abs(signed), abs(position))
-            direction = Decimal("1") if position > 0 else Decimal("-1")
+            direction = Decimal("1") if was_long else Decimal("-1")
             closed_results.append((trade.price - average_cost) * closed * direction)
             position += signed
             if position == 0:
                 average_cost = Decimal("0")
-            elif (position > 0) != (signed > 0):
+            elif (position > 0) != was_long:
+                # The trade flipped the position. The remaining units opened
+                # at this trade price, so the average cost resets.
                 average_cost = trade.price
 
     win_rate = None

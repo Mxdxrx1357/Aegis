@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { errorMessage } from "@/lib/api";
-import { getMe, login, logout } from "@/features/strategies/api";
+import { getMe, login, logout, signup } from "@/features/strategies/api";
 import type { User } from "@/features/strategies/types";
 
 export type Session = {
@@ -14,9 +14,12 @@ export type Session = {
   setEmail: (value: string) => void;
   password: string;
   setPassword: (value: string) => void;
+  fullName: string;
+  setFullName: (value: string) => void;
   authError: string | null;
   busy: string | null;
   handleLogin: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  handleSignup: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   handleLogout: () => Promise<void>;
 };
 
@@ -25,6 +28,7 @@ export function useSession(): Session {
   const [checking, setChecking] = useState(true);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -60,6 +64,21 @@ export function useSession(): Session {
     }
   }
 
+  async function handleSignup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy("signup");
+    setAuthError(null);
+    try {
+      const me = await signup(email, password, fullName);
+      setUser(me);
+      setPassword("");
+    } catch (error) {
+      setAuthError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleLogout() {
     setBusy("logout");
     try {
@@ -79,9 +98,12 @@ export function useSession(): Session {
     setEmail,
     password,
     setPassword,
+    fullName,
+    setFullName,
     authError,
     busy,
     handleLogin,
+    handleSignup,
     handleLogout,
   };
 }

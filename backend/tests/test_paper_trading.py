@@ -150,14 +150,19 @@ class PaperTradingServiceTests(TestCase):
         self.account.refresh_from_db()
         self.assertEqual(self.account.cash, Decimal("10000"))
 
-    def test_sell_more_than_held_is_rejected(self):
+    def test_sell_more_than_held_opens_short_position(self):
         place_order(account=self.account, instrument=self.instrument, side="buy", quantity=5)
 
-        with self.assertRaises(ValidationError) as ctx:
-            place_order(account=self.account, instrument=self.instrument, side="sell", quantity=6)
+        order = place_order(
+            account=self.account, instrument=self.instrument, side="sell", quantity=6
+        )
 
-        self.assertIn("quantity", ctx.exception.message_dict)
-        self.assertEqual(PaperOrder.objects.filter(status="filled").count(), 1)
+        self.assertEqual(order.status, PaperOrder.Status.FILLED)
+        self.account.refresh_from_db()
+        snapshot = account_snapshot(self.account)
+        self.assertEqual(snapshot["positions"][0]["quantity"], Decimal("-1"))
+        self.assertEqual(snapshot["positions"][0]["average_cost"], Decimal("100"))
+        self.assertEqual(PaperOrder.objects.filter(status="filled").count(), 2)
 
     def test_sell_reduces_position_and_adds_cash(self):
         place_order(account=self.account, instrument=self.instrument, side="buy", quantity=5)
@@ -486,7 +491,7 @@ class PaperTradingApiTests(TestCase):
             {
                 "instrument_id": str(self.instrument.id),
                 "side": "sell",
-                "quantity": "1",
+                "quantity": "0",
             },
             {
                 "instrument_id": "00000000-0000-0000-0000-000000000000",

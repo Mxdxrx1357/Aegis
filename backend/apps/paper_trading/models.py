@@ -6,7 +6,8 @@ Design notes
   instrument (shared market data).
 - Money and quantities use ``Decimal``. Account currency is metadata only in
   v0.1; all amounts on an account are in its base currency.
-- Only long positions are supported. A sell cannot exceed the held quantity.
+- Long and short positions are supported. A sell can reduce a long, open a
+  short or grow a short. A buy can reduce a short, open a long or grow a long.
 - Orders fill against the latest stored candle close for the instrument
   (ADR 0014). Market fills include account slippage and fees.
 - ``PaperEquitySnapshot`` stores one equity row per account and UTC day for
@@ -81,7 +82,7 @@ class PaperAccount(models.Model):
         decimal_places=PRICE_DECIMAL_PLACES,
         null=True,
         blank=True,
-        help_text="Largest equity loss from UTC day start before new buys are blocked. Empty means no limit.",
+        help_text="Largest equity loss from UTC day start before new risk is blocked. Empty means no limit.",
     )
     is_active = models.BooleanField(default=True)
     created_by = models.ForeignKey(

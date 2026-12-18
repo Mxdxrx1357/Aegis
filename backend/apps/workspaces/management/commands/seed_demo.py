@@ -13,6 +13,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
+from apps.backtesting.engine import Bar, simulate
+from apps.backtesting.models import BacktestRun
 from apps.markets.ingestion import CandleRecord, ingest_candles
 from apps.markets.models import Candle, Instrument
 from apps.paper_trading.models import PaperAccount
@@ -20,6 +22,7 @@ from apps.paper_trading.services import (
     create_account,
     create_strategy_link,
     place_order,
+    record_equity_snapshot,
 )
 from apps.strategies.models import Strategy
 from apps.strategies.services import add_strategy_version, create_strategy
@@ -116,9 +119,20 @@ class Command(BaseCommand):
                 instrument=instruments[0],
                 user=user,
             )
+            if account is not None:
+                for days_ago in (2, 1, 0):
+                    record_equity_snapshot(
+                        account, at=now - timedelta(days=days_ago)
+                    )
             if version is not None and instruments:
                 self._ensure_link(
                     account=account,
+                    version=version,
+                    instrument=instruments[0],
+                    user=user,
+                )
+                self._ensure_backtest(
+                    workspace=workspace,
                     version=version,
                     instrument=instruments[0],
                     user=user,
@@ -237,6 +251,76 @@ class Command(BaseCommand):
             quantity=Decimal("0.02"),
             order_type="limit",
             limit_price=Decimal("30000"),
+            created_by=user,
+        )
+
+    def _ensure_backtest(self, *, workspace, version, instrument, user):
+        if BacktestRun.objects.filter(workspace=workspace, status="completed").exists():
+            return
+        candles = list(
+            Candle.objects.filter(instrument=instrument, timeframe="1h").order_by(
+                "timestamp"
+            )
+        )
+        if len(candles) < 2:
+            return
+        bars = [
+            Bar(
+                timestamp=candle.timestamp,
+                open=candle.open,
+                high=candle.high,
+                low=candle.low,
+                close=candle.close,
+            )
+            for candle in candles
+        ]
+        closes = [float(candle.close) for candle in candles]
+        signals = [
+            1 if index >= 10 and closes[index] > closes[index - 10] else 0
+            for index in range(len(closes))
+        ]
+        result = simulate(
+            candles=bars,
+            signals=signals,
+            initial_capital=Decimal("10000"),
+            fee_rate=Decimal("0.001"),
+            slippage_bps=Decimal("5"),
+            timeframe="1h",
+        )
+        money = lambda value: format(  # noqa: E731
+            Decimal(value).quantize(Decimal("0.0000000001")), "f"
+        )
+        quantity = lambda value: format(  # noqa: E731
+            Decimal(value).quantize(Decimal("0.000000000001")), "f"
+        )
+        stamp = lambda value: value.isoformat().replace("+00:00", "Z")  # noqa: E731
+        BacktestRun.objects.create(
+            workspace=workspace,
+            strategy_version=version,
+            instrument=instrument,
+            timeframe="1h",
+            start=bars[0].timestamp,
+            end=bars[-1].timestamp,
+            initial_capital=Decimal("10000"),
+            fee_rate=Decimal("0.001"),
+            slippage_bps=Decimal("5"),
+            parameters={"fast": 10},
+            status=BacktestRun.Status.COMPLETED,
+            metrics=result.metrics,
+            equity_curve=[
+                {"timestamp": stamp(timestamp), "equity": money(equity)}
+                for timestamp, equity in result.equity_curve
+            ],
+            trades=[
+                {
+                    "timestamp": stamp(trade.timestamp),
+                    "side": trade.side,
+                    "quantity": quantity(trade.quantity),
+                    "price": money(trade.price),
+                    "fee": money(trade.fee),
+                }
+                for trade in result.trades
+            ],
             created_by=user,
         )
 

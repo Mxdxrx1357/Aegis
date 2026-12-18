@@ -19,6 +19,12 @@ node_modules/
 out/
 *.tsbuildinfo
 
+# Playwright browser tests
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
 # Editors / OS
 .idea/
 .vscode/

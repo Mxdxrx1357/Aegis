@@ -104,13 +104,16 @@ process. Aegis separates them:
 
 ### Paper trading
 
-- Virtual accounts with market and limit orders, fills, positions and equity.
+- Virtual accounts with market and limit orders, fills, long and short
+  positions and equity.
 - Fees and optional slippage on market fills, matching backtest costs more
   closely. Limit orders fill at their limit price.
-- Daily equity snapshots for history charts and a history endpoint.
+- Daily equity snapshots, shown as a chart on `/paper` and served by a history
+  endpoint.
 - Three optional per-account risk limits: maximum order value, maximum
   position value per instrument and a daily loss limit from UTC day-start
-  equity. A broken limit blocks new buys; sells still work to reduce risk.
+  equity. Orders that increase risk in either direction are blocked; orders
+  that reduce or close a position still work.
 - Workspace kill switch that pauses all automatic strategy links at once. On
   resume, links start from the newest stored candle.
 - Automatic strategy links: when a new candle arrives (or catch-up finds
@@ -128,7 +131,8 @@ process. Aegis separates them:
 - Next.js App Router dashboard with three pages:
   - `/` — strategies, immutable versions and sandbox runs
   - `/backtests` — submit and inspect backtests, metrics, equity curve and trades
-  - `/paper` — accounts, risk limits, kill switch, orders, fills and strategy links
+  - `/paper` — accounts, equity history chart, risk limits, kill switch,
+    orders, fills and strategy links
 - The Next.js server proxies `/api/v1/*` to Django, so the session cookie works
   without CORS.
 
@@ -227,8 +231,9 @@ python manage.py seed_demo
 The command is safe to run more than once. It creates the user
 `demo@aegis.test` with password `Vault-9-River-2026!`, a `Demo Desk`
 workspace, BTCUSDT and ETHUSDT candles, a `Momentum` strategy, a `Paper Desk`
-account with orders and a strategy link. Use `--email`, `--password` and
-`--workspace` to change the defaults.
+account with orders, equity snapshots and a strategy link, plus one completed
+backtest. Use `--email`, `--password` and `--workspace` to change the
+defaults.
 
 ### 3. Optional: PostgreSQL and Redis
 
@@ -327,16 +332,42 @@ bun run typecheck
 bun run build
 ```
 
+Browser tests use Playwright with Chromium. They need a migrated and seeded
+backend plus a running frontend. From the repository root:
+
+```bash
+cd backend
+python manage.py migrate
+python manage.py seed_demo
+python manage.py runserver 127.0.0.1:8000
+
+# In a second terminal:
+cd frontend
+bun install
+bunx playwright install chromium
+bun run dev
+
+# In a third terminal:
+cd frontend
+bun run e2e
+```
+
+The tests cover signup, workspace and strategy creation, the paper page with
+its kill switch, equity chart and order form, and viewing a completed
+backtest. See ADR 0026.
+
 Tests never run strategy code on the host. They use `FakeStrategyRunner` and
 saved Binance fixtures, so they make no network calls.
 
 GitHub Actions runs these checks on every push and pull request. The workflow
-is in `.github/workflows/ci.yml`. It has two jobs:
+is in `.github/workflows/ci.yml`. It has three jobs:
 
 - **Backend:** Django system check, missing migration check and the full test
   suite on Python 3.12.
 - **Frontend:** `bun install --frozen-lockfile`, typecheck and production
   build.
+- **Browser tests:** migrate and seed a SQLite database, start Django and
+  Next.js, install Chromium and run Playwright.
 
 The opt-in Docker test is skipped in CI.
 
@@ -377,7 +408,7 @@ Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/` | One run with metrics, equity curve and trades |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/trades.csv/` | Download trades as CSV |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts |
-| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account. Optional `slippage_bps` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One account with positions |
 | PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | Set or clear risk limits |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/` | Daily equity snapshots, oldest first |
@@ -467,10 +498,10 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 - [Database design](documentation/database.md)
 - [Development conventions](documentation/conventions.md)
 - [Deployment guide](documentation/deployment.md)
-- [Architecture decision records](documentation/decisions/) — 24 ADRs covering
+- [Architecture decision records](documentation/decisions/) — 26 ADRs covering
   tenancy, market data, sandbox isolation, backtesting, paper trading, risk
-  limits, kill switch, reliable automatic trading, CI, paper parity and data
-  quality checks.
+  limits, kill switch, reliable automatic trading, CI, paper parity, data
+  quality checks, short positions and browser tests.
 - [Frontend guide](frontend/README.md)
 - [Docker assets](infrastructure/docker/README.md)
 - [Contributing](CONTRIBUTING.md)
@@ -486,6 +517,8 @@ Key decisions to read first:
 | [0018](documentation/decisions/0018-background-backtests.md) | Background backtests |
 | [0019](documentation/decisions/0019-paper-risk-limits-and-kill-switch.md) | Paper risk limits and kill switch |
 | [0020](documentation/decisions/0020-reliable-automatic-paper-trading.md) | Reliable automatic paper trading |
+| [0025](documentation/decisions/0025-paper-short-positions.md) | Short positions in paper trading |
+| [0026](documentation/decisions/0026-browser-tests-and-paper-ui.md) | Browser tests and paper UI updates |
 
 ## Roadmap
 
@@ -501,8 +534,7 @@ Key decisions to read first:
 | 8 | Frontend dashboard and analytics | Done |
 
 Planned next steps: portfolio composition, a second market data provider,
-equity history charts in the dashboard, short positions in paper accounts and
-an operations UI for audit events.
+an operations UI for audit events and alerts on risk limit or link failures.
 
 ## Safety and limitations
 
@@ -510,10 +542,11 @@ an operations UI for audit events.
   credentials or real order endpoints.
 - **Strategy code is isolated.** Untrusted Python runs only in the Docker
   sandbox. Without Docker, run and backtest requests fail with a clear error.
-- **Paper trading is long-only.** Market orders fill at the latest stored
-  close adjusted for account slippage; limit orders fill at their limit price
-  through a per-minute task. Shorts are supported in backtests, not in paper
-  accounts.
+- **Paper trading is simulated only.** Market orders fill at the latest
+  stored close adjusted for account slippage; limit orders fill at their limit
+  price through a per-minute task. Long and short positions are supported
+  without margin or borrow fees. Automatic links follow 1 (long), 0 (flat)
+  and -1 (short) targets.
 - **Market data needs seeding.** New instruments need initial history from
   `ingest_from_adapter`. The scheduled sync keeps recent candles fresh and
   heals gaps within the lookback window.

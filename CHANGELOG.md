@@ -11,7 +11,13 @@ All notable changes to Project Aegis are listed here. The format follows
   candles, strategy, paper account and strategy link.
 - GitHub Actions CI pipeline for backend checks and tests plus frontend
   typecheck and build.
-- Fast password hasher while tests run.
+- Fast password hasher while tests run, including under `python -m pytest`.
+- Playwright browser tests for signup, workspace and strategy creation, paper
+  orders with the kill switch, and viewing a backtest, wired into CI.
+- Short positions in paper trading with updated risk limits, position
+  snapshots, automatic link targets and UI text.
+- Paper account equity history chart and a slippage field on `/paper`.
+- UI forms for signup, workspace creation and strategy creation.
 - Health endpoint `GET /healthz/`.
 - Backend and frontend Dockerfiles, `.env.example` and deployment guide.
 - Negative workspace security tests.

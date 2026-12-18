@@ -1,6 +1,7 @@
 import { apiFetch } from "@/lib/api";
 
 import type {
+  EquityHistoryPoint,
   PaperAccount,
   PaperAccountDetail,
   PaperOrder,
@@ -13,6 +14,7 @@ export type CreateAccountInput = {
   initial_cash: string;
   base_currency?: string;
   fee_rate: string;
+  slippage_bps?: string;
 };
 
 export type CreateOrderInput = {
@@ -63,6 +65,15 @@ export function getAccount(
 ): Promise<PaperAccountDetail> {
   return apiFetch<PaperAccountDetail>(
     `/workspaces/${workspaceId}/paper/accounts/${accountId}/`,
+  );
+}
+
+export function getEquityHistory(
+  workspaceId: string,
+  accountId: string,
+): Promise<EquityHistoryPoint[]> {
+  return apiFetch<EquityHistoryPoint[]>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/equity-history/`,
   );
 }
 

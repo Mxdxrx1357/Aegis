@@ -26,6 +26,7 @@ import {
   createStrategyLink,
   deleteStrategyLink,
   getAccount,
+  getEquityHistory,
   getPaperControl,
   listAccounts,
   listOrders,
@@ -36,6 +37,7 @@ import {
   updateStrategyLink,
 } from "./api";
 import type {
+  EquityHistoryPoint,
   PaperAccount,
   PaperAccountDetail,
   PaperOrder,
@@ -59,8 +61,61 @@ function inputAmount(value: string | null | undefined): string {
 function signalLabel(value: number | null): string {
   if (value === 1) return "Long";
   if (value === 0) return "Flat";
-  if (value === -1) return "Short (close long)";
+  if (value === -1) return "Short";
   return "—";
+}
+
+function EquityHistoryChart({ points }: { points: EquityHistoryPoint[] }) {
+  if (points.length === 0) {
+    return (
+      <p className="muted">
+        No equity history yet. A daily snapshot is stored for each active account.
+      </p>
+    );
+  }
+  if (points.length === 1) {
+    return (
+      <p className="muted">
+        {points[0].recorded_for}: equity {amount(points[0].equity)} (more days
+        will draw a chart).
+      </p>
+    );
+  }
+  const values = points.map((point) => Number(point.equity));
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const width = 720;
+  const height = 200;
+  const pad = 12;
+  const coords = values.map((value, index) => {
+    const x = pad + (index / (values.length - 1)) * (width - pad * 2);
+    const y = height - pad - ((value - min) / span) * (height - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  return (
+    <div className="chart">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="Equity history"
+        preserveAspectRatio="none"
+      >
+        <polyline
+          fill="none"
+          stroke="var(--accent)"
+          strokeWidth="2"
+          points={coords.join(" ")}
+        />
+      </svg>
+      <div className="chart-labels muted">
+        <span>Start: {points[0].recorded_for}</span>
+        <span>Low: {min.toFixed(2)}</span>
+        <span>High: {max.toFixed(2)}</span>
+        <span>End: {points[points.length - 1].recorded_for}</span>
+      </div>
+    </div>
+  );
 }
 
 export default function PaperPage() {
@@ -73,6 +128,7 @@ export default function PaperPage() {
   const [accounts, setAccounts] = useState<PaperAccount[]>([]);
   const [accountId, setAccountId] = useState("");
   const [account, setAccount] = useState<PaperAccountDetail | null>(null);
+  const [equityHistory, setEquityHistory] = useState<EquityHistoryPoint[]>([]);
   const [orders, setOrders] = useState<PaperOrder[]>([]);
   const [links, setLinks] = useState<PaperStrategyLink[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -94,6 +150,7 @@ export default function PaperPage() {
   const [accountName, setAccountName] = useState("Paper account");
   const [initialCash, setInitialCash] = useState("10000");
   const [feeRate, setFeeRate] = useState("0.001");
+  const [slippageBps, setSlippageBps] = useState("0");
 
   const [side, setSide] = useState("buy");
   const [orderType, setOrderType] = useState("market");
@@ -164,14 +221,16 @@ export default function PaperPage() {
   }, [user, workspaceId]);
 
   async function refreshAccountDetail(targetWorkspace: string, targetAccount: string) {
-    const [detail, orderList, linkList] = await Promise.all([
+    const [detail, orderList, linkList, history] = await Promise.all([
       getAccount(targetWorkspace, targetAccount),
       listOrders(targetWorkspace, targetAccount),
       listStrategyLinks(targetWorkspace, targetAccount),
+      getEquityHistory(targetWorkspace, targetAccount),
     ]);
     setAccount(detail);
     setOrders(orderList);
     setLinks(linkList);
+    setEquityHistory(history);
     await refreshAccounts(targetWorkspace, targetAccount);
   }
 
@@ -248,18 +307,21 @@ export default function PaperPage() {
     setAccount(null);
     setOrders([]);
     setLinks([]);
+    setEquityHistory([]);
     if (!user || !workspaceId || !accountId) return;
     let active = true;
     Promise.all([
       getAccount(workspaceId, accountId),
       listOrders(workspaceId, accountId),
       listStrategyLinks(workspaceId, accountId),
+      getEquityHistory(workspaceId, accountId),
     ])
-      .then(([detail, orderList, linkList]) => {
+      .then(([detail, orderList, linkList, history]) => {
         if (!active) return;
         setAccount(detail);
         setOrders(orderList);
         setLinks(linkList);
+        setEquityHistory(history);
       })
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
@@ -278,6 +340,7 @@ export default function PaperPage() {
         name: accountName,
         initial_cash: initialCash,
         fee_rate: feeRate,
+        slippage_bps: slippageBps,
       });
       await refreshAccounts(workspaceId, created.id);
       setAccountId(created.id);
@@ -529,6 +592,14 @@ export default function PaperPage() {
                     />
                   </div>
                   <div className="field">
+                    <label htmlFor="account-slippage">Slippage (bps)</label>
+                    <input
+                      id="account-slippage"
+                      value={slippageBps}
+                      onChange={(event) => setSlippageBps(event.target.value)}
+                    />
+                  </div>
+                  <div className="field">
                     <button type="submit" disabled={busy === "account"}>
                       {busy === "account" ? "Creating…" : "Create account"}
                     </button>
@@ -557,7 +628,14 @@ export default function PaperPage() {
                         <span className="muted">Currency</span>
                         <strong>{account.base_currency}</strong>
                       </div>
+                      <div className="metric">
+                        <span className="muted">Slippage</span>
+                        <strong>{Number(account.slippage_bps ?? 0)} bps</strong>
+                      </div>
                     </div>
+
+                    <h3>Equity history</h3>
+                    <EquityHistoryChart points={equityHistory} />
 
                     <h3>Risk limits</h3>
                     <form onSubmit={handleSaveLimits} className="row">
@@ -596,7 +674,8 @@ export default function PaperPage() {
                     </form>
                     <p className="muted">
                       Leave a field empty for no limit. The daily loss limit is
-                      measured from UTC day-start equity and blocks new buys.
+                      measured from UTC day-start equity and blocks orders that
+                      increase position risk in either direction.
                     </p>
 
                     <h3>Positions</h3>
@@ -608,6 +687,7 @@ export default function PaperPage() {
                           <thead>
                             <tr>
                               <th>Instrument</th>
+                              <th>Side</th>
                               <th>Quantity</th>
                               <th>Average cost</th>
                               <th>Market price</th>
@@ -621,6 +701,7 @@ export default function PaperPage() {
                                 <td>
                                   {position.exchange}:{position.symbol}
                                 </td>
+                                <td>{Number(position.quantity) < 0 ? "Short" : "Long"}</td>
                                 <td>{position.quantity}</td>
                                 <td>{amount(position.average_cost)}</td>
                                 <td>{amount(position.market_price)}</td>
@@ -706,7 +787,9 @@ export default function PaperPage() {
                     <h2>Strategy links</h2>
                     <p className="muted">
                       An active link runs its strategy version when a new candle
-                      arrives and places market orders in this account.
+                      arrives and places market orders in this account. A signal
+                      of 1 targets a long position, 0 targets flat and -1 targets
+                      a short position of the link quantity.
                     </p>
                     {controlPaused ? (
                       <p className="error" role="alert">
