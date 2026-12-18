@@ -1,75 +1,330 @@
 # Project Aegis
 
-Algorithmic trading and market intelligence platform.
+**Multi-market algorithmic trading and market intelligence platform.**
 
-Aegis is infrastructure for many independent trading strategies. It supports
-multi-market data, backtesting and paper trading. It is not a single trading
-algorithm.
+Aegis is infrastructure for many independent trading strategies. It provides
+shared market data, sandboxed strategy execution, historical backtesting and
+reliable paper trading inside workspace-scoped teams. It is not a single
+trading algorithm.
 
-## Repository layout
+![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
+![Django](https://img.shields.io/badge/Django-5.2+-092E20?logo=django&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-sandbox-2496ED?logo=docker&logoColor=white)
+
+> **Status:** paper trading only. Live trading and brokerage credentials are
+> out of scope by design.
+
+## Table of contents
+
+- [Why Aegis](#why-aegis)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Tech stack](#tech-stack)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [Testing](#testing)
+- [API overview](#api-overview)
+- [Project structure](#project-structure)
+- [Documentation](#documentation)
+- [Roadmap](#roadmap)
+- [Safety and limitations](#safety-and-limitations)
+
+## Why Aegis
+
+Most trading projects mix strategy code, market data and order handling in one
+process. Aegis separates them:
+
+- **Market data is shared.** Instruments and candles belong to the platform,
+  not to one team. Crypto, equities, forex, ETFs and indices have explicit
+  market conventions instead of a single "one size fits all" model.
+- **Strategy code is untrusted by default.** User Python never runs inside
+  Django, Celery or tests. It runs in a hardened Docker sandbox with no
+  network, a read-only filesystem and resource limits.
+- **Money is exact.** Prices, cash and quantities use `Decimal`. Only
+  numerical analytics and metrics use `float64`.
+- **Paper trading is reliable.** Failed bars retry safely, missed candles are
+  caught up after downtime, and every automatic order is unique per strategy
+  link and candle.
+
+## Features
+
+### Accounts, workspaces and audit
+
+- Email-based authentication with secure session cookies and rate limits.
+- Workspace tenancy with owner, admin, member and viewer roles.
+- Every workspace resource is filtered by the caller's workspace.
+- Append-only audit log for important events, such as `backtest.completed`
+  and `paper_order.filled`.
+
+### Market data
+
+- Provider-independent instrument registry and historical OHLCV candles.
+- Candles are unique on `(instrument, timeframe, timestamp)`.
+- Binance Spot adapter for public klines, tested against saved fixtures.
+- Scheduled Celery Beat sync for the latest `1h` and `1d` candles.
+
+### Quantitative research engine
+
+- Pure Python package (`apps.analytics`) with no Django models or database
+  access.
+- Returns, descriptive statistics, indicators (`sma`, `ema`, `rsi`, `macd`,
+  `bollinger_bands`) and risk metrics (`max_drawdown`, `sharpe_ratio`,
+  `sortino_ratio`, `calmar_ratio`).
+
+### Strategies and sandbox
+
+- Named strategies with immutable versions (code, parameters, description).
+- Strategy versions run in a dedicated Docker image with only the Python
+  standard library.
+- Sandbox hardening: `--network none`, read-only root, 16 MB `/tmp` tmpfs,
+  `--cap-drop ALL`, `no-new-privileges`, seccomp profile, memory/CPU/process
+  limits, wall-clock timeout and a pinned base image digest.
+- Concurrency slots per workspace (`SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE`,
+  default 2). There is no host fallback.
+
+### Backtesting
+
+- Target-position signals (-1 short, 0 flat, 1 long) execute at the next bar's
+  open with fees and slippage.
+- Metrics: total and annualised return, volatility, max drawdown, Sharpe,
+  Sortino and Calmar. Stores the equity curve and trades.
+- Background execution through Celery. `POST .../backtests/` validates the
+  request, stores a `pending` run and returns `202`; the worker stores the
+  result. If the queue is down, the run is stored as failed and the API
+  returns `503`.
+
+### Paper trading
+
+- Virtual accounts with market and limit orders, fills, positions and equity.
+- Three optional per-account risk limits: maximum order value, maximum
+  position value per instrument and a daily loss limit from UTC day-start
+  equity. A broken limit blocks new buys; sells still work to reduce risk.
+- Workspace kill switch that pauses all automatic strategy links at once. On
+  resume, links start from the newest stored candle.
+- Automatic strategy links: when a new candle arrives (or catch-up finds
+  missed candles), the linked version runs in the sandbox and places a market
+  order.
+- Reliable processing: safe retries up to 3 attempts per bar, skipped input
+  errors, retries for concurrency failures, stale-claim recovery and a
+  per-minute catch-up task.
+- Idempotent orders: each automatic order is unique per link and candle. A
+  partial unique constraint prevents duplicate orders from retries or
+  duplicate tasks.
+
+### Dashboard
+
+- Next.js App Router dashboard with three pages:
+  - `/` — strategies, immutable versions and sandbox runs
+  - `/backtests` — submit and inspect backtests, metrics, equity curve and trades
+  - `/paper` — accounts, risk limits, kill switch, orders, fills and strategy links
+- The Next.js server proxies `/api/v1/*` to Django, so the session cookie works
+  without CORS.
+
+## Architecture
+
+A modular monolith with independently scalable workers:
 
 ```
-aegis/
-├── backend/                 Django + DRF application
-│   ├── config/              Project settings and URLs
-│   ├── apps/
-│   │   ├── accounts/        Authentication and sessions
-│   │   ├── workspaces/      Tenancy, permissions and audit log
-│   │   ├── markets/         Instruments and historical candles (milestone 4)
-│   │   ├── strategies/      Strategy metadata, immutable versions and sandbox runner (milestone 5)
-│   │   ├── backtesting/     Historical simulation and performance metrics (milestone 6)
-│   │   ├── paper_trading/   Virtual accounts, orders and fills (milestone 7)
-│   │   ├── portfolios/      Portfolio composition (planned)
-│   │   └── analytics/       Quantitative research engine
-│   ├── tests/
-│   ├── manage.py
-│   └── pytest.ini
-├── frontend/                Next.js + TypeScript dashboard (milestone 8)
-├── infrastructure/docker/   Docker assets including the strategy sandbox image
-├── documentation/           Architecture, database design, conventions, ADRs
-├── docker-compose.yml       PostgreSQL and Redis for local development
-└── README.md
+Next.js dashboard ──HTTP──► Django + DRF ──► PostgreSQL
+                                │
+                                ├──► Redis (broker)
+                                │
+                                └──► Celery worker + Beat
+                                        ├── market data sync
+                                        ├── backtest jobs
+                                        ├── paper order processing
+                                        └── strategy link catch-up
+                                               │
+                                               └──► Docker sandbox
+                                                    (untrusted strategy code)
 ```
 
-## Quick start (Windows PowerShell)
+| App | Responsibility |
+| --- | --- |
+| `accounts` | Custom user, authentication and sessions |
+| `workspaces` | Tenancy, membership, roles and audit log |
+| `markets` | Instruments, candles, adapters and ingestion |
+| `analytics` | Pure quantitative research library |
+| `strategies` | Strategy metadata, versions, runner and sandbox |
+| `backtesting` | Backtest runs, simulation, metrics and reports |
+| `paper_trading` | Virtual accounts, orders, fills, risk limits and strategy links |
 
-```powershell
-cd aegis
+Dependency rules: lower-level apps never import higher-level apps. `analytics`
+never imports trading apps or Django models. Apps call service functions
+instead of writing to each other's models directly.
 
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
+## Tech stack
+
+| Layer | Tools |
+| --- | --- |
+| Backend | Python 3.12+, Django, Django REST Framework |
+| Data | PostgreSQL (SQLite for local tests), Redis |
+| Workers | Celery, Celery Beat |
+| Quant | NumPy, Pandas, SciPy |
+| Frontend | Next.js, React, TypeScript |
+| Sandbox | Docker with a pinned Python base image |
+| Tests | Django test runner, pytest, pytest-django |
+
+## Quick start
+
+### Prerequisites
+
+- Python 3.12+
+- [Bun](https://bun.sh/) or Node.js 20+ for the frontend
+- Docker Desktop (optional, needed for real strategy runs and the sandbox)
+- Redis (optional, needed for Celery workers and background jobs)
+
+### 1. Clone and set up the backend
+
+```bash
+git clone https://github.com/Mxdxrx1357/Aegis.git
+cd Aegis
+
+python -m venv .venv
+source .venv/bin/activate        # Windows PowerShell: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
 cd backend
 python manage.py migrate
 python manage.py check
-python manage.py test
+python manage.py runserver 127.0.0.1:8000
 ```
 
-By default the backend uses SQLite (`backend/db.sqlite3`) so the schema can be
-tested without any services. To use PostgreSQL, start the stack and set the
-database environment variables:
+By default the backend uses SQLite (`backend/db.sqlite3`), so you can try the
+API without any services.
 
-```powershell
+### 2. Start the frontend
+
+In a second terminal:
+
+```bash
+cd frontend
+bun install
+bun run dev
+```
+
+Open <http://127.0.0.1:3000>. Create an account, then create a workspace. The
+frontend forwards `/api/v1/*` to `http://127.0.0.1:8000`.
+
+### 3. Optional: PostgreSQL and Redis
+
+```bash
 docker compose up -d postgres redis
 
-$env:POSTGRES_DB = "aegis"
-$env:POSTGRES_USER = "aegis"
-$env:POSTGRES_PASSWORD = "aegis"
-$env:POSTGRES_HOST = "127.0.0.1"
-$env:POSTGRES_PORT = "5432"
-
+cd backend
+export POSTGRES_DB=aegis POSTGRES_USER=aegis POSTGRES_PASSWORD=aegis
+export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432
 python manage.py migrate
 ```
 
-## API (v1)
+### 4. Optional: build the strategy sandbox image
 
-Session-based REST endpoints under `/api/v1/`. All endpoints except signup and
-login require an authenticated session.
+Real strategy runs and backtests need this image. Build it from the repository
+root:
+
+```bash
+docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
+```
+
+### 5. Optional: run Celery worker and Beat
+
+Background backtests, automatic paper trading, catch-up and market data sync
+need Redis, a worker and Beat. From `backend/` with the virtualenv active:
+
+```bash
+celery -A config worker -l info      # Windows: add -P solo
+celery -A config beat -l info
+```
+
+### 6. Optional: verify the sandbox end to end
+
+From the repository root with the virtualenv active and Docker running:
+
+```bash
+python scripts/verify_sandbox_backtest.py
+```
+
+The script builds the image, creates a small verification workspace, runs one
+backtest through the sandbox and prints the result. It exits with code 1 on
+failure.
+
+## Configuration
+
+All settings are read from environment variables. Defaults are safe for local
+development only.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DJANGO_SECRET_KEY` | dev-only insecure key | Django secret key. Set it in production. |
+| `DJANGO_DEBUG` | `true` | Set to `false` in production. |
+| `DJANGO_ALLOWED_HOSTS` | localhost, 127.0.0.1 | Comma-separated allowed hosts. |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | frontend dev origins | Comma-separated trusted origins. |
+| `DJANGO_SECURE_SSL` | `true` | HTTPS redirect when `DJANGO_DEBUG=false`. |
+| `POSTGRES_DB` | unset (SQLite) | Enables PostgreSQL when set. |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` | `aegis` / `aegis` | Database credentials. |
+| `POSTGRES_HOST` / `POSTGRES_PORT` | `127.0.0.1` / `5432` | Database address. |
+| `CELERY_BROKER_URL` | `redis://127.0.0.1:6379/0` | Celery broker. |
+| `SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE` | `2` | Sandbox runs per workspace at once. |
+| `SANDBOX_SLOT_TTL_SECONDS` | `120` | Seconds before a sandbox slot expires. |
+| `AEGIS_API_URL` | `http://127.0.0.1:8000` | Backend address for the Next.js proxy. |
+| `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
+
+Market data sync timeframes (`1h`, `1d`) and lookback (`2 days`) are in
+`backend/config/settings.py`.
+
+## Testing
+
+Backend, from `backend/` with the virtualenv active:
+
+```bash
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test
+```
+
+Focused suites while working on paper trading or backtests:
+
+```bash
+python manage.py test tests.test_paper_risk_and_reliability tests.test_paper_strategy_links
+python manage.py test tests.test_backtesting_api tests.test_backtesting_tasks
+```
+
+The opt-in Docker test builds the image and runs one real backtest. It is
+skipped unless `AEGIS_TEST_DOCKER=1` is set:
+
+```bash
+AEGIS_TEST_DOCKER=1 python manage.py test tests.test_sandbox_docker
+```
+
+Frontend, from `frontend/`:
+
+```bash
+bun run typecheck
+bun run build
+```
+
+Tests never run strategy code on the host. They use `FakeStrategyRunner` and
+saved Binance fixtures, so they make no network calls.
+
+## API overview
+
+Session-based REST endpoints under `/api/v1/`. Every endpoint except signup
+and login requires an authenticated session. Workspace-scoped endpoints return
+404 when the caller is not a member. Viewers can read only; owners, admins and
+members can write.
+
+Login is rate limited per IP and per email. Signup is rate limited per IP.
+Candle reads are rate limited per user.
+
+<details>
+<summary><strong>Full endpoint list</strong></summary>
 
 | Method | Path | Purpose |
-| ------ | ---- | ------- |
+| --- | --- | --- |
 | POST | `/api/v1/auth/signup/` | Create an account and start a session |
 | POST | `/api/v1/auth/login/` | Start a session with email and password |
 | POST | `/api/v1/auth/logout/` | End the session |
@@ -78,137 +333,56 @@ login require an authenticated session.
 | POST | `/api/v1/workspaces/` | Create a workspace (caller becomes owner) |
 | GET | `/api/v1/instruments/` | List instruments. Filters: `market`, `exchange`, `search` |
 | GET | `/api/v1/instruments/{id}/` | One instrument |
-| GET | `/api/v1/instruments/{id}/candles/` | Historical candles. Query: `timeframe` (required), `start`, `end`, `limit` |
-| GET | `/api/v1/workspaces/{workspace_id}/strategies/` | List strategies in a workspace |
-| POST | `/api/v1/workspaces/{workspace_id}/strategies/` | Create a strategy (owner, admin, member) |
+| GET | `/api/v1/instruments/{id}/candles/` | Candles. Query: `timeframe` (required), `start`, `end`, `limit` |
+| GET | `/api/v1/workspaces/{workspace_id}/strategies/` | List strategies |
+| POST | `/api/v1/workspaces/{workspace_id}/strategies/` | Create a strategy |
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/` | One strategy |
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/` | List versions, newest first |
-| POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/` | Add an immutable version (owner, admin, member) |
-| GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/` | One strategy version |
-| POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/run/` | Run a version through the sandbox runner (owner, admin, member) |
+| POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/` | Add an immutable version |
+| GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/` | One version |
+| POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/run/` | Run a version in the sandbox |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/` | List backtest runs |
-| POST | `/api/v1/workspaces/{workspace_id}/backtests/` | Queue a backtest and return a pending run (owner, admin, member) |
-| GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/` | One backtest run with metrics, equity curve and trades |
-| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts with cash and equity |
-| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account (owner, admin, member) |
-| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One paper account with positions |
-| PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | Set or clear paper account risk limits (owner, admin, member) |
-| GET | `/api/v1/workspaces/{workspace_id}/paper/control/` | Read the workspace automatic trading kill switch |
-| POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links (owner, admin, member) |
-| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List paper orders with fills |
-| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order (owner, admin, member) |
-| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/` | Cancel a pending order (owner, admin, member) |
-| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/` | List strategy links for the account |
-| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/` | Link a strategy version for automatic trading (owner, admin, member) |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/` | Queue a backtest and return a pending run |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/` | One run with metrics, equity curve and trades |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One account with positions |
+| PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | Set or clear risk limits |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/control/` | Read the kill switch |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List orders with fills |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/` | Cancel a pending order |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/` | List strategy links |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/` | Link a strategy version |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | One strategy link |
-| PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | Change active flag, quantity or parameters (owner, admin, member) |
-| DELETE | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | Delete a strategy link (owner, admin, member) |
+| PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | Change active flag, quantity or parameters |
+| DELETE | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | Delete a strategy link |
 
-Login is rate limited per IP address and per email address. Signup is rate
-limited per IP address. Candle reads are rate limited per user. Rates are in
-`REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]`.
+</details>
 
-Market data is shared: any signed-in user can read instruments and candles.
-Ingestion is a service call (`apps.markets.ingestion.ingest_candles` or
-`ingest_from_adapter`).
+### Strategy contract
 
-Workspace-scoped endpoints return 404 when the caller is not a member of the
-workspace. Viewers can read only. Services write an append-only `AuditLog`
-entry for important workspace events, for example `workspace.created`,
-`strategy.version_added`, `backtest.completed` and `paper_order.filled`. Owners, admins and members can create
-strategies and versions and run them. Strategy versions have no update or
-delete endpoints. A run takes `{"prices": [...]}` and optional `parameters`,
-returns `{"signals": [...]}`, maps input errors to 400 and sandbox errors to
-502 (see ADR 0011).
+A strategy version defines:
 
-`apps.strategies.runner` defines the `StrategyRunner` interface and
-`run_strategy_version`. Inputs (code, positive prices, JSON parameters) and
-outputs (`{"signals": [-1, 0, 1, ...]}` with one entry per price) are checked
-before and after a run. `DockerSandboxRunner` in `apps.strategies.sandbox`
-runs the version in a Docker container with no network. Tests use
-`FakeStrategyRunner` and never run strategy code. See ADR 0007 and ADR 0010.
+```python
+def generate_signals(prices, parameters):
+    """prices: list of positive prices. parameters: JSON object.
 
-The sandbox image lives in `infrastructure/docker/sandbox/`. Build it from the
-repository root before using the run endpoint or the backtest worker:
-
-```powershell
-docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
+    Return one signal per price: -1 short, 0 flat, 1 long.
+    """
+    return [0] * len(prices)
 ```
 
-The image runs `harness.py` as user `65534:65534`. It reads one JSON request
-on stdin and writes `{"signals": [...]}` on stdout. Docker is required for
-real strategy runs; the backend never runs strategy code on the host. The
-runner adds `--network none`, a read-only root, a small `/tmp` tmpfs,
-`--cap-drop ALL`, `--security-opt no-new-privileges` and a seccomp profile
-from `infrastructure/docker/sandbox/seccomp.json`. The image base is pinned by
-digest. Each workspace can have at most
-`SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE` (default 2) sandbox runs at once.
-Over the limit, the strategy run endpoint returns 429. A queued backtest run
-is stored as failed, and a paper strategy link stores the error. See ADR 0017.
+Strategy versions have no update or delete endpoints. A run takes
+`{"prices": [...]}` and optional `parameters`, returns `{"signals": [...]}`,
+maps input errors to 400 and sandbox errors to 502.
 
-To build the image and run one real backtest end to end with one command, run
-from the repository root with the backend virtualenv active:
+### Market data ingestion
 
-```powershell
-python scripts/verify_sandbox_backtest.py
-```
-
-The script builds the image, creates a small "Sandbox verification" workspace
-with hourly candles and a simple strategy, submits one backtest through the
-Docker sandbox and prints the result. It exits with code 1 on any failure.
-
-An opt-in test does the same inside the test suite. It is skipped unless
-`AEGIS_TEST_DOCKER=1` is set:
-
-```powershell
-$env:AEGIS_TEST_DOCKER="1"; python manage.py test tests.test_sandbox_docker
-```
-
-`apps.backtesting` runs a strategy version over stored candles with a selected
-timeframe and date range, then simulates fills with fees and slippage. Signals
-are target positions (-1 short, 0 flat, 1 long); the signal from one bar
-executes at the next bar's open. The stored run holds metrics (total and
-annualised return, volatility, max drawdown, Sharpe, Sortino, Calmar), the
-curve and trades. Money stays `Decimal`; metrics use `float64`. A run needs 2
-to 5000 candles. See ADR 0013.
-
-The backtest API checks the request and stores a `pending` run. It sends the
-run id to the Celery task `apps.backtesting.tasks.run_backtest_task` and
-returns 202. A worker then runs the strategy in the Docker sandbox and stores
-the completed or failed result. Poll `GET .../backtests/{run_id}/` until the
-status is `completed` or `failed`. If the queue is down, the run is stored as
-failed and the API returns 503. Start a Celery worker to run backtests. See
-ADR 0018.
-
-`apps.paper_trading` provides virtual accounts, market and limit orders, and
-fills. The server prices orders from the latest stored candle close. Only long
-positions are supported. Viewers can read accounts, positions and orders;
-owners, admins and members can create accounts, place orders and cancel
-pending orders. Celery Beat tries to fill pending limit orders each minute.
-See ADR 0014.
-
-A workspace can link a strategy version to a paper account for automatic
-trading. When a new candle is ingested for the link's instrument and timeframe,
-a Celery task runs the version through the sandbox and places a market order.
-Signal 1 buys the link quantity; signal 0 or -1 closes the position. The link
-is workspace-scoped, processes each candle once and stores the last error. See
-ADR 0016.
-
-Paper accounts support three optional risk limits: maximum order value,
-maximum position value per instrument and a daily loss limit from UTC day-start
-equity. A broken limit blocks new buys; sells still work to reduce risk. The
-workspace kill switch pauses every automatic link at once. On resume, links
-start from the newest stored candle so paused candles are not traded. See
-ADR 0019.
-
-Automatic links retry failed bars up to 3 attempts, keep concurrency failures
-for a later retry and skip a bar after the attempt limit. Celery Beat runs a
-catch-up task every minute to process candles missed while workers were down.
-Each automatic order is unique per link and candle, so retries and duplicate
-tasks cannot duplicate an order. See ADR 0020.
-
-`apps.markets.adapters.BinanceSpotAdapter` is the first real provider adapter.
-It reads public klines from the Binance Spot API. Example:
+`apps.markets.adapters.BinanceSpotAdapter` reads public klines from the
+Binance Spot API. `apps.markets.ingestion.ingest_from_adapter` stores candles
+with an idempotent upsert:
 
 ```python
 from apps.markets.adapters import BinanceSpotAdapter
@@ -223,40 +397,59 @@ result = ingest_from_adapter(
 )
 ```
 
-Adapter tests use saved sample responses in `backend/tests/fixtures/binance/`
-and make no network calls.
+Ingestion is a service call, not an HTTP endpoint. Load initial history for a
+new instrument by hand; Beat keeps recent candles fresh after that.
 
-Celery Beat runs `apps.markets.tasks.sync_binance_candles` every 15 minutes.
-It refetches the last 2 days of `1h` and `1d` candles for each active Binance
-instrument. Settings: `CELERY_BROKER_URL`, `MARKET_DATA_SYNC_TIMEFRAMES`,
-`MARKET_DATA_SYNC_LOOKBACK`. To run the worker and Beat locally, start Redis,
-then from `backend/`:
+## Project structure
 
-```powershell
-celery -A config worker -l info
-celery -A config beat -l info
 ```
-
-On Windows, add `-P solo` to the worker command. Initial history for a new
-instrument is loaded by hand with `ingest_from_adapter`.
-
-`apps.analytics` is a plain Python package (NumPy, SciPy) with no Django models
-and no database access. It provides returns (`simple_returns`, `log_returns`,
-`cumulative_returns`, `equity_curve`), descriptive statistics, indicators
-(`sma`, `ema`, `rsi`, `macd`, `bollinger_bands`) and risk metrics
-(`max_drawdown`, `sharpe_ratio`, `sortino_ratio`, `calmar_ratio`). Functions
-take lists, NumPy arrays or pandas Series and calculate in `float64`. Stored
-prices and quantities stay `Decimal`. See ADR 0007 for the strategy sandbox
-decision.
+.
+├── backend/
+│   ├── config/              Django settings and root URLs
+│   ├── apps/
+│   │   ├── accounts/        Users, auth and sessions
+│   │   ├── workspaces/      Tenancy, roles and audit log
+│   │   ├── markets/         Instruments, candles, adapters and tasks
+│   │   ├── analytics/       Pure quantitative research library
+│   │   ├── strategies/      Versions, runner and Docker sandbox
+│   │   ├── backtesting/     Engine, metrics, API and Celery tasks
+│   │   └── paper_trading/   Accounts, orders, risk limits, links and tasks
+│   ├── tests/               Backend test suite and fixtures
+│   └── manage.py
+├── frontend/
+│   ├── app/                 Routes: /, /backtests, /paper
+│   ├── components/          Shared UI
+│   ├── features/            Feature modules and API clients
+│   ├── hooks/               Shared React hooks
+│   └── lib/                 Utilities
+├── infrastructure/docker/   Sandbox image, seccomp profile and harness
+├── documentation/           Architecture, database, conventions and ADRs
+├── scripts/                 Verification scripts
+└── docker-compose.yml       Local PostgreSQL and Redis
+```
 
 ## Documentation
 
 - [Architecture](documentation/architecture.md)
 - [Database design](documentation/database.md)
 - [Development conventions](documentation/conventions.md)
-- [Decisions (ADRs)](documentation/decisions/)
+- [Architecture decision records](documentation/decisions/) — 20 ADRs covering
+  tenancy, market data, sandbox isolation, backtesting, paper trading, risk
+  limits, kill switch and reliable automatic trading.
+- [Frontend guide](frontend/README.md)
+- [Docker assets](infrastructure/docker/README.md)
 
-## Milestones
+Key decisions to read first:
+
+| ADR | Topic |
+| --- | --- |
+| [0007](documentation/decisions/0007-strategy-execution-isolation.md) | Strategy execution isolation |
+| [0017](documentation/decisions/0017-sandbox-hardening.md) | Sandbox hardening |
+| [0018](documentation/decisions/0018-background-backtests.md) | Background backtests |
+| [0019](documentation/decisions/0019-paper-risk-limits-and-kill-switch.md) | Paper risk limits and kill switch |
+| [0020](documentation/decisions/0020-reliable-automatic-paper-trading.md) | Reliable automatic paper trading |
+
+## Roadmap
 
 | # | Milestone | Status |
 | - | --------- | ------ |
@@ -264,7 +457,28 @@ decision.
 | 2 | Repository and Django initialization | Done |
 | 3 | Workspace and authentication system | Done |
 | 4 | Market instruments and data ingestion | Done |
-| 5 | Mathematical strategy engine | Done (analytics library, strategy models, API, runner, run endpoint and sandbox image/harness) |
-| 6 | Backtesting framework | Done (simulation engine, costs, metrics, API and dashboard page) |
-| 7 | Paper trading engine | Done (accounts, orders, fills, positions, API and dashboard page) |
-| 8 | Frontend dashboard and analytics | Done (strategies, backtests and paper trading pages) |
+| 5 | Strategy engine, API, runner and sandbox | Done |
+| 6 | Backtesting framework and dashboard page | Done |
+| 7 | Paper trading engine, risk limits and dashboard page | Done |
+| 8 | Frontend dashboard and analytics | Done |
+
+Planned next steps: portfolio composition, a second market data provider,
+equity history charts for paper accounts, a CI pipeline, and operations UI for
+audit events.
+
+## Safety and limitations
+
+- **No live trading.** Aegis stores and simulates only. It has no brokerage
+  credentials or real order endpoints.
+- **Strategy code is isolated.** Untrusted Python runs only in the Docker
+  sandbox. Without Docker, run and backtest requests fail with a clear error.
+- **Paper trading is long-only.** Market orders fill at the latest stored
+  close; limit orders fill through a per-minute task. Shorts are supported in
+  backtests, not in paper accounts.
+- **Market data needs seeding.** New instruments need initial history from
+  `ingest_from_adapter`. The scheduled sync keeps recent candles fresh and
+  heals gaps within the lookback window.
+- **Local defaults are not production settings.** Set `DJANGO_SECRET_KEY`,
+  `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS` and database credentials before
+  any shared deployment.
+- **No license file is included yet.**
