@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to Project Aegis are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- Demo seeding command `python manage.py seed_demo` with a user, workspace,
+  candles, strategy, paper account and strategy link.
+- GitHub Actions CI pipeline for backend checks and tests plus frontend
+  typecheck and build.
+- Fast password hasher while tests run.
+- Health endpoint `GET /healthz/`.
+- Backend and frontend Dockerfiles, `.env.example` and deployment guide.
+- Negative workspace security tests.
+- `LICENSE`, `CONTRIBUTING.md`, issue templates and pull request template.
+
+## Earlier milestones
+
+- Background backtests through Celery with safe queue failure handling.
+- Paper account risk limits and a workspace kill switch.
+- Reliable automatic paper trading with retries, catch-up, stale claims and
+  idempotent orders.
+- Hardened Docker strategy sandbox with per-workspace concurrency slots.
+- Market data ingestion, Binance Spot adapter and scheduled sync.
+- Backtesting engine, paper trading accounts, orders and fills.
+- Next.js dashboard for strategies, backtests and paper trading.
+- Workspace tenancy, authentication, roles and audit log.
