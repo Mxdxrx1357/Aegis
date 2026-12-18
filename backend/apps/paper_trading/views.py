@@ -16,10 +16,12 @@ from apps.markets.models import Instrument
 from apps.strategies.models import StrategyVersion
 from apps.workspaces.access import get_membership_or_404, require_write_role
 
-from .models import PaperAccount, PaperOrder, PaperStrategyLink
+from .models import PaperAccount, PaperOrder, PaperStrategyLink, PaperTradingControl
 from .serializers import (
     PaperAccountCreateSerializer,
+    PaperAccountRiskLimitsSerializer,
     PaperAccountSerializer,
+    PaperControlSerializer,
     PaperOrderCreateSerializer,
     PaperOrderSerializer,
     PaperStrategyLinkCreateSerializer,
@@ -33,6 +35,8 @@ from .services import (
     create_strategy_link,
     delete_strategy_link,
     place_order,
+    set_auto_trading_paused,
+    update_account_risk_limits,
     update_strategy_link,
 )
 
@@ -53,6 +57,34 @@ def _get_account_or_404(workspace_id, account_id) -> PaperAccount:
     if account is None:
         raise NotFound("Paper account not found.")
     return account
+
+
+def _account_detail_payload(account: PaperAccount) -> dict:
+    snapshot = account_snapshot(account)
+    payload = PaperAccountSerializer(account).data
+    payload["cash"] = _text(snapshot["cash"])
+    payload["positions_value"] = _text(snapshot["positions_value"])
+    payload["equity"] = _text(snapshot["equity"])
+    payload["positions"] = [
+        {
+            "instrument_id": str(item["instrument_id"]),
+            "symbol": item["symbol"],
+            "exchange": item["exchange"],
+            "quantity": _text(item["quantity"]),
+            "average_cost": _text(item["average_cost"]),
+            "market_price": (
+                _text(item["market_price"]) if item["market_price"] is not None else None
+            ),
+            "market_value": (
+                _text(item["market_value"]) if item["market_value"] is not None else None
+            ),
+            "unrealized_pnl": (
+                _text(item["unrealized_pnl"]) if item["unrealized_pnl"] is not None else None
+            ),
+        }
+        for item in snapshot["positions"]
+    ]
+    return payload
 
 
 class PaperAccountListCreateView(APIView):
@@ -87,6 +119,9 @@ class PaperAccountListCreateView(APIView):
                 initial_cash=data["initial_cash"],
                 base_currency=data.get("base_currency", "USD"),
                 fee_rate=data["fee_rate"],
+                max_order_value=data.get("max_order_value"),
+                max_position_value=data.get("max_position_value"),
+                daily_loss_limit=data.get("daily_loss_limit"),
                 created_by=request.user,
             )
         except DjangoValidationError as exc:
@@ -106,31 +141,64 @@ class PaperAccountDetailView(APIView):
     def get(self, request, workspace_id, account_id):
         get_membership_or_404(request.user, workspace_id)
         account = _get_account_or_404(workspace_id, account_id)
-        snapshot = account_snapshot(account)
-        payload = PaperAccountSerializer(account).data
-        payload["cash"] = _text(snapshot["cash"])
-        payload["positions_value"] = _text(snapshot["positions_value"])
-        payload["equity"] = _text(snapshot["equity"])
-        payload["positions"] = [
+        return Response(_account_detail_payload(account))
+
+    def patch(self, request, workspace_id, account_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        account = _get_account_or_404(workspace_id, account_id)
+        serializer = PaperAccountRiskLimitsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            account = update_account_risk_limits(
+                account=account,
+                limits=serializer.validated_data,
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(_account_detail_payload(account))
+
+
+class PaperControlView(APIView):
+    """Read or set the workspace kill switch for automatic paper trading."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        control = PaperTradingControl.objects.filter(
+            workspace=membership.workspace
+        ).first()
+        return Response(
             {
-                "instrument_id": str(item["instrument_id"]),
-                "symbol": item["symbol"],
-                "exchange": item["exchange"],
-                "quantity": _text(item["quantity"]),
-                "average_cost": _text(item["average_cost"]),
-                "market_price": (
-                    _text(item["market_price"]) if item["market_price"] is not None else None
-                ),
-                "market_value": (
-                    _text(item["market_value"]) if item["market_value"] is not None else None
-                ),
-                "unrealized_pnl": (
-                    _text(item["unrealized_pnl"]) if item["unrealized_pnl"] is not None else None
+                "auto_trading_paused": bool(control and control.auto_trading_paused),
+                "paused_at": (
+                    control.paused_at.isoformat()
+                    if control and control.paused_at
+                    else None
                 ),
             }
-            for item in snapshot["positions"]
-        ]
-        return Response(payload)
+        )
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        serializer = PaperControlSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        control = set_auto_trading_paused(
+            workspace=membership.workspace,
+            paused=serializer.validated_data["auto_trading_paused"],
+            actor=request.user,
+        )
+        return Response(
+            {
+                "auto_trading_paused": control.auto_trading_paused,
+                "paused_at": (
+                    control.paused_at.isoformat() if control.paused_at else None
+                ),
+            }
+        )
 
 
 class PaperOrderListCreateView(APIView):

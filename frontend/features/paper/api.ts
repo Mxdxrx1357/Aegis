@@ -5,6 +5,7 @@ import type {
   PaperAccountDetail,
   PaperOrder,
   PaperStrategyLink,
+  PaperTradingControl,
 } from "./types";
 
 export type CreateAccountInput = {
@@ -36,6 +37,12 @@ export type UpdateStrategyLinkInput = {
   parameters?: Record<string, unknown>;
 };
 
+export type UpdateRiskLimitsInput = {
+  max_order_value?: string | null;
+  max_position_value?: string | null;
+  daily_loss_limit?: string | null;
+};
+
 export function listAccounts(workspaceId: string): Promise<PaperAccount[]> {
   return apiFetch<PaperAccount[]>(`/workspaces/${workspaceId}/paper/accounts/`);
 }
@@ -56,6 +63,39 @@ export function getAccount(
 ): Promise<PaperAccountDetail> {
   return apiFetch<PaperAccountDetail>(
     `/workspaces/${workspaceId}/paper/accounts/${accountId}/`,
+  );
+}
+
+export function updateAccountRiskLimits(
+  workspaceId: string,
+  accountId: string,
+  input: UpdateRiskLimitsInput,
+): Promise<PaperAccountDetail> {
+  return apiFetch<PaperAccountDetail>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function getPaperControl(workspaceId: string): Promise<PaperTradingControl> {
+  return apiFetch<PaperTradingControl>(
+    `/workspaces/${workspaceId}/paper/control/`,
+  );
+}
+
+export function setPaperControl(
+  workspaceId: string,
+  paused: boolean,
+): Promise<PaperTradingControl> {
+  return apiFetch<PaperTradingControl>(
+    `/workspaces/${workspaceId}/paper/control/`,
+    {
+      method: "POST",
+      body: JSON.stringify({ auto_trading_paused: paused }),
+    },
   );
 }
 

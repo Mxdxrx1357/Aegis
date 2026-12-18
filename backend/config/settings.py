@@ -187,6 +187,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.paper_trading.tasks.process_paper_pending_orders",
         "schedule": 60.0,
     },
+    "catch-up-paper-strategy-links": {
+        "task": "apps.paper_trading.tasks.catch_up_paper_strategy_links",
+        "schedule": 60.0,
+    },
 }
 
 # --- Strategy sandbox ---------------------------------------------------------

@@ -87,11 +87,14 @@ login require an authenticated session.
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/` | One strategy version |
 | POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/run/` | Run a version through the sandbox runner (owner, admin, member) |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/` | List backtest runs |
-| POST | `/api/v1/workspaces/{workspace_id}/backtests/` | Submit a backtest (owner, admin, member) |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/` | Queue a backtest and return a pending run (owner, admin, member) |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/` | One backtest run with metrics, equity curve and trades |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts with cash and equity |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account (owner, admin, member) |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One paper account with positions |
+| PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | Set or clear paper account risk limits (owner, admin, member) |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/control/` | Read the workspace automatic trading kill switch |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links (owner, admin, member) |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List paper orders with fills |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order (owner, admin, member) |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/` | Cancel a pending order (owner, admin, member) |
@@ -126,7 +129,7 @@ runs the version in a Docker container with no network. Tests use
 `FakeStrategyRunner` and never run strategy code. See ADR 0007 and ADR 0010.
 
 The sandbox image lives in `infrastructure/docker/sandbox/`. Build it from the
-repository root before using the run or backtest endpoints:
+repository root before using the run endpoint or the backtest worker:
 
 ```powershell
 docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
@@ -139,8 +142,9 @@ runner adds `--network none`, a read-only root, a small `/tmp` tmpfs,
 `--cap-drop ALL`, `--security-opt no-new-privileges` and a seccomp profile
 from `infrastructure/docker/sandbox/seccomp.json`. The image base is pinned by
 digest. Each workspace can have at most
-`SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE` (default 2) sandbox runs at once;
-over the limit returns 429. See ADR 0017.
+`SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE` (default 2) sandbox runs at once.
+Over the limit, the strategy run endpoint returns 429. A queued backtest run
+is stored as failed, and a paper strategy link stores the error. See ADR 0017.
 
 To build the image and run one real backtest end to end with one command, run
 from the repository root with the backend virtualenv active:
@@ -165,8 +169,16 @@ timeframe and date range, then simulates fills with fees and slippage. Signals
 are target positions (-1 short, 0 flat, 1 long); the signal from one bar
 executes at the next bar's open. The stored run holds metrics (total and
 annualised return, volatility, max drawdown, Sharpe, Sortino, Calmar), the
-equity curve and trades. Money stays `Decimal`; metrics use `float64`. A run
-needs 2 to 5000 candles. See ADR 0013.
+curve and trades. Money stays `Decimal`; metrics use `float64`. A run needs 2
+to 5000 candles. See ADR 0013.
+
+The backtest API checks the request and stores a `pending` run. It sends the
+run id to the Celery task `apps.backtesting.tasks.run_backtest_task` and
+returns 202. A worker then runs the strategy in the Docker sandbox and stores
+the completed or failed result. Poll `GET .../backtests/{run_id}/` until the
+status is `completed` or `failed`. If the queue is down, the run is stored as
+failed and the API returns 503. Start a Celery worker to run backtests. See
+ADR 0018.
 
 `apps.paper_trading` provides virtual accounts, market and limit orders, and
 fills. The server prices orders from the latest stored candle close. Only long
@@ -181,6 +193,19 @@ a Celery task runs the version through the sandbox and places a market order.
 Signal 1 buys the link quantity; signal 0 or -1 closes the position. The link
 is workspace-scoped, processes each candle once and stores the last error. See
 ADR 0016.
+
+Paper accounts support three optional risk limits: maximum order value,
+maximum position value per instrument and a daily loss limit from UTC day-start
+equity. A broken limit blocks new buys; sells still work to reduce risk. The
+workspace kill switch pauses every automatic link at once. On resume, links
+start from the newest stored candle so paused candles are not traded. See
+ADR 0019.
+
+Automatic links retry failed bars up to 3 attempts, keep concurrency failures
+for a later retry and skip a bar after the attempt limit. Celery Beat runs a
+catch-up task every minute to process candles missed while workers were down.
+Each automatic order is unique per link and candle, so retries and duplicate
+tasks cannot duplicate an order. See ADR 0020.
 
 `apps.markets.adapters.BinanceSpotAdapter` is the first real provider adapter.
 It reads public klines from the Binance Spot API. Example:

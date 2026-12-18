@@ -7,10 +7,11 @@ stores pending limit orders. Pending limit orders fill later through
 """
 
 import logging
+from datetime import timedelta, timezone as dt_timezone
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -29,13 +30,23 @@ from apps.strategies.runner import (
 from apps.workspaces.models import Workspace
 from apps.workspaces.services import record_audit_event
 
-from .models import PaperAccount, PaperFill, PaperOrder, PaperStrategyLink
+from .models import (
+    PaperAccount,
+    PaperFill,
+    PaperOrder,
+    PaperStrategyLink,
+    PaperTradingControl,
+)
 
 logger = logging.getLogger(__name__)
 MONEY_QUANT = Decimal("0.0000000001")
 QUANTITY_QUANT = Decimal("0.000000000001")
 SANDBOX_FAILURE_MESSAGE = "The strategy sandbox failed."
 MAX_HISTORY_CANDLES = MAX_BACKTEST_CANDLES
+MAX_CANDLE_ATTEMPTS = 3
+PROCESSING_STALE_AFTER = timedelta(minutes=5)
+MAX_CATCH_UP_CANDLES = 100
+RISK_LIMIT_FIELDS = ("max_order_value", "max_position_value", "daily_loss_limit")
 
 
 def get_runner() -> StrategyRunner:
@@ -64,6 +75,30 @@ def latest_price(instrument: Instrument) -> Decimal | None:
     return candle.close if candle is not None else None
 
 
+def _clean_risk_limits(limits: dict) -> dict:
+    cleaned = {}
+    errors = {}
+    for field in RISK_LIMIT_FIELDS:
+        if field not in limits:
+            continue
+        value = limits[field]
+        if value is None or value == "":
+            cleaned[field] = None
+            continue
+        try:
+            value = Decimal(value)
+        except Exception:  # noqa: BLE001 - Decimal raises InvalidOperation or TypeError.
+            errors[field] = "Limit must be a number or empty."
+            continue
+        if value <= 0:
+            errors[field] = "Limit must be greater than zero or empty."
+            continue
+        cleaned[field] = _money(value)
+    if errors:
+        raise ValidationError(errors)
+    return cleaned
+
+
 def create_account(
     *,
     workspace: Workspace,
@@ -71,6 +106,9 @@ def create_account(
     initial_cash: Decimal = Decimal("10000"),
     base_currency: str = "USD",
     fee_rate: Decimal = Decimal("0.001"),
+    max_order_value=None,
+    max_position_value=None,
+    daily_loss_limit=None,
     created_by=None,
 ) -> PaperAccount:
     """Create a paper account with cash equal to ``initial_cash``."""
@@ -88,6 +126,13 @@ def create_account(
     base_currency = (base_currency or "USD").strip().upper()
     if not base_currency:
         raise ValidationError({"base_currency": "Base currency cannot be empty."})
+    limits = _clean_risk_limits(
+        {
+            "max_order_value": max_order_value,
+            "max_position_value": max_position_value,
+            "daily_loss_limit": daily_loss_limit,
+        }
+    )
     with transaction.atomic():
         account = PaperAccount.objects.create(
             workspace=workspace,
@@ -97,6 +142,7 @@ def create_account(
             cash=_money(initial_cash),
             fee_rate=fee_rate,
             created_by=created_by,
+            **limits,
         )
         record_audit_event(
             workspace=workspace,
@@ -107,6 +153,176 @@ def create_account(
             metadata={"name": account.name},
         )
     return account
+
+
+def update_account_risk_limits(
+    *, account: PaperAccount, limits: dict, actor=None
+) -> PaperAccount:
+    """Set or clear the risk limits of a paper account."""
+    cleaned = _clean_risk_limits(limits)
+    if not cleaned:
+        raise ValidationError({"detail": "Provide at least one risk limit field."})
+    with transaction.atomic():
+        locked = PaperAccount.objects.select_for_update().get(pk=account.pk)
+        for field, value in cleaned.items():
+            setattr(locked, field, value)
+        locked.save(update_fields=[*cleaned, "updated_at"])
+        record_audit_event(
+            workspace=locked.workspace,
+            action="paper_account.risk_limits_updated",
+            actor=actor,
+            target_type="paper_account",
+            target_id=str(locked.id),
+            metadata={
+                field: (None if value is None else format(value, "f"))
+                for field, value in cleaned.items()
+            },
+        )
+    return locked
+
+
+def set_auto_trading_paused(*, workspace: Workspace, paused: bool, actor=None):
+    """Pause or resume all automatic strategy links in a workspace."""
+    paused = bool(paused)
+    with transaction.atomic():
+        control, _ = PaperTradingControl.objects.select_for_update().get_or_create(
+            workspace=workspace
+        )
+        was_paused = control.auto_trading_paused
+        control.auto_trading_paused = paused
+        if paused:
+            control.paused_at = timezone.now()
+            control.paused_by = actor
+        else:
+            control.paused_at = None
+            control.paused_by = None
+        control.save(
+            update_fields=["auto_trading_paused", "paused_at", "paused_by", "updated_at"]
+        )
+        if was_paused and not paused:
+            # Do not trade candles that arrived during the pause.
+            links = PaperStrategyLink.objects.select_for_update().filter(
+                account__workspace=workspace,
+                account__is_active=True,
+                is_active=True,
+            )
+            for link in links:
+                link.last_candle_at = _latest_candle_time(link.instrument, link.timeframe)
+                link.processing_candle_at = None
+                link.processing_started_at = None
+                link.retry_count = 0
+                link.last_error = ""
+                link.save(
+                    update_fields=[
+                        "last_candle_at",
+                        "processing_candle_at",
+                        "processing_started_at",
+                        "retry_count",
+                        "last_error",
+                        "updated_at",
+                    ]
+                )
+        record_audit_event(
+            workspace=workspace,
+            action="paper_trading.paused" if paused else "paper_trading.resumed",
+            actor=actor,
+            target_type="workspace",
+            target_id=str(workspace.id),
+            metadata={"auto_trading_paused": paused},
+        )
+    return control
+
+
+def _auto_trading_paused(workspace_id) -> bool:
+    return PaperTradingControl.objects.filter(
+        workspace_id=workspace_id, auto_trading_paused=True
+    ).exists()
+
+
+def _paused_workspace_ids() -> set:
+    return set(
+        PaperTradingControl.objects.filter(auto_trading_paused=True).values_list(
+            "workspace_id", flat=True
+        )
+    )
+
+
+def _price_at_or_before(instrument: Instrument, when) -> Decimal | None:
+    candle = (
+        Candle.objects.filter(instrument=instrument, timestamp__lte=when)
+        .order_by("-timestamp")
+        .only("close")
+        .first()
+    )
+    return candle.close if candle is not None else None
+
+
+def _daily_loss(account: PaperAccount, now=None) -> Decimal:
+    """Return today's equity loss from UTC midnight, floored at zero."""
+    now = now or timezone.now()
+    day_start = now.astimezone(dt_timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    fills = (
+        PaperFill.objects.filter(order__account=account, filled_at__lt=day_start)
+        .select_related("order", "order__instrument")
+        .order_by("filled_at", "id")
+    )
+    cash = account.initial_cash
+    quantities: dict = {}
+    instruments: dict = {}
+    last_prices: dict = {}
+    for fill in fills:
+        order = fill.order
+        instrument = order.instrument
+        instruments[instrument.id] = instrument
+        if order.side == PaperOrder.Side.BUY:
+            cash -= fill.quantity * fill.price + fill.fee
+            quantities[instrument.id] = quantities.get(instrument.id, Decimal("0")) + fill.quantity
+        else:
+            cash += fill.quantity * fill.price - fill.fee
+            quantities[instrument.id] = quantities.get(instrument.id, Decimal("0")) - fill.quantity
+        last_prices[instrument.id] = fill.price
+    start_equity = cash
+    for instrument_id, quantity in quantities.items():
+        if quantity <= 0:
+            continue
+        price = _price_at_or_before(instruments[instrument_id], day_start)
+        if price is None:
+            price = last_prices[instrument_id]
+        start_equity += quantity * price
+    current_equity = account_snapshot(account)["equity"]
+    loss = start_equity - current_equity
+    return loss if loss > 0 else Decimal("0")
+
+
+def _check_risk_limits(
+    account: PaperAccount,
+    instrument: Instrument,
+    side: str,
+    quantity: Decimal,
+    price: Decimal,
+) -> None:
+    """Raise ``ValidationError`` when an order breaks an account risk limit."""
+    errors = {}
+    notional = quantity * price
+    if account.max_order_value is not None and notional > account.max_order_value:
+        errors["order_value"] = "Order value exceeds the account maximum order value."
+    if side == PaperOrder.Side.BUY:
+        if account.max_position_value is not None:
+            held = held_quantity(account, instrument)
+            position_value = (held + quantity) * price
+            if position_value > account.max_position_value:
+                errors["position"] = (
+                    "Position value would exceed the account maximum position value."
+                )
+        if account.daily_loss_limit is not None:
+            if _daily_loss(account) >= account.daily_loss_limit:
+                errors["daily_loss"] = (
+                    "Daily loss limit reached. New buys are blocked until the next UTC day."
+                )
+    if errors:
+        raise ValidationError(errors)
 
 
 def held_quantity(account: PaperAccount, instrument: Instrument) -> Decimal:
@@ -172,6 +388,7 @@ def _fill_order(order: PaperOrder, price: Decimal) -> PaperFill:
     """Fill ``order`` at ``price`` and update account cash. Call inside a transaction."""
     account = order.account
     now = timezone.now()
+    _check_risk_limits(account, order.instrument, order.side, order.quantity, price)
     notional = order.quantity * price
     fee = _money(notional * account.fee_rate)
     if order.side == PaperOrder.Side.BUY:
@@ -207,6 +424,8 @@ def place_order(
     order_type: str = PaperOrder.OrderType.MARKET,
     limit_price=None,
     created_by=None,
+    source_link: PaperStrategyLink | None = None,
+    source_candle_at=None,
 ) -> PaperOrder:
     """Validate and place a paper order.
 
@@ -223,11 +442,19 @@ def place_order(
         order_type=order_type,
         limit_price=limit_price,
     )
+    # Reload so risk limits changed after the caller loaded the account apply.
+    account = PaperAccount.objects.get(pk=account.pk)
     market_price = latest_price(instrument)
     if market_price is None:
         raise ValidationError(
             {"instrument": "No market price is available for this instrument yet."}
         )
+    limit_check_price = (
+        limit_price
+        if order_type == PaperOrder.OrderType.LIMIT
+        else _money(market_price)
+    )
+    _check_risk_limits(account, instrument, side, quantity, limit_check_price)
 
     failure: ValidationError | None = None
     with transaction.atomic():
@@ -240,6 +467,8 @@ def place_order(
             quantity=quantity,
             limit_price=limit_price,
             status=PaperOrder.Status.PENDING,
+            source_link=source_link,
+            source_candle_at=source_candle_at,
             created_by=created_by,
         )
         if order_type == PaperOrder.OrderType.MARKET:
@@ -340,9 +569,9 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
             action = "paper_order.filled"
             try:
                 _fill_order(locked_order, locked_order.limit_price)
-            except ValidationError:
+            except ValidationError as exc:
                 locked_order.status = PaperOrder.Status.REJECTED
-                locked_order.reject_reason = "Insufficient cash or position at fill time."
+                locked_order.reject_reason = _first_error_message(exc)[:200]
                 locked_order.save(
                     update_fields=["status", "reject_reason", "updated_at"]
                 )
@@ -459,10 +688,28 @@ def update_strategy_link(
         changes["parameters"] = _clean_parameters(parameters)
     with transaction.atomic():
         locked = PaperStrategyLink.objects.select_for_update().get(pk=link.pk)
+        reactivated = changes.get("is_active") is True and not locked.is_active
         for field, value in changes.items():
             setattr(locked, field, value)
+        update_fields = [*changes, "updated_at"]
+        if reactivated:
+            # Start again from the newest stored candle; do not trade while paused.
+            locked.last_candle_at = _latest_candle_time(locked.instrument, locked.timeframe)
+            locked.processing_candle_at = None
+            locked.processing_started_at = None
+            locked.retry_count = 0
+            locked.last_error = ""
+            update_fields.extend(
+                [
+                    "last_candle_at",
+                    "processing_candle_at",
+                    "processing_started_at",
+                    "retry_count",
+                    "last_error",
+                ]
+            )
         if changes:
-            locked.save(update_fields=[*changes, "updated_at"])
+            locked.save(update_fields=update_fields)
             record_audit_event(
                 workspace=locked.account.workspace,
                 action="paper_strategy_link.updated",
@@ -500,15 +747,65 @@ def _first_error_message(exc: ValidationError) -> str:
     return str(exc.messages[0]) if exc.messages else str(exc)
 
 
-def _set_link_result(link_id, *, signal=None, error=None, update_signal=False) -> None:
-    fields = {"last_error": error or "", "updated_at": timezone.now()}
-    if update_signal:
-        fields["last_signal"] = signal
-    PaperStrategyLink.objects.filter(pk=link_id).update(**fields)
+def _finish_link_candle(
+    link_id, candle_timestamp, *, signal=None, error=None, update_signal=False
+) -> None:
+    with transaction.atomic():
+        locked = PaperStrategyLink.objects.select_for_update().filter(pk=link_id).first()
+        if locked is None:
+            return
+        fields = {
+            "last_candle_at": candle_timestamp,
+            "last_error": (error or "")[:200],
+            "processing_candle_at": None,
+            "processing_started_at": None,
+            "retry_count": 0,
+            "updated_at": timezone.now(),
+        }
+        if update_signal:
+            fields["last_signal"] = signal
+        PaperStrategyLink.objects.filter(pk=link_id).update(**fields)
+
+
+def _release_link_error(link_id, candle_timestamp, message: str, mode: str) -> None:
+    """Release a claimed bar after a failure.
+
+    ``mode`` is ``retry`` (leave the bar for a later retry), ``attempt``
+    (count a transient attempt and skip the bar at the limit) or ``skip``
+    (advance past a deterministic failure).
+    """
+    with transaction.atomic():
+        locked = PaperStrategyLink.objects.select_for_update().filter(pk=link_id).first()
+        if locked is None or locked.processing_candle_at != candle_timestamp:
+            return
+        update_fields = [
+            "last_error",
+            "processing_candle_at",
+            "processing_started_at",
+            "retry_count",
+            "updated_at",
+        ]
+        locked.last_error = message[:200]
+        locked.processing_candle_at = None
+        locked.processing_started_at = None
+        if mode == "attempt":
+            attempts = locked.retry_count + 1
+            if attempts >= MAX_CANDLE_ATTEMPTS:
+                locked.last_candle_at = candle_timestamp
+                locked.retry_count = 0
+            else:
+                locked.retry_count = attempts
+            update_fields.append("last_candle_at")
+        elif mode == "skip":
+            locked.last_candle_at = candle_timestamp
+            locked.retry_count = 0
+            update_fields.append("last_candle_at")
+        locked.save(update_fields=update_fields)
 
 
 def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> bool:
-    """Process one candle for one link. Return True when the candle was claimed."""
+    """Try to process one candle for one link. Return True when it claimed the bar."""
+    now = timezone.now()
     with transaction.atomic():
         locked = (
             PaperStrategyLink.objects.select_for_update()
@@ -518,18 +815,32 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
         )
         if locked is None or not locked.is_active or not locked.account.is_active:
             return False
+        if _auto_trading_paused(locked.account.workspace_id):
+            return False
         if locked.last_candle_at is not None and candle_timestamp <= locked.last_candle_at:
             return False
+        if locked.processing_candle_at is not None:
+            started = locked.processing_started_at
+            if started is not None and now - started < PROCESSING_STALE_AFTER:
+                return False
         if not Candle.objects.filter(
             instrument=locked.instrument,
             timeframe=locked.timeframe,
             timestamp=candle_timestamp,
         ).exists():
             return False
-        # Claim the candle before running the sandbox. A second worker will
-        # skip this candle, and a failure does not retry the same bar.
-        locked.last_candle_at = candle_timestamp
-        locked.save(update_fields=["last_candle_at", "updated_at"])
+        locked.processing_candle_at = candle_timestamp
+        locked.processing_started_at = now
+        locked.save(
+            update_fields=["processing_candle_at", "processing_started_at", "updated_at"]
+        )
+
+    if PaperOrder.objects.filter(
+        source_link_id=locked.pk, source_candle_at=candle_timestamp
+    ).exists():
+        # A previous worker placed the order but stopped before saving the link.
+        _finish_link_candle(locked.pk, candle_timestamp)
+        return True
 
     candles = list(
         Candle.objects.filter(
@@ -549,14 +860,14 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
             runner=runner,
         )
     except StrategyInputError as exc:
-        _set_link_result(locked.pk, error=str(exc)[:200])
+        _release_link_error(locked.pk, candle_timestamp, str(exc), "skip")
         return True
     except StrategyConcurrencyError as exc:
-        _set_link_result(locked.pk, error=str(exc)[:200])
+        _release_link_error(locked.pk, candle_timestamp, str(exc), "retry")
         return True
     except (StrategySandboxError, StrategyOutputError) as exc:
         logger.warning("Paper strategy link %s failed: %s", locked.pk, exc)
-        _set_link_result(locked.pk, error=SANDBOX_FAILURE_MESSAGE)
+        _release_link_error(locked.pk, candle_timestamp, SANDBOX_FAILURE_MESSAGE, "attempt")
         return True
 
     signal = result.signals[-1]
@@ -573,6 +884,8 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
                 side=PaperOrder.Side.BUY,
                 quantity=target - held,
                 created_by=None,
+                source_link=locked,
+                source_candle_at=candle_timestamp,
             )
         elif target < held:
             place_order(
@@ -581,11 +894,54 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
                 side=PaperOrder.Side.SELL,
                 quantity=held - target,
                 created_by=None,
+                source_link=locked,
+                source_candle_at=candle_timestamp,
             )
     except ValidationError as exc:
         error = _first_error_message(exc)[:200]
-    _set_link_result(locked.pk, signal=signal, error=error, update_signal=True)
+    except IntegrityError:
+        # Another worker placed the order for this link and candle.
+        error = ""
+    _finish_link_candle(
+        locked.pk, candle_timestamp, signal=signal, error=error, update_signal=True
+    )
     return True
+
+
+def _process_link_candles(
+    link: PaperStrategyLink, runner, *, up_to=None, limit=MAX_CATCH_UP_CANDLES
+) -> int:
+    """Process stored candles after ``last_candle_at`` for one link in order."""
+    queryset = Candle.objects.filter(
+        instrument_id=link.instrument_id, timeframe=link.timeframe
+    )
+    if link.last_candle_at is not None:
+        queryset = queryset.filter(timestamp__gt=link.last_candle_at)
+    if up_to is not None:
+        queryset = queryset.filter(timestamp__lte=up_to)
+    timestamps = list(
+        queryset.order_by("timestamp").values_list("timestamp", flat=True)[:limit]
+    )
+    processed = 0
+    for timestamp in timestamps:
+        if _process_link_candle(link, timestamp, runner):
+            processed += 1
+        link.refresh_from_db(
+            fields=[
+                "last_candle_at",
+                "is_active",
+                "processing_candle_at",
+                "processing_started_at",
+                "retry_count",
+                "last_error",
+            ]
+        )
+        # Stop at the first bar that is still pending or retryable.
+        if not link.is_active or (
+            link.last_candle_at is None or link.last_candle_at < timestamp
+        ):
+            break
+    return processed
 
 
 def process_new_candles(
@@ -595,11 +951,12 @@ def process_new_candles(
     timestamps,
     runner: StrategyRunner | None = None,
 ) -> int:
-    """Run active strategy links when new candles for an instrument arrive.
+    """Run active strategy links for new candles and any earlier missed bars.
 
-    Returns the number of link-candle pairs claimed and processed. Each link
-    handles a candle once, in timestamp order. A signal of 1 buys the link
-    quantity. A signal of 0 or -1 closes the held position.
+    Returns the number of link-candle pairs claimed. Each link handles stored
+    candles after its ``last_candle_at`` in timestamp order, up to the newest
+    timestamp in ``timestamps``. A signal of 1 buys the link quantity. A
+    signal of 0 or -1 closes the held position.
     """
     timestamps = sorted({timestamp for timestamp in timestamps if timestamp is not None})
     if not timestamps:
@@ -612,15 +969,35 @@ def process_new_candles(
             account__is_active=True,
         ).select_related("account", "instrument", "strategy_version")
     )
+    paused = _paused_workspace_ids()
+    links = [link for link in links if link.account.workspace_id not in paused]
+    if not links:
+        return 0
+    if runner is None:
+        runner = get_runner()
+    up_to = timestamps[-1]
+    processed = 0
+    for link in links:
+        processed += _process_link_candles(link, runner, up_to=up_to)
+    return processed
+
+
+def catch_up_strategy_links(*, runner: StrategyRunner | None = None) -> int:
+    """Process candles missed while workers were down or a bar failed."""
+    links = list(
+        PaperStrategyLink.objects.filter(
+            is_active=True, account__is_active=True
+        ).select_related("account", "instrument", "strategy_version")
+    )
+    paused = _paused_workspace_ids()
+    links = [link for link in links if link.account.workspace_id not in paused]
     if not links:
         return 0
     if runner is None:
         runner = get_runner()
     processed = 0
     for link in links:
-        for timestamp in timestamps:
-            if _process_link_candle(link, timestamp, runner):
-                processed += 1
+        processed += _process_link_candles(link, runner)
     return processed
 
 

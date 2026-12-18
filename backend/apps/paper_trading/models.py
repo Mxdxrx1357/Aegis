@@ -54,6 +54,27 @@ class PaperAccount(models.Model):
         default="0.001",
         help_text="Fraction of traded notional charged as a fee, for example 0.001 = 0.1%.",
     )
+    max_order_value = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Largest notional value allowed for one order. Empty means no limit.",
+    )
+    max_position_value = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Largest market value allowed for one instrument position. Empty means no limit.",
+    )
+    daily_loss_limit = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Largest equity loss from UTC day start before new buys are blocked. Empty means no limit.",
+    )
     is_active = models.BooleanField(default=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -88,6 +109,18 @@ class PaperAccount(models.Model):
                 condition=Q(fee_rate__gte=0) & Q(fee_rate__lt=1),
                 name="paper_account_valid_fee_rate",
             ),
+            models.CheckConstraint(
+                condition=Q(max_order_value__isnull=True) | Q(max_order_value__gt=0),
+                name="paper_account_positive_max_order_value",
+            ),
+            models.CheckConstraint(
+                condition=Q(max_position_value__isnull=True) | Q(max_position_value__gt=0),
+                name="paper_account_positive_max_position_value",
+            ),
+            models.CheckConstraint(
+                condition=Q(daily_loss_limit__isnull=True) | Q(daily_loss_limit__gt=0),
+                name="paper_account_positive_daily_loss_limit",
+            ),
         ]
 
     def clean(self):
@@ -103,6 +136,10 @@ class PaperAccount(models.Model):
             errors["cash"] = "Cash cannot be negative."
         if self.fee_rate is not None and not (0 <= self.fee_rate < 1):
             errors["fee_rate"] = "Fee rate must be at least 0 and less than 1."
+        for field in ("max_order_value", "max_position_value", "daily_loss_limit"):
+            value = getattr(self, field, None)
+            if value is not None and value <= 0:
+                errors[field] = "Limit must be greater than zero or empty."
         if errors:
             raise ValidationError(errors)
 
@@ -153,6 +190,19 @@ class PaperOrder(models.Model):
         max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
     )
     reject_reason = models.CharField(max_length=200, blank=True)
+    source_link = models.ForeignKey(
+        "PaperStrategyLink",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="orders",
+        help_text="Strategy link that placed this automatic order, if any.",
+    )
+    source_candle_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Candle timestamp that triggered this automatic order.",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -189,6 +239,11 @@ class PaperOrder(models.Model):
                     | Q(order_type="limit", limit_price__isnull=False, limit_price__gt=0)
                 ),
                 name="paper_order_valid_limit_price",
+            ),
+            models.UniqueConstraint(
+                fields=["source_link", "source_candle_at"],
+                condition=Q(source_link__isnull=False),
+                name="paper_order_unique_link_candle",
             ),
         ]
         indexes = [
@@ -249,6 +304,9 @@ class PaperStrategyLink(models.Model):
     is_active = models.BooleanField(default=True)
     last_signal = models.SmallIntegerField(null=True, blank=True)
     last_candle_at = models.DateTimeField(null=True, blank=True)
+    processing_candle_at = models.DateTimeField(null=True, blank=True)
+    processing_started_at = models.DateTimeField(null=True, blank=True)
+    retry_count = models.PositiveSmallIntegerField(default=0)
     last_error = models.CharField(max_length=200, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -275,6 +333,10 @@ class PaperStrategyLink(models.Model):
                 condition=Q(last_signal__isnull=True) | Q(last_signal__in=[-1, 0, 1]),
                 name="paper_strategy_link_valid_signal",
             ),
+            models.CheckConstraint(
+                condition=Q(retry_count__gte=0),
+                name="paper_strategy_link_non_negative_retry_count",
+            ),
         ]
 
     def clean(self):
@@ -297,6 +359,31 @@ class PaperStrategyLink(models.Model):
 
     def __str__(self) -> str:
         return f"{self.strategy_version} -> {self.account} ({self.instrument_id})"
+
+
+class PaperTradingControl(models.Model):
+    """Workspace-level kill switch for automatic paper trading links."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.OneToOneField(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="paper_trading_control",
+    )
+    auto_trading_paused = models.BooleanField(default=False)
+    paused_at = models.DateTimeField(null=True, blank=True)
+    paused_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="paused_paper_trading_controls",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Paper control for {self.workspace_id}"
 
 
 class PaperFill(models.Model):

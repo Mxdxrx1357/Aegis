@@ -41,9 +41,11 @@ or a broker.
      a fake runner.
 
 4. **Trading rule.**
-   - For each active link and each new candle, the link claims the candle by
-     moving `last_candle_at` forward under a row lock. A second worker skips
-     the candle, and a failed bar is not retried.
+   - For each active link and each candle, the link claims the bar under a row
+     lock and advances `last_candle_at` only after success or a skip.
+     ADR 0020 replaces the first version of this rule: failed bars now retry,
+     missed bars catch up and automatic orders are idempotent per link and
+     candle.
    - The runner gets the stored closes up to that candle, up to 5000 bars, and
      the link parameter overrides merged over the version defaults.
    - The last signal of the run is the target. Signal 1 keeps the link
@@ -51,10 +53,12 @@ or a broker.
      paper trading is long-only.
    - Orders are market orders through `place_order`, so they fill at the
      latest stored close and use the account fee rate. The order creator is
-     null because the order is automatic.
+     null because the order is automatic. Account risk limits in ADR 0019
+     apply to these orders too.
    - A sandbox failure stores the generic message
-     `The strategy sandbox failed.` and advances the candle. A cash or position
-     error stores the field message. Both are visible in `last_error`.
+     `The strategy sandbox failed.` and retries the bar. A cash, position or
+     risk limit error stores the field message and advances the bar. Both are
+     visible in `last_error`.
 
 5. **API.**
    - `GET/POST /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/`

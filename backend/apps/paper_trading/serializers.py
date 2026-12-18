@@ -55,6 +55,9 @@ class PaperAccountSerializer(serializers.ModelSerializer):
             "initial_cash",
             "cash",
             "fee_rate",
+            "max_order_value",
+            "max_position_value",
+            "daily_loss_limit",
             "is_active",
             "created_by_id",
             "created_at",
@@ -140,6 +143,36 @@ class PaperAccountCreateSerializer(serializers.Serializer):
     fee_rate = serializers.DecimalField(
         max_digits=10, decimal_places=8, required=False, default=Decimal("0.001")
     )
+    max_order_value = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_position_value = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    daily_loss_limit = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+
+
+class PaperAccountRiskLimitsSerializer(serializers.Serializer):
+    max_order_value = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_position_value = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    daily_loss_limit = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Provide at least one risk limit field.")
+        return attrs
+
+
+class PaperControlSerializer(serializers.Serializer):
+    auto_trading_paused = serializers.BooleanField()
 
 
 class PaperOrderCreateSerializer(serializers.Serializer):

@@ -26,10 +26,13 @@ import {
   createStrategyLink,
   deleteStrategyLink,
   getAccount,
+  getPaperControl,
   listAccounts,
   listOrders,
   listStrategyLinks,
   placeOrder,
+  setPaperControl,
+  updateAccountRiskLimits,
   updateStrategyLink,
 } from "./api";
 import type {
@@ -45,6 +48,12 @@ function amount(value: string | undefined | null): string {
   if (value === null || value === undefined) return "—";
   const number = Number(value);
   return Number.isFinite(number) ? number.toFixed(2) : value;
+}
+
+function inputAmount(value: string | null | undefined): string {
+  if (!value) return "";
+  const number = Number(value);
+  return Number.isFinite(number) ? String(number) : value;
 }
 
 function signalLabel(value: number | null): string {
@@ -76,6 +85,11 @@ export default function PaperPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+
+  const [controlPaused, setControlPaused] = useState(false);
+  const [maxOrderValue, setMaxOrderValue] = useState("");
+  const [maxPositionValue, setMaxPositionValue] = useState("");
+  const [dailyLossLimit, setDailyLossLimit] = useState("");
 
   const [accountName, setAccountName] = useState("Paper account");
   const [initialCash, setInitialCash] = useState("10000");
@@ -206,6 +220,31 @@ export default function PaperPage() {
   }, [user, workspaceId, strategyId]);
 
   useEffect(() => {
+    setControlPaused(false);
+    if (!user || !workspaceId) return;
+    let active = true;
+    getPaperControl(workspaceId)
+      .then((control) => {
+        if (active) setControlPaused(control.auto_trading_paused);
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId]);
+
+  useEffect(() => {
+    if (!account) return;
+    setMaxOrderValue(inputAmount(account.max_order_value));
+    setMaxPositionValue(inputAmount(account.max_position_value));
+    setDailyLossLimit(inputAmount(account.daily_loss_limit));
+    // Only reset the form when a different account is selected.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [account?.id]);
+
+  useEffect(() => {
     setAccount(null);
     setOrders([]);
     setLinks([]);
@@ -304,6 +343,40 @@ export default function PaperPage() {
     }
   }
 
+  async function handleSaveLimits(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!accountId) return;
+    setBusy("limits");
+    setActionError(null);
+    try {
+      await updateAccountRiskLimits(workspaceId, accountId, {
+        max_order_value: maxOrderValue.trim() || null,
+        max_position_value: maxPositionValue.trim() || null,
+        daily_loss_limit: dailyLossLimit.trim() || null,
+      });
+      await refreshAccountDetail(workspaceId, accountId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleToggleControl() {
+    if (!workspaceId) return;
+    setBusy("control");
+    setActionError(null);
+    try {
+      const control = await setPaperControl(workspaceId, !controlPaused);
+      setControlPaused(control.auto_trading_paused);
+      if (accountId) await refreshAccountDetail(workspaceId, accountId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function runLinkAction(key: string, action: () => Promise<unknown>) {
     if (!accountId) return;
     setBusy(key);
@@ -387,6 +460,27 @@ export default function PaperPage() {
               ) : null}
 
               <section className="card">
+                <h2>Automatic trading</h2>
+                <p className="muted">
+                  {controlPaused
+                    ? "Kill switch is on. All automatic strategy links in this workspace are paused."
+                    : "Kill switch is off. Automatic strategy links can place orders when candles arrive."}
+                </p>
+                <button
+                  type="button"
+                  className={controlPaused ? undefined : "secondary"}
+                  onClick={handleToggleControl}
+                  disabled={busy === "control"}
+                >
+                  {busy === "control"
+                    ? "Updating…"
+                    : controlPaused
+                      ? "Resume all automatic links"
+                      : "Pause all automatic links"}
+                </button>
+              </section>
+
+              <section className="card">
                 <h2>Accounts</h2>
                 {accounts.length === 0 ? (
                   <p className="muted">No paper accounts in this workspace yet.</p>
@@ -464,6 +558,46 @@ export default function PaperPage() {
                         <strong>{account.base_currency}</strong>
                       </div>
                     </div>
+
+                    <h3>Risk limits</h3>
+                    <form onSubmit={handleSaveLimits} className="row">
+                      <div className="field grow">
+                        <label htmlFor="limit-order">Max order value</label>
+                        <input
+                          id="limit-order"
+                          value={maxOrderValue}
+                          onChange={(event) => setMaxOrderValue(event.target.value)}
+                          placeholder="No limit"
+                        />
+                      </div>
+                      <div className="field grow">
+                        <label htmlFor="limit-position">Max position value per instrument</label>
+                        <input
+                          id="limit-position"
+                          value={maxPositionValue}
+                          onChange={(event) => setMaxPositionValue(event.target.value)}
+                          placeholder="No limit"
+                        />
+                      </div>
+                      <div className="field grow">
+                        <label htmlFor="limit-loss">Daily loss limit</label>
+                        <input
+                          id="limit-loss"
+                          value={dailyLossLimit}
+                          onChange={(event) => setDailyLossLimit(event.target.value)}
+                          placeholder="No limit"
+                        />
+                      </div>
+                      <div className="field">
+                        <button type="submit" disabled={busy === "limits"}>
+                          {busy === "limits" ? "Saving…" : "Save limits"}
+                        </button>
+                      </div>
+                    </form>
+                    <p className="muted">
+                      Leave a field empty for no limit. The daily loss limit is
+                      measured from UTC day-start equity and blocks new buys.
+                    </p>
 
                     <h3>Positions</h3>
                     {account.positions.length === 0 ? (
@@ -574,6 +708,11 @@ export default function PaperPage() {
                       An active link runs its strategy version when a new candle
                       arrives and places market orders in this account.
                     </p>
+                    {controlPaused ? (
+                      <p className="error" role="alert">
+                        Automatic trading is paused by the workspace kill switch.
+                      </p>
+                    ) : null}
                     {links.length === 0 ? (
                       <p className="muted">No strategy versions linked to this account.</p>
                     ) : (

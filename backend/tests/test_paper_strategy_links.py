@@ -286,21 +286,30 @@ class PaperStrategyLinkServiceTests(PaperStrategyLinkTestCase):
             0,
         )
 
-    def test_sandbox_failure_records_generic_error_and_advances_candle(self):
+    def test_sandbox_failure_retries_then_skips_after_max_attempts(self):
         link = self.make_link()
         add_candle(self.instrument, 105, hour=3)
         timestamp = START + timedelta(hours=3)
         runner = FakeStrategyRunner(error=StrategySandboxError("secret internals"))
 
+        for attempt in (1, 2):
+            processed = process_new_candles(
+                instrument=self.instrument, timeframe="1h", timestamps=[timestamp], runner=runner
+            )
+            self.assertEqual(processed, 1)
+            link.refresh_from_db()
+            self.assertEqual(link.last_error, "The strategy sandbox failed.")
+            self.assertEqual(link.last_candle_at, START + timedelta(hours=2))
+            self.assertEqual(link.retry_count, attempt)
+            self.assertEqual(PaperOrder.objects.count(), 0)
+
         processed = process_new_candles(
             instrument=self.instrument, timeframe="1h", timestamps=[timestamp], runner=runner
         )
-
         self.assertEqual(processed, 1)
         link.refresh_from_db()
-        self.assertEqual(link.last_error, "The strategy sandbox failed.")
         self.assertEqual(link.last_candle_at, timestamp)
-        self.assertEqual(PaperOrder.objects.count(), 0)
+        self.assertEqual(link.retry_count, 0)
         retry = process_new_candles(
             instrument=self.instrument, timeframe="1h", timestamps=[timestamp], runner=runner
         )

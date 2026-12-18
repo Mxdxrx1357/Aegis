@@ -8,7 +8,11 @@ from django.utils.dateparse import parse_datetime
 from apps.markets.models import Instrument
 
 from .models import PaperAccount
-from .services import process_new_candles, process_pending_orders
+from .services import (
+    catch_up_strategy_links,
+    process_new_candles,
+    process_pending_orders,
+)
 
 
 @shared_task
@@ -18,6 +22,12 @@ def process_paper_pending_orders() -> int:
     for account in PaperAccount.objects.filter(is_active=True):
         changed += process_pending_orders(account=account)
     return changed
+
+
+@shared_task
+def catch_up_paper_strategy_links() -> int:
+    """Catch up missed candles and retry failed bars for active links."""
+    return catch_up_strategy_links()
 
 
 @shared_task

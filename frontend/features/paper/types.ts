@@ -43,6 +43,9 @@ export type PaperAccount = {
   initial_cash: string;
   cash: string;
   fee_rate: string;
+  max_order_value: string | null;
+  max_position_value: string | null;
+  daily_loss_limit: string | null;
   is_active: boolean;
   created_by_id: string | null;
   created_at: string;
@@ -56,6 +59,11 @@ export type PaperAccountDetail = PaperAccount & {
   positions_value: string;
   equity: string;
   positions: PaperPosition[];
+};
+
+export type PaperTradingControl = {
+  auto_trading_paused: boolean;
+  paused_at: string | null;
 };
 
 export type PaperStrategyLink = {
