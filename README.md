@@ -7,6 +7,7 @@ shared market data, sandboxed strategy execution, historical backtesting and
 reliable paper trading inside workspace-scoped teams. It is not a single
 trading algorithm.
 
+![CI](https://github.com/Mxdxrx1357/Aegis/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5.2+-092E20?logo=django&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
@@ -310,6 +311,16 @@ bun run build
 Tests never run strategy code on the host. They use `FakeStrategyRunner` and
 saved Binance fixtures, so they make no network calls.
 
+GitHub Actions runs these checks on every push and pull request. The workflow
+is in `.github/workflows/ci.yml`. It has two jobs:
+
+- **Backend:** Django system check, missing migration check and the full test
+  suite on Python 3.12.
+- **Frontend:** `bun install --frozen-lockfile`, typecheck and production
+  build.
+
+The opt-in Docker test is skipped in CI.
+
 ## API overview
 
 Session-based REST endpoints under `/api/v1/`. Every endpoint except signup
@@ -463,8 +474,7 @@ Key decisions to read first:
 | 8 | Frontend dashboard and analytics | Done |
 
 Planned next steps: portfolio composition, a second market data provider,
-equity history charts for paper accounts, a CI pipeline, and operations UI for
-audit events.
+equity history charts for paper accounts, and operations UI for audit events.
 
 ## Safety and limitations
 
