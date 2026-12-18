@@ -7,7 +7,7 @@ shared market data, sandboxed strategy execution, historical backtesting and
 reliable paper trading inside workspace-scoped teams. It is not a single
 trading algorithm.
 
-![CI](https://github.com/Mxdxrx1357/Aegis/actions/workflows/ci.yml/badge.svg)
+[![CI](https://github.com/Mxdxrx1357/Aegis/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mxdxrx1357/Aegis/actions/workflows/ci.yml?query=branch%3Amain)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5.2+-092E20?logo=django&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
