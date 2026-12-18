@@ -55,6 +55,7 @@ class PaperAccountSerializer(serializers.ModelSerializer):
             "initial_cash",
             "cash",
             "fee_rate",
+            "slippage_bps",
             "max_order_value",
             "max_position_value",
             "daily_loss_limit",
@@ -142,6 +143,9 @@ class PaperAccountCreateSerializer(serializers.Serializer):
     base_currency = serializers.CharField(max_length=12, required=False, default="USD")
     fee_rate = serializers.DecimalField(
         max_digits=10, decimal_places=8, required=False, default=Decimal("0.001")
+    )
+    slippage_bps = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False, default=Decimal("0")
     )
     max_order_value = serializers.DecimalField(
         max_digits=28, decimal_places=10, required=False, allow_null=True

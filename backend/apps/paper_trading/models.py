@@ -8,7 +8,9 @@ Design notes
   v0.1; all amounts on an account are in its base currency.
 - Only long positions are supported. A sell cannot exceed the held quantity.
 - Orders fill against the latest stored candle close for the instrument
-  (ADR 0014).
+  (ADR 0014). Market fills include account slippage and fees.
+- ``PaperEquitySnapshot`` stores one equity row per account and UTC day for
+  history charts.
 """
 
 import uuid
@@ -53,6 +55,12 @@ class PaperAccount(models.Model):
         decimal_places=RATE_DECIMAL_PLACES,
         default="0.001",
         help_text="Fraction of traded notional charged as a fee, for example 0.001 = 0.1%.",
+    )
+    slippage_bps = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        default="0",
+        help_text="Slippage in basis points on market fills, against the trade direction.",
     )
     max_order_value = models.DecimalField(
         max_digits=PRICE_MAX_DIGITS,
@@ -110,6 +118,10 @@ class PaperAccount(models.Model):
                 name="paper_account_valid_fee_rate",
             ),
             models.CheckConstraint(
+                condition=Q(slippage_bps__gte=0) & Q(slippage_bps__lt=10000),
+                name="paper_account_valid_slippage_bps",
+            ),
+            models.CheckConstraint(
                 condition=Q(max_order_value__isnull=True) | Q(max_order_value__gt=0),
                 name="paper_account_positive_max_order_value",
             ),
@@ -136,6 +148,8 @@ class PaperAccount(models.Model):
             errors["cash"] = "Cash cannot be negative."
         if self.fee_rate is not None and not (0 <= self.fee_rate < 1):
             errors["fee_rate"] = "Fee rate must be at least 0 and less than 1."
+        if self.slippage_bps is not None and not (0 <= self.slippage_bps < 10000):
+            errors["slippage_bps"] = "Slippage must be at least 0 and less than 10000 basis points."
         for field in ("max_order_value", "max_position_value", "daily_loss_limit"):
             value = getattr(self, field, None)
             if value is not None and value <= 0:
@@ -384,6 +398,37 @@ class PaperTradingControl(models.Model):
 
     def __str__(self) -> str:
         return f"Paper control for {self.workspace_id}"
+
+
+class PaperEquitySnapshot(models.Model):
+    """One daily equity record for a paper account, used for history charts."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        PaperAccount,
+        on_delete=models.CASCADE,
+        related_name="equity_snapshots",
+    )
+    recorded_for = models.DateField(help_text="UTC calendar day of the snapshot.")
+    cash = models.DecimalField(max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES)
+    positions_value = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES
+    )
+    equity = models.DecimalField(max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["account", "recorded_for"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "recorded_for"],
+                name="paper_equity_snapshot_unique_account_date",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.account_id} {self.recorded_for}"
 
 
 class PaperFill(models.Model):

@@ -123,6 +123,7 @@ def simulate(
     target_position = 0
     trades: list[Trade] = []
     equity_curve: list[tuple[object, Decimal]] = []
+    bars_in_market = 0
 
     def execute(delta: Decimal, bar_price: Decimal, timestamp, *, fee_override=None):
         nonlocal cash, quantity
@@ -172,6 +173,8 @@ def simulate(
                     execute(delta, bar.open, bar.timestamp)
                 target_position = target
 
+        if quantity != 0:
+            bars_in_market += 1
         equity = cash + quantity * bar.close
         if equity <= 0:
             if quantity != 0:
@@ -204,12 +207,72 @@ def simulate(
         trade_count=len(trades),
         timeframe=timeframe,
     )
+    metrics.update(
+        _trade_metrics(
+            bars=bars,
+            trades=trades,
+            initial_capital=initial_capital,
+            bars_in_market=bars_in_market,
+        )
+    )
     return BacktestResult(
         final_equity=final_equity,
         equity_curve=equity_curve,
         trades=trades,
         metrics=metrics,
     )
+
+
+def _trade_metrics(
+    *,
+    bars: list,
+    trades: list[Trade],
+    initial_capital: Decimal,
+    bars_in_market: int,
+) -> dict:
+    """Return extra analysis metrics: buy-and-hold, win rate, exposure, turnover."""
+    first_close = bars[0].close
+    last_close = bars[-1].close
+    buy_and_hold = (
+        float(last_close / first_close - Decimal("1")) if first_close > 0 else None
+    )
+
+    position = Decimal("0")
+    average_cost = Decimal("0")
+    closed_results: list[Decimal] = []
+    turnover_notional = Decimal("0")
+    for trade in trades:
+        signed = trade.quantity if trade.side == "buy" else -trade.quantity
+        turnover_notional += abs(trade.quantity * trade.price)
+        if position == 0 or (position > 0) == (signed > 0):
+            new_position = position + signed
+            if new_position != 0:
+                average_cost = (position * average_cost + signed * trade.price) / new_position
+            else:
+                average_cost = Decimal("0")
+            position = new_position
+        else:
+            closed = min(abs(signed), abs(position))
+            direction = Decimal("1") if position > 0 else Decimal("-1")
+            closed_results.append((trade.price - average_cost) * closed * direction)
+            position += signed
+            if position == 0:
+                average_cost = Decimal("0")
+            elif (position > 0) != (signed > 0):
+                average_cost = trade.price
+
+    win_rate = None
+    if closed_results:
+        wins = sum(1 for value in closed_results if value > 0)
+        win_rate = wins / len(closed_results)
+    exposure = bars_in_market / len(bars) if bars else 0.0
+    turnover = float(turnover_notional / initial_capital) if initial_capital > 0 else 0.0
+    return {
+        "buy_and_hold_return": buy_and_hold,
+        "win_rate": win_rate,
+        "exposure": exposure,
+        "turnover": turnover,
+    }
 
 
 def _optional_metric(value: float) -> float | None:

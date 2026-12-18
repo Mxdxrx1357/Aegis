@@ -4,6 +4,7 @@ from .views import (
     PaperAccountDetailView,
     PaperAccountListCreateView,
     PaperControlView,
+    PaperEquityHistoryView,
     PaperOrderCancelView,
     PaperOrderListCreateView,
     PaperStrategyLinkDetailView,
@@ -16,6 +17,11 @@ urlpatterns = [
     path("control/", PaperControlView.as_view(), name="control"),
     path("accounts/", PaperAccountListCreateView.as_view(), name="account-list-create"),
     path("accounts/<uuid:account_id>/", PaperAccountDetailView.as_view(), name="account-detail"),
+    path(
+        "accounts/<uuid:account_id>/equity-history/",
+        PaperEquityHistoryView.as_view(),
+        name="account-equity-history",
+    ),
     path(
         "accounts/<uuid:account_id>/orders/",
         PaperOrderListCreateView.as_view(),

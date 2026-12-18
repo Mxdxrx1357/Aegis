@@ -546,12 +546,35 @@ export default function BacktestsPage() {
                           <span className="muted">Trades</span>
                           <strong>{selectedRun.metrics.number_of_trades ?? 0}</strong>
                         </div>
+                        <div className="metric">
+                          <span className="muted">Buy and hold</span>
+                          <strong>{percent(selectedRun.metrics.buy_and_hold_return)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Win rate</span>
+                          <strong>{percent(selectedRun.metrics.win_rate, 1)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Exposure</span>
+                          <strong>{percent(selectedRun.metrics.exposure)}</strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Turnover</span>
+                          <strong>{ratio(selectedRun.metrics.turnover)}x</strong>
+                        </div>
                       </div>
 
                       <h3>Equity curve</h3>
                       <EquityChart points={selectedRun.equity_curve} />
 
                       <h3>Trades</h3>
+                      <p>
+                        <a
+                          href={`/api/v1/workspaces/${selectedRun.workspace_id}/backtests/${selectedRun.id}/trades.csv/`}
+                        >
+                          Download trades CSV
+                        </a>
+                      </p>
                       {selectedRun.trades.length === 0 ? (
                         <p className="muted">No trades.</p>
                       ) : (

@@ -119,6 +119,7 @@ class PaperAccountListCreateView(APIView):
                 initial_cash=data["initial_cash"],
                 base_currency=data.get("base_currency", "USD"),
                 fee_rate=data["fee_rate"],
+                slippage_bps=data.get("slippage_bps", "0"),
                 max_order_value=data.get("max_order_value"),
                 max_position_value=data.get("max_position_value"),
                 daily_loss_limit=data.get("daily_loss_limit"),
@@ -158,6 +159,28 @@ class PaperAccountDetailView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(_account_detail_payload(account))
+
+
+class PaperEquityHistoryView(APIView):
+    """Return daily equity snapshots for one paper account, oldest first."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, account_id):
+        get_membership_or_404(request.user, workspace_id)
+        account = _get_account_or_404(workspace_id, account_id)
+        rows = account.equity_snapshots.order_by("recorded_for")[:365]
+        return Response(
+            [
+                {
+                    "recorded_for": row.recorded_for.isoformat(),
+                    "cash": _text(row.cash),
+                    "positions_value": _text(row.positions_value),
+                    "equity": _text(row.equity),
+                }
+                for row in rows
+            ]
+        )
 
 
 class PaperControlView(APIView):

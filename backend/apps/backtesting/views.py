@@ -6,7 +6,10 @@ A Celery task executes it. If the queue is unavailable, the run is stored as
 failed and the API returns 503.
 """
 
+import csv
+
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -112,8 +115,7 @@ class BacktestDetailView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    def get(self, request, workspace_id, run_id):
-        get_membership_or_404(request.user, workspace_id)
+    def _get_run_or_404(self, workspace_id, run_id) -> BacktestRun:
         run = (
             BacktestRun.objects.filter(workspace_id=workspace_id, pk=run_id)
             .select_related("strategy_version__strategy", "instrument")
@@ -121,4 +123,40 @@ class BacktestDetailView(APIView):
         )
         if run is None:
             raise NotFound("Backtest run not found.")
+        return run
+
+    def get(self, request, workspace_id, run_id):
+        get_membership_or_404(request.user, workspace_id)
+        run = self._get_run_or_404(workspace_id, run_id)
         return Response(BacktestRunDetailSerializer(run).data)
+
+
+class BacktestTradesExportView(APIView):
+    """Download the stored trades of one backtest run as CSV."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, run_id):
+        get_membership_or_404(request.user, workspace_id)
+        run = (
+            BacktestRun.objects.filter(workspace_id=workspace_id, pk=run_id).first()
+        )
+        if run is None:
+            raise NotFound("Backtest run not found.")
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = (
+            f'attachment; filename="backtest-{run.id}-trades.csv"'
+        )
+        writer = csv.writer(response)
+        writer.writerow(["timestamp", "side", "quantity", "price", "fee"])
+        for trade in run.trades or []:
+            writer.writerow(
+                [
+                    trade.get("timestamp", ""),
+                    trade.get("side", ""),
+                    trade.get("quantity", ""),
+                    trade.get("price", ""),
+                    trade.get("fee", ""),
+                ]
+            )
+        return response

@@ -21,6 +21,10 @@ export type BacktestMetrics = {
   sortino_ratio: number | null;
   calmar_ratio: number | null;
   number_of_trades: number;
+  buy_and_hold_return: number | null;
+  win_rate: number | null;
+  exposure: number;
+  turnover: number;
 };
 
 export type EquityPoint = {

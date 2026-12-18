@@ -32,6 +32,7 @@ from apps.workspaces.services import record_audit_event
 
 from .models import (
     PaperAccount,
+    PaperEquitySnapshot,
     PaperFill,
     PaperOrder,
     PaperStrategyLink,
@@ -106,6 +107,7 @@ def create_account(
     initial_cash: Decimal = Decimal("10000"),
     base_currency: str = "USD",
     fee_rate: Decimal = Decimal("0.001"),
+    slippage_bps: Decimal = Decimal("0"),
     max_order_value=None,
     max_position_value=None,
     daily_loss_limit=None,
@@ -119,10 +121,15 @@ def create_account(
         raise ValidationError({"name": "A paper account with this name already exists in this workspace."})
     initial_cash = Decimal(initial_cash)
     fee_rate = Decimal(fee_rate)
+    slippage_bps = Decimal(slippage_bps)
     if initial_cash <= 0:
         raise ValidationError({"initial_cash": "Initial cash must be greater than zero."})
     if not (Decimal("0") <= fee_rate < Decimal("1")):
         raise ValidationError({"fee_rate": "Fee rate must be at least 0 and less than 1."})
+    if not (Decimal("0") <= slippage_bps < Decimal("10000")):
+        raise ValidationError(
+            {"slippage_bps": "Slippage must be at least 0 and less than 10000 basis points."}
+        )
     base_currency = (base_currency or "USD").strip().upper()
     if not base_currency:
         raise ValidationError({"base_currency": "Base currency cannot be empty."})
@@ -141,6 +148,7 @@ def create_account(
             initial_cash=_money(initial_cash),
             cash=_money(initial_cash),
             fee_rate=fee_rate,
+            slippage_bps=slippage_bps,
             created_by=created_by,
             **limits,
         )
@@ -384,6 +392,40 @@ def _validate_order_inputs(
     return _quantity(quantity), (_money(limit_price) if limit_price is not None else None)
 
 
+def _slippage_price(account: PaperAccount, side: str, reference: Decimal) -> Decimal:
+    """Apply account slippage against the trade direction to a market price."""
+    slip = account.slippage_bps / Decimal("10000")
+    multiplier = Decimal("1") + slip if side == PaperOrder.Side.BUY else Decimal("1") - slip
+    return _money(reference * multiplier)
+
+
+def record_equity_snapshot(account: PaperAccount, *, at=None) -> PaperEquitySnapshot:
+    """Store or replace the equity snapshot for the UTC day of ``at``."""
+    now = at or timezone.now()
+    day = now.astimezone(dt_timezone.utc).date()
+    account = PaperAccount.objects.get(pk=account.pk)
+    snapshot = account_snapshot(account)
+    row, _created = PaperEquitySnapshot.objects.update_or_create(
+        account=account,
+        recorded_for=day,
+        defaults={
+            "cash": snapshot["cash"],
+            "positions_value": snapshot["positions_value"],
+            "equity": snapshot["equity"],
+        },
+    )
+    return row
+
+
+def record_all_equity_snapshots(*, at=None) -> int:
+    """Record today's equity snapshot for every active paper account."""
+    count = 0
+    for account in PaperAccount.objects.filter(is_active=True):
+        record_equity_snapshot(account, at=at)
+        count += 1
+    return count
+
+
 def _fill_order(order: PaperOrder, price: Decimal) -> PaperFill:
     """Fill ``order`` at ``price`` and update account cash. Call inside a transaction."""
     account = order.account
@@ -429,10 +471,11 @@ def place_order(
 ) -> PaperOrder:
     """Validate and place a paper order.
 
-    Market orders fill at the latest candle close. Limit orders fill at their
-    limit price when the market price crosses the limit, otherwise they stay
-    pending. Raises ``ValidationError`` with a field key on bad input or
-    insufficient cash/position; no order is stored in that case.
+    Market orders fill at the latest candle close adjusted for account
+    slippage. Limit orders fill at their limit price when the market price
+    crosses the limit, otherwise they stay pending. Raises
+    ``ValidationError`` with a field key on bad input or insufficient
+    cash/position; no order is stored in that case.
     """
     quantity, limit_price = _validate_order_inputs(
         account=account,
@@ -449,11 +492,10 @@ def place_order(
         raise ValidationError(
             {"instrument": "No market price is available for this instrument yet."}
         )
-    limit_check_price = (
-        limit_price
-        if order_type == PaperOrder.OrderType.LIMIT
-        else _money(market_price)
-    )
+    if order_type == PaperOrder.OrderType.LIMIT:
+        limit_check_price = limit_price
+    else:
+        limit_check_price = _slippage_price(account, side, market_price)
     _check_risk_limits(account, instrument, side, quantity, limit_check_price)
 
     failure: ValidationError | None = None
@@ -472,7 +514,7 @@ def place_order(
             created_by=created_by,
         )
         if order_type == PaperOrder.OrderType.MARKET:
-            _fill_order(order, _money(market_price))
+            _fill_order(order, limit_check_price)
             action = "paper_order.filled"
         else:
             crosses = (

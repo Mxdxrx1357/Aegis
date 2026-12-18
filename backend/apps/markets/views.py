@@ -8,6 +8,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .models import Candle, Instrument
+from .quality import check_candle_quality
 from .selectors import DEFAULT_CANDLE_LIMIT, MAX_CANDLE_LIMIT, get_candles, list_instruments
 from .serializers import CandleSerializer, InstrumentSerializer
 
@@ -114,3 +115,26 @@ class CandleListView(APIView):
         if limit < 1:
             raise DRFValidationError({"limit": "Limit must be at least 1."})
         return min(limit, MAX_CANDLE_LIMIT)
+
+
+class CandleQualityView(APIView):
+    """Return a read-only quality summary for one instrument and timeframe."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        try:
+            instrument = Instrument.objects.get(pk=pk)
+        except Instrument.DoesNotExist:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        timeframe = request.query_params.get("timeframe")
+        if not timeframe:
+            raise DRFValidationError({"timeframe": "This query parameter is required."})
+        if timeframe not in Candle.Timeframe.values:
+            raise DRFValidationError(
+                {
+                    "timeframe": "Unknown timeframe. Use one of: "
+                    f"{', '.join(Candle.Timeframe.values)}."
+                }
+            )
+        return Response(check_candle_quality(instrument, timeframe))

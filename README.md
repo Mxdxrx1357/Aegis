@@ -67,6 +67,8 @@ process. Aegis separates them:
 - Candles are unique on `(instrument, timeframe, timestamp)`.
 - Binance Spot adapter for public klines, tested against saved fixtures.
 - Scheduled Celery Beat sync for the latest `1h` and `1d` candles.
+- Candle quality checks: gaps, stale data and price jumps.
+- A public `/healthz/` endpoint for deployments.
 
 ### Quantitative research engine
 
@@ -92,7 +94,9 @@ process. Aegis separates them:
 - Target-position signals (-1 short, 0 flat, 1 long) execute at the next bar's
   open with fees and slippage.
 - Metrics: total and annualised return, volatility, max drawdown, Sharpe,
-  Sortino and Calmar. Stores the equity curve and trades.
+  Sortino, Calmar, buy-and-hold return, win rate, exposure and turnover.
+  Stores the equity curve and trades.
+- Trade list download as CSV.
 - Background execution through Celery. `POST .../backtests/` validates the
   request, stores a `pending` run and returns `202`; the worker stores the
   result. If the queue is down, the run is stored as failed and the API
@@ -101,6 +105,9 @@ process. Aegis separates them:
 ### Paper trading
 
 - Virtual accounts with market and limit orders, fills, positions and equity.
+- Fees and optional slippage on market fills, matching backtest costs more
+  closely. Limit orders fill at their limit price.
+- Daily equity snapshots for history charts and a history endpoint.
 - Three optional per-account risk limits: maximum order value, maximum
   position value per instrument and a daily loss limit from UTC day-start
   equity. A broken limit blocks new buys; sells still work to reduce risk.
@@ -210,6 +217,18 @@ bun run dev
 
 Open <http://127.0.0.1:3000>. Create an account, then create a workspace. The
 frontend forwards `/api/v1/*` to `http://127.0.0.1:8000`.
+
+To fill the dashboard with sample data in one step, run from `backend/`:
+
+```bash
+python manage.py seed_demo
+```
+
+The command is safe to run more than once. It creates the user
+`demo@aegis.test` with password `Vault-9-River-2026!`, a `Demo Desk`
+workspace, BTCUSDT and ETHUSDT candles, a `Momentum` strategy, a `Paper Desk`
+account with orders and a strategy link. Use `--email`, `--password` and
+`--workspace` to change the defaults.
 
 ### 3. Optional: PostgreSQL and Redis
 
@@ -345,6 +364,7 @@ Candle reads are rate limited per user.
 | GET | `/api/v1/instruments/` | List instruments. Filters: `market`, `exchange`, `search` |
 | GET | `/api/v1/instruments/{id}/` | One instrument |
 | GET | `/api/v1/instruments/{id}/candles/` | Candles. Query: `timeframe` (required), `start`, `end`, `limit` |
+| GET | `/api/v1/instruments/{id}/quality/` | Candle quality summary. Query: `timeframe` (required) |
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/` | List strategies |
 | POST | `/api/v1/workspaces/{workspace_id}/strategies/` | Create a strategy |
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/` | One strategy |
@@ -355,10 +375,12 @@ Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/` | List backtest runs |
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/` | Queue a backtest and return a pending run |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/` | One run with metrics, equity curve and trades |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/trades.csv/` | Download trades as CSV |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One account with positions |
 | PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | Set or clear risk limits |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/` | Daily equity snapshots, oldest first |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/control/` | Read the kill switch |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List orders with fills |
@@ -444,11 +466,16 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 - [Architecture](documentation/architecture.md)
 - [Database design](documentation/database.md)
 - [Development conventions](documentation/conventions.md)
-- [Architecture decision records](documentation/decisions/) — 20 ADRs covering
+- [Deployment guide](documentation/deployment.md)
+- [Architecture decision records](documentation/decisions/) — 24 ADRs covering
   tenancy, market data, sandbox isolation, backtesting, paper trading, risk
-  limits, kill switch and reliable automatic trading.
+  limits, kill switch, reliable automatic trading, CI, paper parity and data
+  quality checks.
 - [Frontend guide](frontend/README.md)
 - [Docker assets](infrastructure/docker/README.md)
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)
+- [License (MIT)](LICENSE)
 
 Key decisions to read first:
 
@@ -474,7 +501,8 @@ Key decisions to read first:
 | 8 | Frontend dashboard and analytics | Done |
 
 Planned next steps: portfolio composition, a second market data provider,
-equity history charts for paper accounts, and operations UI for audit events.
+equity history charts in the dashboard, short positions in paper accounts and
+an operations UI for audit events.
 
 ## Safety and limitations
 
@@ -483,12 +511,15 @@ equity history charts for paper accounts, and operations UI for audit events.
 - **Strategy code is isolated.** Untrusted Python runs only in the Docker
   sandbox. Without Docker, run and backtest requests fail with a clear error.
 - **Paper trading is long-only.** Market orders fill at the latest stored
-  close; limit orders fill through a per-minute task. Shorts are supported in
-  backtests, not in paper accounts.
+  close adjusted for account slippage; limit orders fill at their limit price
+  through a per-minute task. Shorts are supported in backtests, not in paper
+  accounts.
 - **Market data needs seeding.** New instruments need initial history from
   `ingest_from_adapter`. The scheduled sync keeps recent candles fresh and
   heals gaps within the lookback window.
 - **Local defaults are not production settings.** Set `DJANGO_SECRET_KEY`,
   `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS` and database credentials before
   any shared deployment.
-- **No license file is included yet.**
+## License
+
+Project Aegis is released under the [MIT License](LICENSE).

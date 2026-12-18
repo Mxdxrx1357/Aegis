@@ -12,6 +12,7 @@ from .services import (
     catch_up_strategy_links,
     process_new_candles,
     process_pending_orders,
+    record_all_equity_snapshots,
 )
 
 
@@ -28,6 +29,12 @@ def process_paper_pending_orders() -> int:
 def catch_up_paper_strategy_links() -> int:
     """Catch up missed candles and retry failed bars for active links."""
     return catch_up_strategy_links()
+
+
+@shared_task
+def record_paper_equity_snapshots() -> int:
+    """Record one daily equity row for every active paper account."""
+    return record_all_equity_snapshots()
 
 
 @shared_task
