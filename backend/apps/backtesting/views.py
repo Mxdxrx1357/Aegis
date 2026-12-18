@@ -1,8 +1,9 @@
 """Workspace-scoped API views for backtests.
 
 Non-members get 404. Viewers can read runs; owners, admins and members can
-submit a backtest. Sandbox failures return 502 with a generic message and the
-failed run is stored.
+submit a backtest. Submission validates the input and stores a pending run.
+A Celery task executes it. If the queue is unavailable, the run is stored as
+failed and the API returns 503.
 """
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -15,8 +16,6 @@ from rest_framework.views import APIView
 
 from apps.markets.models import Instrument
 from apps.strategies.models import Strategy, StrategyVersion
-from apps.strategies.runner import StrategyRunner
-from apps.strategies.sandbox import DockerSandboxRunner
 from apps.workspaces.access import get_membership_or_404, require_write_role
 
 from .models import BacktestRun
@@ -25,22 +24,14 @@ from .serializers import (
     BacktestRunDetailSerializer,
     BacktestRunListSerializer,
 )
-from .services import (
-    SANDBOX_FAILURE_MESSAGE,
-    BacktestExecutionError,
-    execute_backtest,
-)
+from .services import create_backtest_run
+from .tasks import BacktestQueueError, enqueue_backtest
 
 
 def _to_drf_error(exc: DjangoValidationError) -> DRFValidationError:
     if hasattr(exc, "message_dict"):
         return DRFValidationError(exc.message_dict)
     return DRFValidationError({"detail": exc.messages})
-
-
-def get_runner() -> StrategyRunner:
-    """Return the runner for backtest submission. Tests patch this function."""
-    return DockerSandboxRunner()
 
 
 class BacktestListCreateView(APIView):
@@ -85,7 +76,7 @@ class BacktestListCreateView(APIView):
             raise DRFValidationError({"instrument_id": "Instrument not found."})
 
         try:
-            run = execute_backtest(
+            run = create_backtest_run(
                 workspace=membership.workspace,
                 strategy_version=version,
                 instrument=instrument,
@@ -96,29 +87,23 @@ class BacktestListCreateView(APIView):
                 fee_rate=data["fee_rate"],
                 slippage_bps=data["slippage_bps"],
                 parameters=data.get("parameters") or {},
-                runner=get_runner(),
                 created_by=request.user,
-            )
-        except BacktestExecutionError as exc:
-            if exc.concurrency:
-                return Response(
-                    {"id": str(exc.run.id), "detail": str(exc)},
-                    status=status.HTTP_429_TOO_MANY_REQUESTS,
-                )
-            if exc.input_error:
-                return Response(
-                    {"id": str(exc.run.id), "detail": str(exc)},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            return Response(
-                {"id": str(exc.run.id), "detail": SANDBOX_FAILURE_MESSAGE},
-                status=status.HTTP_502_BAD_GATEWAY,
             )
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
 
+        try:
+            enqueue_backtest(run)
+        except BacktestQueueError as exc:
+            run.refresh_from_db()
+            return Response(
+                {"id": str(run.id), "detail": str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        run.refresh_from_db()
         return Response(
-            BacktestRunDetailSerializer(run).data, status=status.HTTP_201_CREATED
+            BacktestRunDetailSerializer(run).data, status=status.HTTP_202_ACCEPTED
         )
 
 

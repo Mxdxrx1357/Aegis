@@ -12,7 +12,11 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.backtesting.models import BacktestRun
-from apps.backtesting.services import BacktestExecutionError, execute_backtest
+from apps.backtesting.services import (
+    BacktestExecutionError,
+    execute_backtest,
+    execute_backtest_run,
+)
 from apps.markets.models import Candle, Instrument
 from apps.paper_trading.models import PaperOrder, PaperStrategyLink
 from apps.paper_trading.services import (
@@ -101,7 +105,7 @@ class SandboxConcurrencyServiceTests(TestCase):
         self.assertIn("Too many sandbox runs", response.data["detail"])
         self.assertEqual(fake.calls, [])
 
-    def test_backtest_api_returns_429_and_stores_failed_run(self):
+    def test_backtest_worker_stores_failed_run_when_workspace_is_full(self):
         self.fill_slot()
         instrument = Instrument.objects.create(
             symbol="BTCUSDT",
@@ -145,13 +149,13 @@ class SandboxConcurrencyServiceTests(TestCase):
             "slippage_bps": "0",
         }
 
-        with patch("apps.backtesting.views.get_runner", return_value=fake):
+        with patch("apps.backtesting.views.enqueue_backtest"):
             response = self.client.post(url, payload, format="json")
 
-        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
-        self.assertIn("Too many sandbox runs", response.data["detail"])
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(response.data["status"], "pending")
+        run = execute_backtest_run(response.data["id"], runner=fake)
         self.assertEqual(fake.calls, [])
-        run = BacktestRun.objects.get()
         self.assertEqual(run.status, BacktestRun.Status.FAILED)
         self.assertIn("Too many sandbox runs", run.error_message)
 

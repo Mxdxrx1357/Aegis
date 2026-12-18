@@ -117,6 +117,13 @@ export default function BacktestsPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
+  const selectedRunId = selectedRun?.id;
+  const selectedIsActive =
+    selectedRun?.status === "pending" || selectedRun?.status === "running";
+  const hasActiveRuns = runs.some(
+    (run) => run.status === "pending" || run.status === "running",
+  );
+
   useEffect(() => {
     if (!user) {
       setWorkspaces([]);
@@ -200,6 +207,32 @@ export default function BacktestsPage() {
       active = false;
     };
   }, [user, workspaceId, strategyId]);
+
+  useEffect(() => {
+    if (!user || !workspaceId || (!hasActiveRuns && !selectedIsActive)) return;
+    let active = true;
+    let timer: number | undefined;
+    async function poll() {
+      try {
+        const list = await listBacktests(workspaceId);
+        if (!active) return;
+        setRuns(list);
+        if (selectedRunId) {
+          const fresh = await getBacktest(workspaceId, selectedRunId);
+          if (active) setSelectedRun(fresh);
+        }
+      } catch (error) {
+        if (active) setLoadError(errorMessage(error));
+      } finally {
+        if (active) timer = window.setTimeout(poll, 2000);
+      }
+    }
+    timer = window.setTimeout(poll, 2000);
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [user, workspaceId, hasActiveRuns, selectedIsActive, selectedRunId]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -428,7 +461,7 @@ export default function BacktestsPage() {
                     </div>
                   </div>
                   <button type="submit" disabled={busy === "submit"}>
-                    {busy === "submit" ? "Running backtest…" : "Run backtest"}
+                    {busy === "submit" ? "Submitting backtest…" : "Run backtest"}
                   </button>
                 </form>
               </section>
@@ -465,7 +498,12 @@ export default function BacktestsPage() {
                     {selectedRun.strategy_name} v{selectedRun.version} on{" "}
                     {selectedRun.instrument_symbol}
                   </h2>
-                  {selectedRun.status === "failed" ? (
+                  {selectedRun.status === "pending" || selectedRun.status === "running" ? (
+                    <p className="muted">
+                      Backtest is {selectedRun.status === "pending" ? "queued" : "running"}…
+                      This page updates automatically.
+                    </p>
+                  ) : selectedRun.status === "failed" ? (
                     <p className="error" role="alert">
                       {selectedRun.error_message || "The backtest failed."}
                     </p>

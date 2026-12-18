@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (milestone 6).
+Accepted (milestone 6). Execution is amended by ADR 0018.
 
 ## Context
 
@@ -55,12 +55,11 @@ clients (ADR 0011).
    - `POST /api/v1/workspaces/{workspace_id}/backtests/` submits a backtest;
      `GET` lists runs; `GET .../backtests/{run_id}/` returns the full run.
    - Non-members get 404. Viewers read. Owners, admins and members submit.
-   - Submission runs synchronously in v0.1 through the strategy runner
-     (`DockerSandboxRunner` by default). A Celery task can call the same
-     service later; synchronous execution keeps the API simple until Docker
-     workers are deployed.
+   - ADR 0018 changed submission to a background Celery task. The API now
+     returns 202 with a pending run. The worker calls the same service and
+     stores the completed or failed result.
    - A range needs 2 to 5000 candles. Bad input returns 400 field errors.
-     Sandbox errors return 502 with a generic detail and the failed run id.
+     A failed sandbox run is stored with a generic error message.
    - Submissions are rate limited by the `backtest_submit` scope.
 
 ## Consequences

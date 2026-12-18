@@ -41,10 +41,10 @@ seccomp profile, pin the base image and cap concurrent runs per workspace.
      a workspace forever.
    - `run_strategy_version` takes a slot before it calls the runner. This
      covers the strategy run endpoint, backtests and automatic paper trading.
-   - A full workspace raises `StrategyConcurrencyError`. The strategy run and
-     backtest endpoints return 429 with a clear detail. A backtest stores a
-     failed run. A paper strategy link stores the error in `last_error` and
-     places no order.
+   - A full workspace raises `StrategyConcurrencyError`. The strategy run
+     endpoint returns 429 with a clear detail. A backtest task stores a failed
+     run. A paper strategy link stores the error in `last_error` and places no
+     order.
 
 ## Consequences
 

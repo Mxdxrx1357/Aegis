@@ -13,6 +13,10 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.backtesting.models import BacktestRun
+from apps.backtesting.services import (
+    QUEUE_FAILURE_MESSAGE,
+    execute_backtest_run,
+)
 from apps.markets.models import Candle, Instrument
 from apps.strategies.models import StrategyVersion
 from apps.strategies.runner import (
@@ -109,7 +113,8 @@ class BacktestingTestCase(TestCase):
 
     def submit(self, fake, payload=None, user=None):
         self.client.force_authenticate(user=user or self.member)
-        with patch("apps.backtesting.views.get_runner", return_value=fake):
+        with patch("apps.backtesting.views.enqueue_backtest") as enqueue:
+            enqueue.side_effect = lambda run: execute_backtest_run(run.id, runner=fake)
             return self.client.post(
                 self.list_url(),
                 payload if payload is not None else self.payload(),
@@ -119,8 +124,7 @@ class BacktestingTestCase(TestCase):
 
 class BacktestCreateApiTests(BacktestingTestCase):
     def test_requires_authentication(self):
-        fake = FakeStrategyRunner()
-        with patch("apps.backtesting.views.get_runner", return_value=fake):
+        with patch("apps.backtesting.views.enqueue_backtest"):
             response = self.client.post(self.list_url(), self.payload(), format="json")
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -146,7 +150,7 @@ class BacktestCreateApiTests(BacktestingTestCase):
 
         response = self.submit(fake, user=self.member)
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         self.assertEqual(response.data["status"], "completed")
         self.assertEqual(response.data["strategy_name"], "Momentum")
         self.assertEqual(response.data["version"], 1)
@@ -167,7 +171,7 @@ class BacktestCreateApiTests(BacktestingTestCase):
 
         response = self.submit(fake, user=self.member)
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         entry = AuditLog.objects.get(workspace=self.workspace, action="backtest.completed")
         self.assertEqual(entry.actor, self.member)
         self.assertEqual(entry.target_id, response.data["id"])
@@ -178,7 +182,7 @@ class BacktestCreateApiTests(BacktestingTestCase):
 
         response = self.submit(fake, payload=self.payload(parameters={"window": 10}))
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         self.assertEqual(fake.calls[0].parameters, {"window": 10})
         self.assertEqual(response.data["parameters"], {"window": 10})
 
@@ -187,29 +191,71 @@ class BacktestCreateApiTests(BacktestingTestCase):
 
         response = self.submit(fake)
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         self.assertEqual(response.data["trades"], [])
         self.assertEqual(response.data["metrics"]["total_return"], 0.0)
 
-    def test_sandbox_error_returns_generic_502_and_stores_failed_run(self):
+    def test_submission_returns_pending_run_before_worker(self):
+        fake = FakeStrategyRunner(signals=[1, 1, 1, 1])
+        self.client.force_authenticate(user=self.member)
+
+        with patch("apps.backtesting.views.enqueue_backtest") as enqueue:
+            response = self.client.post(
+                self.list_url(), self.payload(), format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(response.data["status"], "pending")
+        run = BacktestRun.objects.get()
+        enqueue.assert_called_once_with(run)
+        self.assertEqual(fake.calls, [])
+
+        finished = execute_backtest_run(run.id, runner=fake)
+
+        self.assertEqual(finished.status, BacktestRun.Status.COMPLETED)
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_queue_failure_returns_503_and_stores_failed_run(self):
+        self.client.force_authenticate(user=self.member)
+
+        with patch(
+            "apps.backtesting.tasks.run_backtest_task.delay",
+            side_effect=RuntimeError("broker down"),
+        ):
+            response = self.client.post(
+                self.list_url(), self.payload(), format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(response.data["detail"], QUEUE_FAILURE_MESSAGE)
+        run = BacktestRun.objects.get()
+        self.assertEqual(run.status, BacktestRun.Status.FAILED)
+        self.assertEqual(run.error_message, QUEUE_FAILURE_MESSAGE)
+        self.assertTrue(
+            AuditLog.objects.filter(workspace=self.workspace, action="backtest.failed").exists()
+        )
+
+    def test_sandbox_error_stores_generic_failed_run(self):
         fake = FakeStrategyRunner(error=StrategySandboxError("secret internals"))
 
         response = self.submit(fake)
 
-        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
-        self.assertEqual(response.data["detail"], "The strategy sandbox failed.")
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(response.data["status"], "failed")
+        self.assertEqual(response.data["error_message"], "The strategy sandbox failed.")
         run = BacktestRun.objects.get()
         self.assertEqual(run.status, BacktestRun.Status.FAILED)
         self.assertEqual(run.error_message, "The strategy sandbox failed.")
         self.assertNotIn("secret", str(response.data))
 
-    def test_runner_input_error_returns_400_and_stores_failed_run(self):
+    def test_runner_input_error_stores_failed_run(self):
         fake = FakeStrategyRunner(error=StrategyInputError("bad parameters"))
 
         response = self.submit(fake)
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("bad parameters", response.data["detail"])
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(response.data["status"], "failed")
+        self.assertIn("bad parameters", response.data["error_message"])
         run = BacktestRun.objects.get()
         self.assertEqual(run.status, BacktestRun.Status.FAILED)
 

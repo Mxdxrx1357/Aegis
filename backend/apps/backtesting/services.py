@@ -1,7 +1,8 @@
 """Backtest business rules.
 
-``execute_backtest`` loads candles, runs the strategy version through the
-runner, simulates fills and stores the result in one ``BacktestRun`` row.
+The API validates a request and stores a pending ``BacktestRun``. A Celery
+task then calls ``execute_backtest_run``, which loads candles, runs the
+strategy version through the runner, simulates fills and stores the result.
 """
 
 import logging
@@ -37,6 +38,8 @@ logger = logging.getLogger(__name__)
 MONEY_QUANT = Decimal("0.0000000001")
 QUANTITY_QUANT = Decimal("0.000000000001")
 SANDBOX_FAILURE_MESSAGE = "The strategy sandbox failed."
+QUEUE_FAILURE_MESSAGE = "Could not queue the backtest. Try again later."
+BACKTEST_FAILURE_MESSAGE = "The backtest failed."
 
 
 def _money(value: Decimal) -> str:
@@ -68,7 +71,7 @@ class BacktestExecutionError(RuntimeError):
         self.concurrency = concurrency
 
 
-def execute_backtest(
+def _validate_inputs(
     *,
     workspace: Workspace,
     strategy_version: StrategyVersion,
@@ -76,19 +79,11 @@ def execute_backtest(
     timeframe: str,
     start,
     end,
-    runner: StrategyRunner,
-    initial_capital: Decimal = Decimal("10000"),
-    fee_rate: Decimal = Decimal("0.001"),
-    slippage_bps: Decimal = Decimal("0"),
-    parameters: dict | None = None,
-    created_by=None,
-) -> BacktestRun:
-    """Run and store a backtest for one strategy version and instrument.
-
-    Validation errors raise ``ValidationError`` with a field name (or
-    ``detail`` for input errors). Sandbox and output failures are stored as a
-    failed run and raise ``StrategySandboxError`` / ``StrategyOutputError``.
-    """
+    initial_capital: Decimal,
+    fee_rate: Decimal,
+    slippage_bps: Decimal,
+    parameters,
+) -> dict:
     if strategy_version.strategy.workspace_id != workspace.id:
         raise ValidationError(
             {"strategy_version": "Strategy version must belong to this workspace."}
@@ -114,11 +109,33 @@ def execute_backtest(
     if not isinstance(parameters, dict):
         raise ValidationError({"parameters": "Parameters must be a JSON object."})
 
-    queryset = Candle.objects.filter(
+    total = Candle.objects.filter(
         instrument=instrument,
         timeframe=timeframe,
         timestamp__gte=start,
         timestamp__lte=end,
+    ).count()
+    if total < 2:
+        raise ValidationError(
+            {"candles": "At least two candles are needed for this instrument, timeframe and range."}
+        )
+    if total > MAX_BACKTEST_CANDLES:
+        raise ValidationError(
+            {
+                "candles": (
+                    f"The range has {total} candles. Limit it to {MAX_BACKTEST_CANDLES} candles."
+                )
+            }
+        )
+    return dict(parameters)
+
+
+def _load_candles(run: BacktestRun) -> list[Candle]:
+    queryset = Candle.objects.filter(
+        instrument=run.instrument,
+        timeframe=run.timeframe,
+        timestamp__gte=run.start,
+        timestamp__lte=run.end,
     ).order_by("timestamp")
     total = queryset.count()
     if total < 2:
@@ -133,9 +150,58 @@ def execute_backtest(
                 )
             }
         )
-    candles = list(queryset)
+    return list(queryset)
 
-    run = BacktestRun.objects.create(
+
+def _fail_run(run: BacktestRun, message: str) -> None:
+    updated = BacktestRun.objects.filter(
+        pk=run.pk, status__in=[BacktestRun.Status.PENDING, BacktestRun.Status.RUNNING]
+    ).update(
+        status=BacktestRun.Status.FAILED,
+        error_message=message,
+        updated_at=timezone.now(),
+    )
+    if not updated:
+        run.refresh_from_db()
+        return
+    run.status = BacktestRun.Status.FAILED
+    run.error_message = message
+    record_audit_event(
+        workspace=run.workspace,
+        action="backtest.failed",
+        actor=run.created_by,
+        target_type="backtest_run",
+        target_id=str(run.id),
+        metadata={"status": run.status},
+    )
+
+
+def fail_backtest_run(run: BacktestRun, message: str) -> None:
+    """Store a failed status for a pending or running backtest."""
+    _fail_run(run, message)
+
+
+def create_backtest_run(
+    *,
+    workspace: Workspace,
+    strategy_version: StrategyVersion,
+    instrument: Instrument,
+    timeframe: str,
+    start,
+    end,
+    initial_capital: Decimal = Decimal("10000"),
+    fee_rate: Decimal = Decimal("0.001"),
+    slippage_bps: Decimal = Decimal("0"),
+    parameters: dict | None = None,
+    created_by=None,
+    status: str = BacktestRun.Status.PENDING,
+) -> BacktestRun:
+    """Validate a backtest request and store a run in ``status``.
+
+    Bad input raises ``ValidationError`` with a field name. The run does not
+    execute strategy code; callers enqueue it or call ``execute_backtest``.
+    """
+    parameters = _validate_inputs(
         workspace=workspace,
         strategy_version=strategy_version,
         instrument=instrument,
@@ -145,98 +211,58 @@ def execute_backtest(
         initial_capital=initial_capital,
         fee_rate=fee_rate,
         slippage_bps=slippage_bps,
-        parameters=dict(parameters),
-        status=BacktestRun.Status.RUNNING,
+        parameters=parameters,
+    )
+    return BacktestRun.objects.create(
+        workspace=workspace,
+        strategy_version=strategy_version,
+        instrument=instrument,
+        timeframe=timeframe,
+        start=start,
+        end=end,
+        initial_capital=initial_capital,
+        fee_rate=fee_rate,
+        slippage_bps=slippage_bps,
+        parameters=parameters,
+        status=status,
         created_by=created_by,
     )
 
+
+def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
+    """Execute one running run using only its stored inputs."""
+    candles = _load_candles(run)
     prices = [float(candle.close) for candle in candles]
     try:
         run_result = run_strategy_version(
-            version=strategy_version,
+            version=run.strategy_version,
             prices=prices,
-            parameters=parameters,
+            parameters=run.parameters,
             runner=runner,
         )
     except StrategyInputError as exc:
-        BacktestRun.objects.filter(pk=run.pk).update(
-            status=BacktestRun.Status.FAILED,
-            error_message=str(exc),
-            updated_at=timezone.now(),
-        )
-        run.status = BacktestRun.Status.FAILED
-        run.error_message = str(exc)
-        record_audit_event(
-            workspace=workspace,
-            action="backtest.failed",
-            actor=created_by,
-            target_type="backtest_run",
-            target_id=str(run.id),
-            metadata={"status": run.status},
-        )
+        _fail_run(run, str(exc))
         raise BacktestExecutionError(run, str(exc), input_error=True) from exc
     except StrategyConcurrencyError as exc:
-        BacktestRun.objects.filter(pk=run.pk).update(
-            status=BacktestRun.Status.FAILED,
-            error_message=SANDBOX_CONCURRENCY_MESSAGE,
-            updated_at=timezone.now(),
-        )
-        run.status = BacktestRun.Status.FAILED
-        run.error_message = SANDBOX_CONCURRENCY_MESSAGE
-        record_audit_event(
-            workspace=workspace,
-            action="backtest.failed",
-            actor=created_by,
-            target_type="backtest_run",
-            target_id=str(run.id),
-            metadata={"status": run.status},
-        )
-        raise BacktestExecutionError(
-            run, SANDBOX_CONCURRENCY_MESSAGE, concurrency=True
-        ) from exc
+        _fail_run(run, SANDBOX_CONCURRENCY_MESSAGE)
+        raise BacktestExecutionError(run, SANDBOX_CONCURRENCY_MESSAGE, concurrency=True) from exc
     except (StrategySandboxError, StrategyOutputError) as exc:
-        logger.warning("Backtest failed for %s: %s", strategy_version, exc)
-        BacktestRun.objects.filter(pk=run.pk).update(
-            status=BacktestRun.Status.FAILED,
-            error_message=SANDBOX_FAILURE_MESSAGE,
-            updated_at=timezone.now(),
-        )
-        run.status = BacktestRun.Status.FAILED
-        run.error_message = SANDBOX_FAILURE_MESSAGE
-        record_audit_event(
-            workspace=workspace,
-            action="backtest.failed",
-            actor=created_by,
-            target_type="backtest_run",
-            target_id=str(run.id),
-            metadata={"status": run.status},
-        )
+        logger.warning("Backtest failed for %s: %s", run.strategy_version, exc)
+        _fail_run(run, SANDBOX_FAILURE_MESSAGE)
         raise BacktestExecutionError(run, SANDBOX_FAILURE_MESSAGE) from exc
 
     try:
         result = simulate(
             candles=candles,
             signals=run_result.signals,
-            initial_capital=initial_capital,
-            fee_rate=fee_rate,
-            slippage_bps=slippage_bps,
-            timeframe=timeframe,
+            initial_capital=run.initial_capital,
+            fee_rate=run.fee_rate,
+            slippage_bps=run.slippage_bps,
+            timeframe=run.timeframe,
         )
     except BacktestInputError as exc:
-        BacktestRun.objects.filter(pk=run.pk).update(
-            status=BacktestRun.Status.FAILED,
-            error_message=str(exc),
-            updated_at=timezone.now(),
-        )
-        record_audit_event(
-            workspace=workspace,
-            action="backtest.failed",
-            actor=created_by,
-            target_type="backtest_run",
-            target_id=str(run.id),
-            metadata={"status": BacktestRun.Status.FAILED},
-        )
-        raise ValidationError({"detail": str(exc)}) from exc
+        _fail_run(run, str(exc))
+        raise BacktestExecutionError(run, str(exc), input_error=True) from exc
 
     equity_curve = [
         {"timestamp": _serialise_timestamp(timestamp), "equity": _money(equity)}
@@ -268,11 +294,88 @@ def execute_backtest(
         ]
     )
     record_audit_event(
-        workspace=workspace,
+        workspace=run.workspace,
         action="backtest.completed",
-        actor=created_by,
+        actor=run.created_by,
         target_type="backtest_run",
         target_id=str(run.id),
         metadata={"status": run.status},
     )
     return run
+
+
+def execute_backtest(
+    *,
+    workspace: Workspace,
+    strategy_version: StrategyVersion,
+    instrument: Instrument,
+    timeframe: str,
+    start,
+    end,
+    runner: StrategyRunner,
+    initial_capital: Decimal = Decimal("10000"),
+    fee_rate: Decimal = Decimal("0.001"),
+    slippage_bps: Decimal = Decimal("0"),
+    parameters: dict | None = None,
+    created_by=None,
+    run: BacktestRun | None = None,
+) -> BacktestRun:
+    """Run and store a backtest for one strategy version and instrument.
+
+    If ``run`` is given, it must already be marked running. Otherwise the
+    inputs are validated and a running run is created. Expected failures are
+    stored on the run and raised as ``BacktestExecutionError``.
+    """
+    if run is None:
+        run = create_backtest_run(
+            workspace=workspace,
+            strategy_version=strategy_version,
+            instrument=instrument,
+            timeframe=timeframe,
+            start=start,
+            end=end,
+            initial_capital=initial_capital,
+            fee_rate=fee_rate,
+            slippage_bps=slippage_bps,
+            parameters=parameters,
+            created_by=created_by,
+            status=BacktestRun.Status.RUNNING,
+        )
+    return _execute_run(run, runner=runner)
+
+
+def execute_backtest_run(run_id, *, runner: StrategyRunner) -> BacktestRun | None:
+    """Claim one pending run and execute it. Safe to call more than once."""
+    run = (
+        BacktestRun.objects.select_related(
+            "workspace",
+            "strategy_version__strategy",
+            "instrument",
+            "created_by",
+        )
+        .filter(pk=run_id)
+        .first()
+    )
+    if run is None:
+        return None
+    if run.status != BacktestRun.Status.PENDING:
+        return run
+    claimed = BacktestRun.objects.filter(
+        pk=run.pk, status=BacktestRun.Status.PENDING
+    ).update(status=BacktestRun.Status.RUNNING, updated_at=timezone.now())
+    if not claimed:
+        run.refresh_from_db()
+        return run
+    run.status = BacktestRun.Status.RUNNING
+    try:
+        return _execute_run(run, runner=runner)
+    except BacktestExecutionError:
+        run.refresh_from_db()
+        return run
+    except ValidationError as exc:
+        _fail_run(run, "; ".join(exc.messages))
+        return run
+    except Exception:
+        logger.exception("Unexpected backtest failure for run %s", run_id)
+        _fail_run(run, BACKTEST_FAILURE_MESSAGE)
+        return run
