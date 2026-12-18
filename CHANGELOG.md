@@ -7,6 +7,13 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Real-time Binance kline stream worker (`run_realtime_paper_stream`) that
+  stores closed candles and triggers automatic paper strategy links.
+- Workspace alerts for strategy link failures and risk limit blocks, an audit
+  log API and an `/operations` dashboard page.
+- Full production Compose stack (`docker-compose.prod.yml`), worker image with
+  the Docker CLI, production env example and expanded deployment guide.
+- Password reset by email with single-use tokens and a `/reset-password` page.
 - Demo seeding command `python manage.py seed_demo` with a user, workspace,
   candles, strategy, paper account and strategy link.
 - GitHub Actions CI pipeline for backend checks and tests plus frontend

@@ -169,6 +169,7 @@ REST_FRAMEWORK = {
         "auth_login_ip": "10/min",
         "auth_login_email": "5/min",
         "auth_signup": "10/hour",
+        "auth_password_reset": "5/hour",
         "candle_read": "60/min",
         "backtest_submit": "60/hour",
     },
@@ -198,6 +199,29 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
+# --- Email and password reset ------------------------------------------------
+# Local development prints emails to the console. Production uses SMTP when
+# EMAIL_BACKEND is not set and DEBUG=false.
+
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend"
+    if DEBUG
+    else "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "Aegis <noreply@aegis.local>")
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://127.0.0.1:3000").rstrip("/")
+
 # --- Strategy sandbox ---------------------------------------------------------
 # Each workspace may have this many strategy sandbox runs at the same time.
 # A slot row expires after the TTL so a crashed worker does not block the
@@ -215,6 +239,21 @@ SANDBOX_SLOT_TTL_SECONDS = int(os.environ.get("SANDBOX_SLOT_TTL_SECONDS", "120")
 
 MARKET_DATA_SYNC_TIMEFRAMES = ["1h", "1d"]
 MARKET_DATA_SYNC_LOOKBACK = timedelta(days=2)
+
+# --- Real-time market stream ------------------------------------------------
+# The real-time paper stream worker subscribes to Binance kline websocket
+# streams for active strategy links. It refreshes subscriptions and reconnects
+# after errors. See ADR 0027.
+
+BINANCE_KLINE_STREAM_URL = os.environ.get(
+    "BINANCE_KLINE_STREAM_URL", "wss://stream.binance.com:9443"
+)
+REALTIME_STREAM_REFRESH_SECONDS = float(
+    os.environ.get("REALTIME_STREAM_REFRESH_SECONDS", "60")
+)
+REALTIME_STREAM_RECONNECT_SECONDS = float(
+    os.environ.get("REALTIME_STREAM_RECONNECT_SECONDS", "5")
+)
 
 # --- Logging ------------------------------------------------------------------
 # Plain text on standard output so host and container log collectors can read it.

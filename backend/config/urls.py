@@ -3,6 +3,12 @@
 from django.contrib import admin
 from django.urls import include, path
 
+from apps.workspaces.views import (
+    WorkspaceAlertListView,
+    WorkspaceAlertResolveView,
+    WorkspaceAuditListView,
+)
+
 from .views import healthz
 
 urlpatterns = [
@@ -10,6 +16,21 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/v1/auth/", include("apps.accounts.urls")),
     path("api/v1/workspaces/", include("apps.workspaces.urls")),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/audit/",
+        WorkspaceAuditListView.as_view(),
+        name="workspace-audit",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/alerts/",
+        WorkspaceAlertListView.as_view(),
+        name="workspace-alerts",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/alerts/<uuid:alert_id>/resolve/",
+        WorkspaceAlertResolveView.as_view(),
+        name="workspace-alert-resolve",
+    ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/strategies/",
         include("apps.strategies.urls"),

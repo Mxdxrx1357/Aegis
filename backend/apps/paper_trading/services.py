@@ -27,8 +27,8 @@ from apps.strategies.runner import (
     run_strategy_version,
     validate_parameters,
 )
-from apps.workspaces.models import Workspace
-from apps.workspaces.services import record_audit_event
+from apps.workspaces.models import Alert, Workspace
+from apps.workspaces.services import raise_alert, record_audit_event, resolve_alerts
 
 from .models import (
     PaperAccount,
@@ -537,6 +537,14 @@ def place_order(
                     order.save(update_fields=["status", "reject_reason", "updated_at"])
                     action = "paper_order.rejected"
                     failure = exc
+                    raise_alert(
+                        workspace=account.workspace,
+                        kind=Alert.Kind.RISK_LIMIT,
+                        summary="Paper order rejected.",
+                        detail=_first_error_message(exc),
+                        source_type="paper_order",
+                        source_id=str(order.id),
+                    )
         record_audit_event(
             workspace=account.workspace,
             action=action,
@@ -616,12 +624,21 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
             try:
                 _fill_order(locked_order, locked_order.limit_price)
             except ValidationError as exc:
+                rejection_message = _first_error_message(exc)
                 locked_order.status = PaperOrder.Status.REJECTED
-                locked_order.reject_reason = _first_error_message(exc)[:200]
+                locked_order.reject_reason = rejection_message[:200]
                 locked_order.save(
                     update_fields=["status", "reject_reason", "updated_at"]
                 )
                 action = "paper_order.rejected"
+                raise_alert(
+                    workspace=locked_account.workspace,
+                    kind=Alert.Kind.RISK_LIMIT,
+                    summary="Paper limit order rejected.",
+                    detail=rejection_message,
+                    source_type="paper_order",
+                    source_id=str(locked_order.id),
+                )
             record_audit_event(
                 workspace=locked_account.workspace,
                 action=action,
@@ -793,6 +810,34 @@ def _first_error_message(exc: ValidationError) -> str:
     return str(exc.messages[0]) if exc.messages else str(exc)
 
 
+def _alert_kind_for_message(message: str) -> str:
+    text = (message or "").lower()
+    if any(
+        token in text
+        for token in ("limit", "insufficient cash", "exceeds", "maximum")
+    ):
+        return Alert.Kind.RISK_LIMIT
+    return Alert.Kind.LINK_FAILURE
+
+
+def _raise_link_alert(link: PaperStrategyLink, message: str) -> None:
+    """Record an open alert for a link failure without breaking trading."""
+    try:
+        raise_alert(
+            workspace=link.account.workspace,
+            kind=_alert_kind_for_message(message),
+            summary=(message or "Strategy link failed.")[:200],
+            detail=(
+                f"Strategy link {link.pk} on {link.instrument_id} "
+                f"({link.timeframe}): {message}"
+            ),
+            source_type="paper_strategy_link",
+            source_id=str(link.pk),
+        )
+    except Exception:  # noqa: BLE001 - alert storage must not fail trading.
+        logger.exception("Could not record alert for paper strategy link %s", link.pk)
+
+
 def _finish_link_candle(
     link_id, candle_timestamp, *, signal=None, error=None, update_signal=False
 ) -> None:
@@ -811,6 +856,14 @@ def _finish_link_candle(
         if update_signal:
             fields["last_signal"] = signal
         PaperStrategyLink.objects.filter(pk=link_id).update(**fields)
+        if error:
+            _raise_link_alert(locked, error)
+        else:
+            resolve_alerts(
+                workspace=locked.account.workspace,
+                source_type="paper_strategy_link",
+                source_id=str(locked.pk),
+            )
 
 
 def _release_link_error(link_id, candle_timestamp, message: str, mode: str) -> None:
@@ -847,6 +900,7 @@ def _release_link_error(link_id, candle_timestamp, message: str, mode: str) -> N
             locked.retry_count = 0
             update_fields.append("last_candle_at")
         locked.save(update_fields=update_fields)
+        _raise_link_alert(locked, message)
 
 
 def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> bool:

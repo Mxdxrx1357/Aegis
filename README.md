@@ -56,10 +56,13 @@ process. Aegis separates them:
 ### Accounts, workspaces and audit
 
 - Email-based authentication with secure session cookies and rate limits.
+- Self-service password reset by email with single-use tokens.
 - Workspace tenancy with owner, admin, member and viewer roles.
 - Every workspace resource is filtered by the caller's workspace.
 - Append-only audit log for important events, such as `backtest.completed`
-  and `paper_order.filled`.
+  and `paper_order.filled`, shown on the `/operations` page.
+- Workspace alerts for strategy link failures and risk limit blocks, with a
+  resolve action and automatic resolution after the next successful link run.
 
 ### Market data
 
@@ -67,6 +70,8 @@ process. Aegis separates them:
 - Candles are unique on `(instrument, timeframe, timestamp)`.
 - Binance Spot adapter for public klines, tested against saved fixtures.
 - Scheduled Celery Beat sync for the latest `1h` and `1d` candles.
+- Real-time Binance kline websocket stream for closed candles used by active
+  paper links, with automatic reconnect and subscription refresh.
 - Candle quality checks: gaps, stale data and price jumps.
 - A public `/healthz/` endpoint for deployments.
 
@@ -116,9 +121,11 @@ process. Aegis separates them:
   that reduce or close a position still work.
 - Workspace kill switch that pauses all automatic strategy links at once. On
   resume, links start from the newest stored candle.
-- Automatic strategy links: when a new candle arrives (or catch-up finds
-  missed candles), the linked version runs in the sandbox and places a market
-  order.
+- Automatic strategy links: when a closed candle arrives from the real-time
+  Binance stream (or catch-up finds missed candles), the linked version runs
+  in the sandbox and places a market order.
+- Workspace alerts for link failures and risk limit blocks, resolved
+  automatically on the next successful run or manually on `/operations`.
 - Reliable processing: safe retries up to 3 attempts per bar, skipped input
   errors, retries for concurrency failures, stale-claim recovery and a
   per-minute catch-up task.
@@ -128,11 +135,13 @@ process. Aegis separates them:
 
 ### Dashboard
 
-- Next.js App Router dashboard with three pages:
+- Next.js App Router dashboard with these pages:
   - `/` — strategies, immutable versions and sandbox runs
   - `/backtests` — submit and inspect backtests, metrics, equity curve and trades
   - `/paper` — accounts, equity history chart, risk limits, kill switch,
     orders, fills and strategy links
+  - `/operations` — workspace alerts and recent audit events
+  - `/reset-password` — request a reset link and set a new password
 - The Next.js server proxies `/api/v1/*` to Django, so the session cookie works
   without CORS.
 
@@ -145,20 +154,23 @@ Next.js dashboard ──HTTP──► Django + DRF ──► PostgreSQL
                                 │
                                 ├──► Redis (broker)
                                 │
-                                └──► Celery worker + Beat
-                                        ├── market data sync
-                                        ├── backtest jobs
-                                        ├── paper order processing
-                                        └── strategy link catch-up
+                                ├──► Celery worker + Beat
+                                │       ├── market data sync
+                                │       ├── backtest jobs
+                                │       ├── paper order processing
+                                │       └── strategy link catch-up
+                                │
+                                └──► Real-time paper stream
+                                        └── closed Binance candles
                                                │
-                                               └──► Docker sandbox
-                                                    (untrusted strategy code)
+                                               └──► Celery task ──► Docker sandbox
+                                                                    (untrusted strategy code)
 ```
 
 | App | Responsibility |
 | --- | --- |
 | `accounts` | Custom user, authentication and sessions |
-| `workspaces` | Tenancy, membership, roles and audit log |
+| `workspaces` | Tenancy, membership, roles, audit log and alerts |
 | `markets` | Instruments, candles, adapters and ingestion |
 | `analytics` | Pure quantitative research library |
 | `strategies` | Strategy metadata, versions, runner and sandbox |
@@ -175,7 +187,7 @@ instead of writing to each other's models directly.
 | --- | --- |
 | Backend | Python 3.12+, Django, Django REST Framework |
 | Data | PostgreSQL (SQLite for local tests), Redis |
-| Workers | Celery, Celery Beat |
+| Workers | Celery, Celery Beat, real-time Binance stream |
 | Quant | NumPy, Pandas, SciPy |
 | Frontend | Next.js, React, TypeScript |
 | Sandbox | Docker with a pinned Python base image |
@@ -255,15 +267,22 @@ root:
 docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
 ```
 
-### 5. Optional: run Celery worker and Beat
+### 5. Optional: run Celery worker, Beat and the real-time stream
 
-Background backtests, automatic paper trading, catch-up and market data sync
-need Redis, a worker and Beat. From `backend/` with the virtualenv active:
+Background backtests, automatic paper trading, catch-up, market data sync and
+real-time candles need Redis, a worker, Beat and the stream worker. From
+`backend/` with the virtualenv active:
 
 ```bash
 celery -A config worker -l info      # Windows: add -P solo
 celery -A config beat -l info
+python manage.py run_realtime_paper_stream
 ```
+
+For a full production-style stack with PostgreSQL, Redis, worker, Beat,
+real-time stream and frontend, see
+[documentation/deployment.md](documentation/deployment.md) and
+`docker-compose.prod.yml`.
 
 ### 6. Optional: verify the sandbox end to end
 
@@ -293,13 +312,24 @@ development only.
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `aegis` / `aegis` | Database credentials. |
 | `POSTGRES_HOST` / `POSTGRES_PORT` | `127.0.0.1` / `5432` | Database address. |
 | `CELERY_BROKER_URL` | `redis://127.0.0.1:6379/0` | Celery broker. |
+| `BINANCE_KLINE_STREAM_URL` | `wss://stream.binance.com:9443` | Binance websocket base URL. |
+| `REALTIME_STREAM_REFRESH_SECONDS` | `60` | Seconds between stream subscription refreshes. |
+| `REALTIME_STREAM_RECONNECT_SECONDS` | `5` | Delay before reconnecting a failed stream. |
+| `FRONTEND_URL` | `http://127.0.0.1:3000` | Base URL used in password reset links. |
+| `EMAIL_BACKEND` | console in debug, SMTP in production | Django email backend. |
+| `EMAIL_HOST` / `EMAIL_PORT` | `localhost` / `587` | SMTP server. |
+| `EMAIL_USE_TLS` | `true` | Use TLS for SMTP. |
+| `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | empty | SMTP credentials. |
+| `DEFAULT_FROM_EMAIL` | `Aegis <noreply@aegis.local>` | Sender address of reset emails. |
+| `DOCKER_GID` | `999` | Docker socket group id for the Compose worker. |
 | `SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE` | `2` | Sandbox runs per workspace at once. |
 | `SANDBOX_SLOT_TTL_SECONDS` | `120` | Seconds before a sandbox slot expires. |
 | `AEGIS_API_URL` | `http://127.0.0.1:8000` | Backend address for the Next.js proxy. |
 | `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
 
 Market data sync timeframes (`1h`, `1d`) and lookback (`2 days`) are in
-`backend/config/settings.py`.
+`backend/config/settings.py`. See `.env.production.example` for the Compose
+stack.
 
 ## Testing
 
@@ -356,6 +386,12 @@ The tests cover signup, workspace and strategy creation, the paper page with
 its kill switch, equity chart and order form, and viewing a completed
 backtest. See ADR 0026.
 
+Focused tests for the newer features:
+
+```bash
+python manage.py test tests.test_realtime tests.test_operations_api tests.test_password_reset
+```
+
 Tests never run strategy code on the host. They use `FakeStrategyRunner` and
 saved Binance fixtures, so they make no network calls.
 
@@ -378,8 +414,8 @@ and login requires an authenticated session. Workspace-scoped endpoints return
 404 when the caller is not a member. Viewers can read only; owners, admins and
 members can write.
 
-Login is rate limited per IP and per email. Signup is rate limited per IP.
-Candle reads are rate limited per user.
+Login is rate limited per IP and per email. Signup and password reset are
+rate limited per IP. Candle reads are rate limited per user.
 
 <details>
 <summary><strong>Full endpoint list</strong></summary>
@@ -390,8 +426,13 @@ Candle reads are rate limited per user.
 | POST | `/api/v1/auth/login/` | Start a session with email and password |
 | POST | `/api/v1/auth/logout/` | End the session |
 | GET | `/api/v1/auth/me/` | Current user |
+| POST | `/api/v1/auth/password-reset/` | Email a password reset link |
+| POST | `/api/v1/auth/password-reset/confirm/` | Set a new password from a reset link |
 | GET | `/api/v1/workspaces/` | Workspaces of the current user |
 | POST | `/api/v1/workspaces/` | Create a workspace (caller becomes owner) |
+| GET | `/api/v1/workspaces/{workspace_id}/audit/` | Workspace audit events. Query: `action`, `limit` |
+| GET | `/api/v1/workspaces/{workspace_id}/alerts/` | Workspace alerts. Query: `status` (`open`, `resolved`, `all`) |
+| POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/resolve/` | Resolve one alert |
 | GET | `/api/v1/instruments/` | List instruments. Filters: `market`, `exchange`, `search` |
 | GET | `/api/v1/instruments/{id}/` | One instrument |
 | GET | `/api/v1/instruments/{id}/candles/` | Candles. Query: `timeframe` (required), `start`, `end`, `limit` |
@@ -477,19 +518,20 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 │   │   ├── analytics/       Pure quantitative research library
 │   │   ├── strategies/      Versions, runner and Docker sandbox
 │   │   ├── backtesting/     Engine, metrics, API and Celery tasks
-│   │   └── paper_trading/   Accounts, orders, risk limits, links and tasks
+│   │   └── paper_trading/   Accounts, orders, risk limits, links, stream and tasks
 │   ├── tests/               Backend test suite and fixtures
 │   └── manage.py
 ├── frontend/
-│   ├── app/                 Routes: /, /backtests, /paper
+│   ├── app/                 Routes: /, /backtests, /paper, /operations, /reset-password
 │   ├── components/          Shared UI
 │   ├── features/            Feature modules and API clients
 │   ├── hooks/               Shared React hooks
 │   └── lib/                 Utilities
-├── infrastructure/docker/   Sandbox image, seccomp profile and harness
-├── documentation/           Architecture, database, conventions and ADRs
+├── infrastructure/docker/   Sandbox, backend, worker and frontend images
+├── documentation/           Architecture, database, conventions, deployment and ADRs
 ├── scripts/                 Verification scripts
-└── docker-compose.yml       Local PostgreSQL and Redis
+├── docker-compose.yml       Local PostgreSQL and Redis
+└── docker-compose.prod.yml  Full production-style Compose stack
 ```
 
 ## Documentation
@@ -498,10 +540,11 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 - [Database design](documentation/database.md)
 - [Development conventions](documentation/conventions.md)
 - [Deployment guide](documentation/deployment.md)
-- [Architecture decision records](documentation/decisions/) — 26 ADRs covering
+- [Architecture decision records](documentation/decisions/) — 29 ADRs covering
   tenancy, market data, sandbox isolation, backtesting, paper trading, risk
   limits, kill switch, reliable automatic trading, CI, paper parity, data
-  quality checks, short positions and browser tests.
+  quality checks, short positions, browser tests, real-time streaming,
+  operations alerts and production deployment.
 - [Frontend guide](frontend/README.md)
 - [Docker assets](infrastructure/docker/README.md)
 - [Contributing](CONTRIBUTING.md)
@@ -519,6 +562,9 @@ Key decisions to read first:
 | [0020](documentation/decisions/0020-reliable-automatic-paper-trading.md) | Reliable automatic paper trading |
 | [0025](documentation/decisions/0025-paper-short-positions.md) | Short positions in paper trading |
 | [0026](documentation/decisions/0026-browser-tests-and-paper-ui.md) | Browser tests and paper UI updates |
+| [0027](documentation/decisions/0027-real-time-paper-stream.md) | Real-time Binance stream for automatic paper trading |
+| [0028](documentation/decisions/0028-operations-alerts-and-audit-api.md) | Operations alerts and audit log API |
+| [0029](documentation/decisions/0029-production-stack-and-password-reset.md) | Production Compose stack and password reset |
 
 ## Roadmap
 
@@ -534,7 +580,8 @@ Key decisions to read first:
 | 8 | Frontend dashboard and analytics | Done |
 
 Planned next steps: portfolio composition, a second market data provider,
-an operations UI for audit events and alerts on risk limit or link failures.
+email or chat notifications for alerts, and account features such as email
+verification and two-factor login.
 
 ## Safety and limitations
 
@@ -546,7 +593,8 @@ an operations UI for audit events and alerts on risk limit or link failures.
   stored close adjusted for account slippage; limit orders fill at their limit
   price through a per-minute task. Long and short positions are supported
   without margin or borrow fees. Automatic links follow 1 (long), 0 (flat)
-  and -1 (short) targets.
+  and -1 (short) targets. Real-time automatic trading means paper orders on
+  closed Binance candles, not orders on a real exchange.
 - **Market data needs seeding.** New instruments need initial history from
   `ingest_from_adapter`. The scheduled sync keeps recent candles fresh and
   heals gaps within the lookback window.

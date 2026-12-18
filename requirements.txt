@@ -9,6 +9,7 @@ psycopg[binary]>=3.2
 # Async workloads (Celery broker: Redis)
 celery>=5.4
 redis>=5.0
+websockets>=15,<17
 
 # Quantitative engine
 numpy>=1.26

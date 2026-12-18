@@ -34,6 +34,24 @@ export function logout(): Promise<void> {
   return apiFetch<void>("/auth/logout/", { method: "POST" });
 }
 
+export function requestPasswordReset(email: string): Promise<{ detail: string }> {
+  return apiFetch<{ detail: string }>("/auth/password-reset/", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function confirmPasswordReset(
+  uid: string,
+  token: string,
+  newPassword: string,
+): Promise<{ detail: string }> {
+  return apiFetch<{ detail: string }>("/auth/password-reset/confirm/", {
+    method: "POST",
+    body: JSON.stringify({ uid, token, new_password: newPassword }),
+  });
+}
+
 export function listWorkspaces(): Promise<Workspace[]> {
   return apiFetch<Workspace[]>("/workspaces/");
 }

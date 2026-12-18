@@ -13,6 +13,7 @@ COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
 COPY backend /app/backend
+COPY infrastructure/docker/sandbox/seccomp.json /app/infrastructure/docker/sandbox/seccomp.json
 WORKDIR /app/backend
 
 RUN addgroup --system aegis && adduser --system --ingroup aegis aegis \

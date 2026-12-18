@@ -1,0 +1,21 @@
+# Keep Docker build contexts small and avoid copying host artifacts.
+.git
+.github
+.venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.env
+.env.*
+!.env.example
+!.env.production.example
+backend/db.sqlite3
+backend/staticfiles
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/playwright-report
+frontend/test-results
+frontend/blob-report
+documentation
+scripts

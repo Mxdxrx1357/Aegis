@@ -527,7 +527,7 @@ export default function PaperPage() {
                 <p className="muted">
                   {controlPaused
                     ? "Kill switch is on. All automatic strategy links in this workspace are paused."
-                    : "Kill switch is off. Automatic strategy links can place orders when candles arrive."}
+                    : "Kill switch is off. Automatic strategy links can place orders when closed candles arrive from the real-time stream or catch-up."}
                 </p>
                 <button
                   type="button"
@@ -786,10 +786,11 @@ export default function PaperPage() {
                   <section className="card">
                     <h2>Strategy links</h2>
                     <p className="muted">
-                      An active link runs its strategy version when a new candle
-                      arrives and places market orders in this account. A signal
-                      of 1 targets a long position, 0 targets flat and -1 targets
-                      a short position of the link quantity.
+                      An active link runs its strategy version when a closed
+                      candle arrives from the real-time Binance stream (or
+                      catch-up) and places market orders in this account. A
+                      signal of 1 targets a long position, 0 targets flat and -1
+                      targets a short position of the link quantity.
                     </p>
                     {controlPaused ? (
                       <p className="error" role="alert">

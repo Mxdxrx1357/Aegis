@@ -138,5 +138,6 @@ Non-negotiable:
 | 4 | Market instruments and data ingestion | Done |
 | 5 | Mathematical strategy engine | Done (analytics library, strategy models, API, runner, run endpoint and sandbox image/harness) |
 | 6 | Backtesting framework | Done (simulation engine, costs, metrics, API and dashboard page) |
-| 7 | Paper trading engine | Done (accounts, orders, fills, positions, API and dashboard page) |
-| 8 | Frontend dashboard and analytics | Done (strategies, backtests and paper trading pages) |
+| 7 | Paper trading engine | Done (accounts, orders, fills, positions, risk limits, automatic links and real-time stream) |
+| 8 | Frontend dashboard and analytics | Done (strategies, backtests, paper trading and operations pages) |
+| 9 | Production stack and operations | Done (production Compose, alerts, audit API and password reset) |

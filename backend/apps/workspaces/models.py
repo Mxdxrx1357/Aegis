@@ -158,3 +158,50 @@ class AuditLog(models.Model):
 
     def __str__(self) -> str:
         return f"{self.action} in {self.workspace}"
+
+
+class Alert(models.Model):
+    """A workspace operations alert, for example a link failure or risk block."""
+
+    class Kind(models.TextChoices):
+        RISK_LIMIT = "risk_limit", "Risk limit"
+        LINK_FAILURE = "link_failure", "Strategy link failure"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="alerts",
+    )
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    summary = models.CharField(max_length=200)
+    detail = models.TextField(blank=True)
+    source_type = models.CharField(max_length=60, blank=True)
+    source_id = models.CharField(max_length=64, blank=True)
+    is_resolved = models.BooleanField(default=False, db_index=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(kind__in=["risk_limit", "link_failure"]),
+                name="alert_valid_kind",
+            ),
+            models.UniqueConstraint(
+                fields=["workspace", "kind", "source_type", "source_id"],
+                condition=Q(is_resolved=False),
+                name="alert_unique_open_source",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["workspace", "is_resolved", "-created_at"],
+                name="alert_workspace_open_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind}: {self.summary}"

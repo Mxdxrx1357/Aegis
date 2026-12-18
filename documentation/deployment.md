@@ -1,119 +1,185 @@
 # Project Aegis — Deployment Guide
 
-This guide shows one simple way to deploy Aegis. It uses Docker images for the
-web app, the Celery worker and Beat, PostgreSQL and Redis. You can also run
-the processes with a process manager and a reverse proxy.
+This guide deploys the full Aegis stack with Docker Compose: PostgreSQL,
+Redis, Django (Gunicorn), Celery worker, Celery Beat, the real-time paper
+stream worker and the Next.js dashboard. Put HTTPS in front of the frontend.
 
-## 1. Prepare the environment
+## 1. Requirements
 
-Copy `.env.example` to `.env` and set real values:
+- A Linux host with Docker Engine and the Docker Compose plugin.
+- A public domain name, for example `trade.example.com`.
+- An SMTP mailbox for password reset emails.
+- A reverse proxy or load balancer for HTTPS (Caddy, Nginx or a cloud
+  service).
+- About 1 GB of free disk for images and the sandbox image.
 
-- `DJANGO_SECRET_KEY`: a long random string.
-- `DJANGO_DEBUG=false`.
-- `DJANGO_ALLOWED_HOSTS`: your public host names, comma-separated.
-- `DJANGO_CSRF_TRUSTED_ORIGINS`: your public frontend URLs with `https://`.
-- `POSTGRES_*`: database connection settings.
-- `CELERY_BROKER_URL`: your Redis URL.
-- `AEGIS_API_URL`: the internal address where the Next.js server reaches the
-  Django backend, for example `http://backend:8000`.
+On the host, check the Docker socket group id. You need it for the worker:
 
-Never commit `.env`. Keep it out of logs and error pages.
+```bash
+stat -c '%g' /var/run/docker.sock
+```
 
-## 2. Build the images
+## 2. Prepare the environment
 
 From the repository root:
 
 ```bash
-docker build -f infrastructure/docker/backend.Dockerfile -t aegis-backend .
-docker build -f infrastructure/docker/frontend.Dockerfile -t aegis-frontend .
+cp .env.production.example .env
+```
+
+Edit `.env` and set at least:
+
+- `DJANGO_SECRET_KEY`: a long random string.
+- `DJANGO_DEBUG=false`.
+- `DJANGO_ALLOWED_HOSTS=trade.example.com`.
+- `DJANGO_CSRF_TRUSTED_ORIGINS=https://trade.example.com`.
+- `POSTGRES_PASSWORD`: a strong database password.
+- `FRONTEND_URL=https://trade.example.com`.
+- `DEFAULT_FROM_EMAIL`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`,
+  `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` for your SMTP server.
+- `DOCKER_GID`: the group id from step 1 (Linux hosts).
+- `REALTIME_STREAM_REFRESH_SECONDS` and `REALTIME_STREAM_RECONNECT_SECONDS`
+  if you want different stream refresh values. Defaults are 60 and 5 seconds.
+
+`POSTGRES_HOST`, `POSTGRES_PORT`, `CELERY_BROKER_URL` and `AEGIS_API_URL` are
+set by `docker-compose.prod.yml` to internal service names. Never commit
+`.env`.
+
+## 3. Build the images
+
+Build the strategy sandbox image on the host Docker daemon first. The worker
+starts sandbox containers on that daemon:
+
+```bash
 docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
+docker compose -f docker-compose.prod.yml build
 ```
 
-The API image does not contain the Docker CLI. Strategy runs need a sandbox
-runner. For production, run sandbox runs on a worker host that has Docker and
-mount the Docker socket into a dedicated worker container, or keep strategy
-runs on the same host as a separate worker service. Do not mount the Docker
-socket into the public web container.
+`docker-compose.prod.yml` builds three images:
 
-## 3. Run the database migrations
+- `aegis-backend`: Django API and management commands.
+- `aegis-worker`: Celery worker with the Docker CLI for the sandbox.
+- `aegis-frontend`: Next.js dashboard with the internal API URL baked in.
+
+## 4. Start the stack
 
 ```bash
-docker run --rm --env-file .env aegis-backend python manage.py migrate
+docker compose -f docker-compose.prod.yml up -d
 ```
 
-## 4. Start the services
+The stack starts these services:
 
-Example with Docker Compose (add these services next to PostgreSQL and Redis):
+| Service | Job |
+| --- | --- |
+| `postgres` | PostgreSQL 16 with a persistent volume |
+| `redis` | Redis 7 broker with a persistent volume |
+| `migrate` | Runs `python manage.py migrate --noinput` once, then exits |
+| `backend` | Gunicorn on port 8000 (internal only) |
+| `worker` | Celery worker with Docker socket for sandbox runs |
+| `beat` | Celery Beat schedules |
+| `realtime` | Binance kline stream for automatic paper trading |
+| `frontend` | Next.js on `127.0.0.1:3000` |
 
-```yaml
-services:
-  backend:
-    image: aegis-backend
-    env_file: .env
-    command: gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3
-    ports: ["127.0.0.1:8000:8000"]
-    depends_on: [postgres, redis]
-
-  worker:
-    image: aegis-backend
-    env_file: .env
-    command: celery -A config worker -l info
-    depends_on: [postgres, redis]
-
-  beat:
-    image: aegis-backend
-    env_file: .env
-    command: celery -A config beat -l info
-    depends_on: [postgres, redis]
-
-  frontend:
-    image: aegis-frontend
-    environment:
-      AEGIS_API_URL: http://backend:8000
-    ports: ["127.0.0.1:3000:3000"]
-    depends_on: [backend]
-```
-
-Put HTTPS in front of the frontend with a reverse proxy such as Caddy or
-Nginx. The Django session cookie is `Secure` when `DJANGO_DEBUG=false`, so
-use HTTPS for every public URL.
-
-## 5. Health check
-
-`GET /healthz/` returns JSON with status `ok` when the database answers. Use
-it for load balancer and container checks. It needs no login.
+The backend health check calls `/healthz/` with `X-Forwarded-Proto: https`
+because production enables HTTPS redirects. Check it from the host:
 
 ```bash
-curl -fsS http://127.0.0.1:8000/healthz/
+curl -fsS -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/healthz/
 ```
 
-## 6. Logging
+Or through your HTTPS reverse proxy after step 5.
 
-The backend logs plain text to standard output. Collect it with your host or
-container logging system. Do not log request bodies, passwords or secret
-settings.
+## 5. HTTPS reverse proxy
 
-## 7. Background jobs
+Point your domain at the host and proxy HTTPS traffic to the frontend on
+`127.0.0.1:3000`. Example Caddyfile:
+
+```caddyfile
+trade.example.com {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+Caddy obtains and renews TLS certificates automatically. Nginx or a cloud load
+balancer work the same way.
+
+The Django session cookie is `Secure` when `DJANGO_DEBUG=false`. Use HTTPS for
+every public URL. If the proxy terminates TLS, forward the original scheme so
+Django sees HTTPS. The frontend server sends API requests to Django on the
+internal network, so it does not need a second public backend host.
+
+## 6. Sandbox and strategy execution
+
+The `worker` service mounts `/var/run/docker.sock`. It needs the socket to run
+untrusted strategy code in the sandbox image. Do not mount the Docker socket
+into the public `backend` or `frontend` containers.
+
+- Backtests and automatic paper strategy links run on the worker.
+- The synchronous "Run version" endpoint (`POST .../run/`) runs in the web
+  container, which has no Docker CLI. It needs a sandbox runner. Use backtests
+  and paper links on the Compose stack, or keep that endpoint on a host with
+  Docker access.
+- If the worker cannot reach Docker, link failures create `link_failure`
+  alerts on the Operations page.
+
+The sandbox image is read from the host daemon. Rebuild it on the host after
+changing files in `infrastructure/docker/sandbox/`.
+
+## 7. Background jobs and real-time trading
 
 Celery Beat schedules:
 
-- Binance candle sync every 15 minutes.
+- Binance candle sync (`1h`, `1d`) every 15 minutes as a backfill and gap
+  healer.
 - Pending paper limit order processing every minute.
 - Automatic strategy link catch-up every minute.
+- Daily equity snapshots.
 
-Run one Beat process only. You can run several workers.
+The `realtime` service runs `python manage.py run_realtime_paper_stream`. It
+subscribes to Binance kline streams for active paper links, stores closed
+candles and queues the paper task immediately. The Celery worker then runs
+the strategy in the sandbox and places the paper order.
 
-## 8. Backups
+Run one Beat process only. You can run more than one Celery worker. If the
+`realtime` service stops, Beat catch-up and the scheduled sync still recover
+stored candles.
 
-Back up PostgreSQL on a schedule. Keep the Redis data only as a queue; do not
-rely on it for history. Stored market data and audit events live in PostgreSQL.
+## 8. Logging and monitoring
 
-## 9. Optional seed data
+All services log plain text to standard output. Use `docker compose -f
+docker-compose.prod.yml logs -f --tail=100` or your host log collector. Do not
+log request bodies, passwords or secret settings.
+
+Watch the `/healthz/` endpoint from your monitor. Watch the Operations page
+(`/operations`) for open alerts and recent audit events. Open alerts cover
+strategy link failures, risk limit blocks and rejected limit orders.
+
+## 9. Backups
+
+Back up PostgreSQL on a schedule. Example dump from the Compose stack:
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T postgres \
+  pg_dump -U aegis aegis > aegis-backup.sql
+```
+
+Keep Redis only as a queue; do not rely on it for history. Stored market data,
+orders, audit events and alerts live in PostgreSQL. Test a restore on a copy
+before you need it.
+
+## 10. Password reset email
+
+Set the SMTP variables in `.env` before users need password reset. Reset
+links use `FRONTEND_URL` and are valid once. Changing the password invalidates
+the link. Local development without SMTP prints reset emails to the backend
+console.
+
+## 11. Optional seed data
 
 For a demo or staging environment only:
 
 ```bash
-docker run --rm --env-file .env aegis-backend python manage.py seed_demo
+docker compose -f docker-compose.prod.yml run --rm backend python manage.py seed_demo
 ```
 
 Do not run the demo seed command on a public production site with known

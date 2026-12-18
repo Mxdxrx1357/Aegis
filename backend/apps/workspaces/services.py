@@ -6,11 +6,12 @@ membership rules together in one place.
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.accounts.models import User
 
-from .models import AuditLog, Membership, Workspace
+from .models import Alert, AuditLog, Membership, Workspace
 
 
 def record_audit_event(
@@ -38,6 +39,79 @@ def record_audit_event(
         target_type=target_type,
         target_id=target_id,
         metadata=metadata or {},
+    )
+
+
+def raise_alert(
+    *,
+    workspace: Workspace,
+    kind: str,
+    summary: str,
+    detail: str = "",
+    source_type: str = "",
+    source_id: str = "",
+) -> Alert:
+    """Create or refresh one open alert for ``workspace`` and source.
+
+    Open alerts are unique per workspace, kind and source. A repeated failure
+    updates the existing row instead of adding a new alert on every retry.
+    """
+    if kind not in Alert.Kind.values:
+        raise ValidationError({"kind": "Unknown alert kind."})
+    summary = (summary or "").strip()[:200] or "Workspace alert."
+    detail = detail or ""
+    source_type = source_type or ""
+    source_id = str(source_id or "")
+    with transaction.atomic():
+        existing = (
+            Alert.objects.select_for_update()
+            .filter(
+                workspace=workspace,
+                kind=kind,
+                source_type=source_type,
+                source_id=source_id,
+                is_resolved=False,
+            )
+            .first()
+        )
+        if existing is not None:
+            update_fields = []
+            if existing.summary != summary:
+                existing.summary = summary
+                update_fields.append("summary")
+            if existing.detail != detail:
+                existing.detail = detail
+                update_fields.append("detail")
+            if update_fields:
+                update_fields.append("updated_at")
+                existing.save(update_fields=update_fields)
+            return existing
+        return Alert.objects.create(
+            workspace=workspace,
+            kind=kind,
+            summary=summary,
+            detail=detail,
+            source_type=source_type,
+            source_id=source_id,
+        )
+
+
+def resolve_alerts(
+    *, workspace: Workspace, source_type: str, source_id: str, kind: str | None = None
+) -> int:
+    """Mark open alerts for one source as resolved. Return the row count."""
+    queryset = Alert.objects.filter(
+        workspace=workspace,
+        source_type=source_type,
+        source_id=str(source_id),
+        is_resolved=False,
+    )
+    if kind is not None:
+        queryset = queryset.filter(kind=kind)
+    return queryset.update(
+        is_resolved=True,
+        resolved_at=timezone.now(),
+        updated_at=timezone.now(),
     )
 
 

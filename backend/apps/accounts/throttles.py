@@ -28,3 +28,7 @@ class LoginEmailThrottle(SimpleRateThrottle):
 
 class SignupThrottle(AnonRateThrottle):
     scope = "auth_signup"
+
+
+class PasswordResetThrottle(AnonRateThrottle):
+    scope = "auth_password_reset"

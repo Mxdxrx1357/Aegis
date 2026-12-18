@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import AuditLog, Membership, Workspace
+from .models import Alert, AuditLog, Membership, Workspace
 
 
 class MembershipInline(admin.TabularInline):
@@ -38,3 +38,12 @@ class AuditLogAdmin(admin.ModelAdmin):
     def has_change_permission(self, request, obj=None):
         # Audit rows are append-only.
         return False
+
+
+@admin.register(Alert)
+class AlertAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "workspace", "kind", "summary", "is_resolved")
+    list_filter = ("kind", "is_resolved")
+    search_fields = ("summary", "detail", "source_id")
+    list_select_related = ("workspace",)
+    readonly_fields = ("id", "created_at", "updated_at", "resolved_at")

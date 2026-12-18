@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 
 import type { Session } from "@/hooks/useSession";
@@ -66,6 +67,11 @@ export default function SignInCard({ session }: { session: Session }) {
         >
           {isSignup ? "I already have an account" : "Create a new account"}
         </button>
+        {!isSignup ? (
+          <p className="muted">
+            <Link href="/reset-password">Forgot password?</Link>
+          </p>
+        ) : null}
       </form>
     </section>
   );

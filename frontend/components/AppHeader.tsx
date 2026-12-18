@@ -15,6 +15,7 @@ const LINKS = [
   { href: "/", label: "Strategies" },
   { href: "/backtests", label: "Backtests" },
   { href: "/paper", label: "Paper trading" },
+  { href: "/operations", label: "Operations" },
 ];
 
 export default function AppHeader({ title, user, onSignOut, signingOut }: Props) {

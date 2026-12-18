@@ -28,9 +28,11 @@ bun run e2e        # Playwright browser tests
 
 ## Layout
 
-- `app/` for routes and layouts (`/`, `/backtests`, `/paper`),
+- `app/` for routes and layouts (`/`, `/backtests`, `/paper`, `/operations`,
+  `/reset-password`),
 - `components/` for reusable UI (`AppHeader`, `SignInCard`),
-- `features/` for feature modules (`strategies/`, `backtesting/`, `paper/`),
+- `features/` for feature modules (`strategies/`, `backtesting/`, `paper/`,
+  `operations/`, `accounts/`),
 - `hooks/` for shared React hooks (`useSession`),
 - `lib/` for API clients and utilities.
 
@@ -38,7 +40,7 @@ bun run e2e        # Playwright browser tests
 
 The pages share one session through `useSession` and one navigation header:
 
-- Sign-in card: signs in or creates a new account.
+- Sign-in card: signs in or creates a new account, and links to password reset.
 - `/` (Strategies): creates a workspace and strategies, lists versions,
   creates a new strategy version and runs the selected version through the
   run endpoint.
@@ -50,11 +52,16 @@ The pages share one session through `useSession` and one navigation header:
   sets risk limits, controls the workspace kill switch, places market or
   limit orders, lists orders with fills, cancels pending orders and links
   strategy versions.
+- `/operations`: lists workspace alerts (filter by open, resolved or all),
+  resolves alerts and shows the recent audit log.
+- `/reset-password`: requests a password reset email and sets a new password
+  from a reset link.
 
 Real strategy runs need the Docker sandbox image
 (`infrastructure/docker/sandbox/`). Without Docker the pages show the
-server's generic sandbox error. See ADRs 0012, 0013, 0014, 0015, 0025 and
-0026.
+server's generic sandbox error. Automatic paper links use the real-time
+Binance stream worker plus Celery. See ADRs 0012, 0013, 0014, 0015, 0025,
+0026, 0027, 0028 and 0029.
 
 ## Browser tests
 

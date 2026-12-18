@@ -1,0 +1,261 @@
+"""Tests for real-time Binance kline streaming and paper link discovery."""
+
+import asyncio
+import json
+from datetime import datetime, timezone as dt_timezone
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.test import TestCase
+
+from apps.accounts.models import User
+from apps.markets.ingestion import CandleRecord
+from apps.markets.models import Candle, Instrument
+from apps.markets.realtime import (
+    build_combined_stream_url,
+    ingest_kline_event,
+    parse_kline_message,
+    run_stream_supervisor,
+)
+from apps.paper_trading.models import PaperStrategyLink
+from apps.paper_trading.realtime import discover_paper_kline_streams
+from apps.paper_trading.services import create_account
+from apps.strategies.services import add_strategy_version, create_strategy
+from apps.workspaces.services import create_workspace
+
+START_MS = 1735689600000  # 2025-01-01T00:00:00Z
+
+
+def make_payload(*, symbol="BTCUSDT", interval="1m", closed=True, close="105"):
+    return {
+        "stream": f"{symbol.lower()}@kline_{interval}",
+        "data": {
+            "e": "kline",
+            "s": symbol,
+            "k": {
+                "t": START_MS,
+                "o": "100",
+                "h": "110",
+                "l": "90",
+                "c": close,
+                "v": "12.5",
+                "i": interval,
+                "x": closed,
+            },
+        },
+    }
+
+
+class KlineParsingTests(TestCase):
+    def test_parse_closed_kline_message(self):
+        event = parse_kline_message(json.dumps(make_payload()))
+
+        self.assertIsNotNone(event)
+        self.assertEqual(event.symbol, "BTCUSDT")
+        self.assertEqual(event.timeframe, "1m")
+        self.assertTrue(event.closed)
+        self.assertEqual(
+            event.record.timestamp,
+            datetime(2025, 1, 1, tzinfo=dt_timezone.utc),
+        )
+        self.assertEqual(event.record.close, Decimal("105"))
+        self.assertEqual(event.record.volume, Decimal("12.5"))
+
+    def test_parse_open_kline_and_bad_messages(self):
+        event = parse_kline_message(make_payload(closed=False, interval="4h"))
+        self.assertIsNotNone(event)
+        self.assertFalse(event.closed)
+        self.assertEqual(event.timeframe, "4h")
+
+        self.assertIsNone(parse_kline_message("not json"))
+        self.assertIsNone(parse_kline_message({"e": "trade"}))
+        self.assertIsNone(parse_kline_message(make_payload(interval="2h")))
+        broken = make_payload()
+        broken["data"]["k"]["c"] = "bad"
+        self.assertIsNone(parse_kline_message(broken))
+
+    def test_build_combined_stream_url(self):
+        url = build_combined_stream_url(
+            [("BTCUSDT", "1m"), ("ETHUSDT", "1h"), ("BTCUSDT", "1m")],
+            base_url="wss://stream.example.test/",
+        )
+        self.assertEqual(
+            url,
+            "wss://stream.example.test/stream?streams=btcusdt@kline_1m/ethusdt@kline_1h",
+        )
+        with self.assertRaises(ValueError):
+            build_combined_stream_url([], base_url="wss://stream.example.test")
+        with self.assertRaises(ValueError):
+            build_combined_stream_url([("BTCUSDT", "2h")], base_url="wss://x.test")
+
+
+class RealtimeIngestionTests(TestCase):
+    def setUp(self):
+        self.instrument = Instrument.objects.create(
+            symbol="BTCUSDT",
+            name="Bitcoin / Tether",
+            market=Instrument.Market.CRYPTO,
+            exchange="BINANCE",
+            base_currency="BTC",
+            quote_currency="USDT",
+        )
+
+    def test_closed_event_stores_candle_and_queues_links(self):
+        event = parse_kline_message(make_payload())
+        with (patch("apps.paper_trading.tasks.run_paper_strategy_links.delay") as delay,):
+            with self.captureOnCommitCallbacks(execute=True):
+                inserted = ingest_kline_event(event)
+
+        self.assertEqual(inserted, 1)
+        self.assertEqual(Candle.objects.filter(instrument=self.instrument).count(), 1)
+        delay.assert_called_once()
+        self.assertEqual(delay.call_args.args[1], "1m")
+
+    def test_open_event_and_unknown_symbol_are_ignored(self):
+        open_event = parse_kline_message(make_payload(closed=False))
+        self.assertEqual(ingest_kline_event(open_event), 0)
+        other = parse_kline_message(make_payload(symbol="ETHUSDT"))
+        self.assertEqual(ingest_kline_event(other), 0)
+        self.assertEqual(Candle.objects.count(), 0)
+
+    def test_repeated_event_updates_candle_without_duplicate(self):
+        event = parse_kline_message(make_payload(close="105"))
+        ingest_kline_event(event)
+        updated = parse_kline_message(make_payload(close="106"))
+        self.assertEqual(ingest_kline_event(updated), 0)
+        self.assertEqual(Candle.objects.count(), 1)
+        self.assertEqual(
+            Candle.objects.get().close,
+            Decimal("106"),
+        )
+
+
+class PaperStreamDiscoveryTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(email="trader@example.com")
+        self.workspace = create_workspace(name="Desk", owner=self.user)
+        self.account = create_account(workspace=self.workspace, name="Main")
+        self.strategy = create_strategy(workspace=self.workspace, name="Momentum")
+        self.version = add_strategy_version(strategy=self.strategy, code="x = 1\n")
+        self.btc = Instrument.objects.create(
+            symbol="BTCUSDT",
+            name="Bitcoin / Tether",
+            market=Instrument.Market.CRYPTO,
+            exchange="BINANCE",
+            base_currency="BTC",
+            quote_currency="USDT",
+        )
+        self.eth = Instrument.objects.create(
+            symbol="ETHUSDT",
+            name="Ether / Tether",
+            market=Instrument.Market.CRYPTO,
+            exchange="BINANCE",
+            base_currency="ETH",
+            quote_currency="USDT",
+        )
+        self.stock = Instrument.objects.create(
+            symbol="AAPL",
+            name="Apple",
+            market=Instrument.Market.EQUITY,
+            exchange="NASDAQ",
+            base_currency="",
+            quote_currency="USD",
+        )
+
+    def make_link(self, *, instrument, timeframe="1m", is_active=True, account=None):
+        return PaperStrategyLink.objects.create(
+            account=account or self.account,
+            strategy_version=self.version,
+            instrument=instrument,
+            timeframe=timeframe,
+            quantity=Decimal("1"),
+            is_active=is_active,
+        )
+
+    def test_discovery_returns_active_binance_link_streams_only(self):
+        self.make_link(instrument=self.btc, timeframe="1m")
+        self.make_link(instrument=self.eth, timeframe="1h")
+        self.make_link(instrument=self.btc, timeframe="5m", is_active=False)
+        self.make_link(instrument=self.stock, timeframe="1m")
+
+        self.assertEqual(
+            discover_paper_kline_streams(),
+            [("BTCUSDT", "1m"), ("ETHUSDT", "1h")],
+        )
+
+        self.account.is_active = False
+        self.account.save(update_fields=["is_active"])
+        self.assertEqual(discover_paper_kline_streams(), [])
+
+
+class FakeConnection:
+    def __init__(self, messages):
+        self.messages = list(messages)
+        self.closed = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        self.closed = True
+        return False
+
+    async def recv(self):
+        if self.messages:
+            return self.messages.pop(0)
+        await asyncio.sleep(10)
+        return None
+
+
+class StreamSupervisorTests(TestCase):
+    def test_supervisor_connects_and_handles_messages_then_refreshes(self):
+        urls = []
+        received = []
+        message = json.dumps(make_payload())
+
+        def fake_connect(url, **kwargs):
+            urls.append(url)
+            return FakeConnection([message])
+
+        connections = asyncio.run(
+            run_stream_supervisor(
+                discover_streams=lambda: [("BTCUSDT", "1m")],
+                on_message=received.append,
+                base_url="wss://stream.example.test",
+                refresh_seconds=0.05,
+                reconnect_seconds=0.01,
+                connect=fake_connect,
+                max_connections=1,
+            )
+        )
+
+        self.assertEqual(connections, 1)
+        self.assertEqual(received, [message])
+        self.assertEqual(
+            urls,
+            ["wss://stream.example.test/stream?streams=btcusdt@kline_1m"],
+        )
+
+    def test_supervisor_reconnects_after_connection_error(self):
+        attempts = {"count": 0}
+
+        def flaky_connect(url, **kwargs):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise ConnectionError("network down")
+            return FakeConnection([])
+
+        connections = asyncio.run(
+            run_stream_supervisor(
+                discover_streams=lambda: [("BTCUSDT", "1m")],
+                on_message=lambda raw: None,
+                base_url="wss://stream.example.test",
+                refresh_seconds=0.05,
+                reconnect_seconds=0.01,
+                connect=flaky_connect,
+                max_connections=2,
+            )
+        )
+
+        self.assertEqual(connections, 2)
+        self.assertEqual(attempts["count"], 2)

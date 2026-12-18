@@ -6,9 +6,20 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .serializers import LoginSerializer, SignupSerializer, UserSerializer
-from .services import register_user
-from .throttles import LoginEmailThrottle, LoginIPThrottle, SignupThrottle
+from .serializers import (
+    LoginSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
+    SignupSerializer,
+    UserSerializer,
+)
+from .services import confirm_password_reset, register_user, request_password_reset
+from .throttles import (
+    LoginEmailThrottle,
+    LoginIPThrottle,
+    PasswordResetThrottle,
+    SignupThrottle,
+)
 
 
 def _as_drf_error(exc: DjangoValidationError) -> DRFValidationError:
@@ -85,3 +96,46 @@ class MeView(APIView):
 
     def get(self, request):
         return Response(UserSerializer(request.user).data)
+
+
+class PasswordResetRequestView(APIView):
+    """Send a password reset link when the email belongs to an active user."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetThrottle]
+
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        request_password_reset(email=serializer.validated_data["email"])
+        return Response(
+            {
+                "detail": (
+                    "If an account exists for this email, a reset link has been sent."
+                )
+            }
+        )
+
+
+class PasswordResetConfirmView(APIView):
+    """Set a new password from a reset link token."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            confirm_password_reset(
+                uid=data["uid"],
+                token=data["token"],
+                new_password=data["new_password"],
+            )
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        return Response(
+            {"detail": "Password has been reset. Sign in with your new password."}
+        )

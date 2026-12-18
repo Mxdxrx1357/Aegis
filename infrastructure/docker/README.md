@@ -43,7 +43,15 @@ The opt-in backend test `tests.test_sandbox_docker` builds the image and runs
 one backtest through the Docker sandbox. It is skipped unless
 `AEGIS_TEST_DOCKER=1` is set.
 
-## Later service images
+## Service images
 
-- `backend.Dockerfile` — Django web and Celery worker image.
-- `frontend.Dockerfile` — Next.js production image.
+- `backend.Dockerfile` — Django web, Celery Beat and real-time stream image.
+- `worker.Dockerfile` — Celery worker image with the Docker CLI for sandbox
+  runs. Mount `/var/run/docker.sock` only in this worker, never in the public
+  web container.
+- `frontend.Dockerfile` — Next.js production image. Build argument
+  `AEGIS_API_URL` sets the internal backend URL (default
+  `http://backend:8000`).
+
+`../../docker-compose.prod.yml` connects them with PostgreSQL and Redis. See
+`documentation/deployment.md` for the full steps, reverse proxy and backups.
