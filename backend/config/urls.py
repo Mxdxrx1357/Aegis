@@ -7,6 +7,7 @@ from apps.workspaces.views import (
     WorkspaceAlertListView,
     WorkspaceAlertResolveView,
     WorkspaceAuditListView,
+    WorkspaceNotificationSettingsView,
 )
 
 from .views import healthz
@@ -30,6 +31,11 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/alerts/<uuid:alert_id>/resolve/",
         WorkspaceAlertResolveView.as_view(),
         name="workspace-alert-resolve",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/notifications/",
+        WorkspaceNotificationSettingsView.as_view(),
+        name="workspace-notifications",
     ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/strategies/",

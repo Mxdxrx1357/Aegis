@@ -27,7 +27,12 @@ from apps.strategies.runner import (
     run_strategy_version,
     validate_parameters,
 )
-from apps.workspaces.models import Alert, Workspace
+from apps.workspaces.models import (
+    PORTFOLIO_LIMIT_FIELDS,
+    Alert,
+    Workspace,
+    WorkspacePortfolioLimits,
+)
 from apps.workspaces.services import raise_alert, record_audit_event, resolve_alerts
 
 from .models import (
@@ -52,9 +57,9 @@ RISK_LIMIT_FIELDS = ("max_order_value", "max_position_value", "daily_loss_limit"
 
 def get_runner() -> StrategyRunner:
     """Return the runner for automatic paper trading. Tests patch this function."""
-    from apps.strategies.sandbox import DockerSandboxRunner
+    from apps.strategies.runner_service import configured_runner
 
-    return DockerSandboxRunner()
+    return configured_runner()
 
 
 def _money(value: Decimal) -> Decimal:
@@ -336,6 +341,231 @@ def _check_risk_limits(
         raise ValidationError(errors)
 
 
+def _workspace_exposure_inputs(workspace_id):
+    """Return signed quantities by account/instrument and link/instrument."""
+    quantities_ai: dict = {}
+    quantities_li: dict = {}
+    instrument_ids: set = set()
+    fills = (
+        PaperFill.objects.filter(order__account__workspace_id=workspace_id)
+        .select_related("order")
+        .order_by("filled_at", "id")
+    )
+    for fill in fills:
+        order = fill.order
+        instrument_ids.add(order.instrument_id)
+        signed = fill.quantity if order.side == PaperOrder.Side.BUY else -fill.quantity
+        key = (order.account_id, order.instrument_id)
+        quantities_ai[key] = quantities_ai.get(key, Decimal("0")) + signed
+        if order.source_link_id:
+            link_key = (order.source_link_id, order.instrument_id)
+            quantities_li[link_key] = quantities_li.get(link_key, Decimal("0")) + signed
+    prices = {}
+    for instrument in Instrument.objects.filter(pk__in=instrument_ids):
+        price = latest_price(instrument)
+        if price is not None:
+            prices[instrument.id] = price
+    return quantities_ai, quantities_li, prices
+
+
+def _exposure_totals(
+    quantities_ai: dict,
+    quantities_li: dict,
+    prices: dict,
+    *,
+    target_key=None,
+    target_price: Decimal | None = None,
+    target_link_key=None,
+    delta: Decimal = Decimal("0"),
+):
+    """Value positions and apply one hypothetical order delta."""
+    values_ai = {
+        key: quantity * prices.get(key[1], Decimal("0"))
+        for key, quantity in quantities_ai.items()
+    }
+    if target_key is not None:
+        values_ai[target_key] = values_ai.get(target_key, Decimal("0")) + delta * target_price
+    values_li = {
+        key: quantity * prices.get(key[1], Decimal("0"))
+        for key, quantity in quantities_li.items()
+    }
+    if target_link_key is not None:
+        values_li[target_link_key] = (
+            values_li.get(target_link_key, Decimal("0")) + delta * target_price
+        )
+
+    gross = sum((abs(value) for value in values_ai.values()), Decimal("0"))
+    net = sum(values_ai.values(), Decimal("0"))
+    by_instrument: dict = {}
+    by_account: dict = {}
+    for (account_id, instrument_id), value in values_ai.items():
+        by_instrument[instrument_id] = by_instrument.get(
+            instrument_id, Decimal("0")
+        ) + abs(value)
+        by_account[account_id] = by_account.get(account_id, Decimal("0")) + abs(value)
+    by_link: dict = {}
+    for (link_id, _instrument_id), value in values_li.items():
+        by_link[link_id] = by_link.get(link_id, Decimal("0")) + abs(value)
+    return {
+        "gross": _money(gross),
+        "net": _money(net),
+        "by_instrument": {key: _money(value) for key, value in by_instrument.items()},
+        "by_account": {key: _money(value) for key, value in by_account.items()},
+        "by_link": {key: _money(value) for key, value in by_link.items()},
+    }
+
+
+def _check_portfolio_limits(
+    account: PaperAccount,
+    instrument: Instrument,
+    side: str,
+    quantity: Decimal,
+    price: Decimal,
+    *,
+    source_link: PaperStrategyLink | None = None,
+) -> None:
+    """Raise ``ValidationError`` when an order breaks a workspace limit."""
+    limits = WorkspacePortfolioLimits.objects.filter(workspace_id=account.workspace_id).first()
+    if limits is None or not any(
+        getattr(limits, field) is not None for field in PORTFOLIO_LIMIT_FIELDS
+    ):
+        return
+    quantities_ai, quantities_li, prices = _workspace_exposure_inputs(account.workspace_id)
+    prices = dict(prices)
+    prices[instrument.id] = price
+    target_key = (account.id, instrument.id)
+    old_quantity = quantities_ai.get(target_key, Decimal("0"))
+    delta = quantity if side == PaperOrder.Side.BUY else -quantity
+    new_quantity = old_quantity + delta
+    # Position, allocation and exposure limits only block orders that increase
+    # risk. Orders that reduce or close a position always pass.
+    if abs(new_quantity) <= abs(old_quantity):
+        return
+
+    target_link_key = None
+    if source_link is not None:
+        target_link_key = (source_link.id, instrument.id)
+    after = _exposure_totals(
+        quantities_ai,
+        quantities_li,
+        prices,
+        target_key=target_key,
+        target_price=price,
+        target_link_key=target_link_key,
+        delta=delta,
+    )
+    errors = {}
+    if limits.max_gross_exposure is not None and after["gross"] > limits.max_gross_exposure:
+        errors["portfolio_gross"] = (
+            "Order would exceed the workspace gross exposure limit."
+        )
+    if limits.max_net_exposure is not None and abs(after["net"]) > limits.max_net_exposure:
+        errors["portfolio_net"] = "Order would exceed the workspace net exposure limit."
+    if (
+        limits.max_instrument_exposure is not None
+        and after["by_instrument"].get(instrument.id, Decimal("0"))
+        > limits.max_instrument_exposure
+    ):
+        errors["portfolio_instrument"] = (
+            "Order would exceed the workspace instrument exposure limit."
+        )
+    if (
+        limits.max_account_exposure is not None
+        and after["by_account"].get(account.id, Decimal("0")) > limits.max_account_exposure
+    ):
+        errors["portfolio_account"] = (
+            "Order would exceed the workspace account allocation limit."
+        )
+    if (
+        source_link is not None
+        and limits.max_link_exposure is not None
+        and after["by_link"].get(source_link.id, Decimal("0")) > limits.max_link_exposure
+    ):
+        errors["portfolio_link"] = "Order would exceed the workspace link allocation limit."
+    if limits.max_daily_loss is not None:
+        workspace_loss = sum(
+            (_daily_loss(item) for item in PaperAccount.objects.filter(workspace_id=account.workspace_id)),
+            Decimal("0"),
+        )
+        if workspace_loss >= limits.max_daily_loss:
+            errors["portfolio_daily_loss"] = (
+                "Workspace daily loss limit reached. New risk is blocked until the next UTC day."
+            )
+    if errors:
+        raise ValidationError(errors)
+
+
+def portfolio_snapshot(workspace: Workspace) -> dict:
+    """Return workspace limits and current exposures for the API."""
+    limits = WorkspacePortfolioLimits.objects.filter(workspace=workspace).first()
+    quantities_ai, quantities_li, prices = _workspace_exposure_inputs(workspace.id)
+    totals = _exposure_totals(quantities_ai, quantities_li, prices)
+    instruments = {
+        item.id: item for item in Instrument.objects.filter(pk__in=totals["by_instrument"])
+    }
+    accounts = {
+        item.id: item
+        for item in PaperAccount.objects.filter(pk__in=totals["by_account"])
+    }
+    links = {
+        item.id: item
+        for item in PaperStrategyLink.objects.filter(pk__in=totals["by_link"]).select_related(
+            "strategy_version__strategy", "instrument"
+        )
+    }
+    return {
+        "limits": {
+            field: (
+                format(getattr(limits, field), "f")
+                if limits is not None and getattr(limits, field) is not None
+                else None
+            )
+            for field in PORTFOLIO_LIMIT_FIELDS
+        },
+        "exposure": {
+            "gross": format(totals["gross"], "f"),
+            "net": format(totals["net"], "f"),
+            "instruments": [
+                {
+                    "instrument_id": str(instrument_id),
+                    "symbol": instruments[instrument_id].symbol
+                    if instrument_id in instruments
+                    else "",
+                    "exposure": format(value, "f"),
+                }
+                for instrument_id, value in sorted(
+                    totals["by_instrument"].items(), key=lambda item: str(item[0])
+                )
+            ],
+            "accounts": [
+                {
+                    "account_id": str(account_id),
+                    "name": accounts[account_id].name if account_id in accounts else "",
+                    "exposure": format(value, "f"),
+                }
+                for account_id, value in sorted(
+                    totals["by_account"].items(), key=lambda item: str(item[0])
+                )
+            ],
+            "links": [
+                {
+                    "link_id": str(link_id),
+                    "strategy_name": links[link_id].strategy_version.strategy.name
+                    if link_id in links
+                    else "",
+                    "instrument_symbol": links[link_id].instrument.symbol
+                    if link_id in links
+                    else "",
+                    "exposure": format(value, "f"),
+                }
+                for link_id, value in sorted(
+                    totals["by_link"].items(), key=lambda item: str(item[0])
+                )
+            ],
+        },
+    }
+
+
 def held_quantity(account: PaperAccount, instrument: Instrument) -> Decimal:
     """Return the signed net quantity for ``instrument``.
 
@@ -437,6 +667,14 @@ def _fill_order(order: PaperOrder, price: Decimal) -> PaperFill:
     account = order.account
     now = timezone.now()
     _check_risk_limits(account, order.instrument, order.side, order.quantity, price)
+    _check_portfolio_limits(
+        account,
+        order.instrument,
+        order.side,
+        order.quantity,
+        price,
+        source_link=order.source_link,
+    )
     notional = order.quantity * price
     fee = _money(notional * account.fee_rate)
     if order.side == PaperOrder.Side.BUY:
@@ -501,9 +739,18 @@ def place_order(
     else:
         limit_check_price = _slippage_price(account, side, market_price)
     _check_risk_limits(account, instrument, side, quantity, limit_check_price)
+    _check_portfolio_limits(
+        account,
+        instrument,
+        side,
+        quantity,
+        limit_check_price,
+        source_link=source_link,
+    )
 
     failure: ValidationError | None = None
     with transaction.atomic():
+        Workspace.objects.select_for_update().get(pk=account.workspace_id)
         account = PaperAccount.objects.select_for_update().get(pk=account.pk)
         order = PaperOrder.objects.create(
             account=account,
@@ -594,8 +841,9 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
     changed = 0
     for order in queryset:
         with transaction.atomic():
-            # Lock the order and check its status again. Another worker or a
-            # cancel request may have changed it since the query above.
+            # Serialize workspace fills, then lock the order and check its
+            # status again. Another worker or cancel may have changed it.
+            Workspace.objects.select_for_update().get(pk=order.account.workspace_id)
             locked_order = (
                 PaperOrder.objects.select_for_update()
                 .select_related("account", "instrument")

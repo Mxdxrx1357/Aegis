@@ -7,14 +7,17 @@ from .views import (
     PaperEquityHistoryView,
     PaperOrderCancelView,
     PaperOrderListCreateView,
+    PaperPortfolioView,
     PaperStrategyLinkDetailView,
     PaperStrategyLinkListCreateView,
+    PaperStrategyLinkPerformanceView,
 )
 
 app_name = "paper_trading"
 
 urlpatterns = [
     path("control/", PaperControlView.as_view(), name="control"),
+    path("portfolio/", PaperPortfolioView.as_view(), name="portfolio"),
     path("accounts/", PaperAccountListCreateView.as_view(), name="account-list-create"),
     path("accounts/<uuid:account_id>/", PaperAccountDetailView.as_view(), name="account-detail"),
     path(
@@ -41,5 +44,10 @@ urlpatterns = [
         "accounts/<uuid:account_id>/strategies/<uuid:link_id>/",
         PaperStrategyLinkDetailView.as_view(),
         name="strategy-link-detail",
+    ),
+    path(
+        "accounts/<uuid:account_id>/strategies/<uuid:link_id>/performance/",
+        PaperStrategyLinkPerformanceView.as_view(),
+        name="strategy-link-performance",
     ),
 ]

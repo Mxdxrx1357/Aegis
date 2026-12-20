@@ -13,7 +13,8 @@ stream worker and the Next.js dashboard. Put HTTPS in front of the frontend.
   service).
 - About 1 GB of free disk for images and the sandbox image.
 
-On the host, check the Docker socket group id. You need it for the worker:
+On the host, check the Docker socket group id. You need it for the runner
+service:
 
 ```bash
 stat -c '%g' /var/run/docker.sock
@@ -39,8 +40,13 @@ Edit `.env` and set at least:
 - `FRONTEND_URL=https://trade.example.com`.
 - `DEFAULT_FROM_EMAIL`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`,
   `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` for your SMTP server.
+- `SANDBOX_RUNNER_TOKEN`: a long random value shared by workers and the
+  runner service. The runner service refuses to start without it.
 - `DOCKER_GID`: the group id from step 1 (Linux hosts). On Docker Desktop
   for Windows or macOS, use `0` when the mounted socket is owned by root.
+- `SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE`,
+  `SANDBOX_RUNNER_MAX_RUNS_PER_MINUTE` and
+  `SANDBOX_RUNNER_MAX_CONCURRENT_RUNS` if you want different sandbox quotas.
 - `REALTIME_STREAM_DISCOVERY_SECONDS`, `REALTIME_STREAM_REFRESH_SECONDS` and
   `REALTIME_STREAM_RECONNECT_SECONDS` if you want different stream timings.
   Defaults are 2, 60 and 5 seconds. The worker reconnects as soon as the
@@ -54,8 +60,8 @@ set by `docker-compose.prod.yml` to internal service names. Never commit
 
 ## 3. Build the images
 
-Build the strategy sandbox image on the host Docker daemon first. The worker
-starts sandbox containers on that daemon:
+Build the strategy sandbox image on the host Docker daemon first. The runner
+service starts sandbox containers on that daemon:
 
 ```bash
 docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
@@ -64,8 +70,8 @@ docker compose -f docker-compose.prod.yml build
 
 `docker-compose.prod.yml` builds three images:
 
-- `aegis-backend`: Django API and management commands.
-- `aegis-worker`: Celery worker with the Docker CLI for the sandbox.
+- `aegis-backend`: Django API, Celery worker, Beat and stream worker.
+- `aegis-runner`: dedicated sandbox runner with the Docker CLI.
 - `aegis-frontend`: Next.js dashboard with the internal API URL baked in.
 
 ## 4. Start the stack
@@ -82,7 +88,8 @@ The stack starts these services:
 | `redis` | Redis 7 broker with a persistent volume |
 | `migrate` | Runs `python manage.py migrate --noinput` once, then exits |
 | `backend` | Gunicorn on port 8000 (internal only) |
-| `worker` | Celery worker with Docker socket for sandbox runs |
+| `runner` | Dedicated sandbox runner, the only service with the Docker socket |
+| `worker` | Celery worker without Docker access; calls the runner API |
 | `beat` | Celery Beat schedules |
 | `realtime` | Binance kline stream for automatic paper trading |
 | `frontend` | Next.js on `127.0.0.1:3000` |
@@ -118,17 +125,22 @@ internal network, so it does not need a second public backend host.
 
 ## 6. Sandbox and strategy execution
 
-The `worker` service mounts `/var/run/docker.sock`. It needs the socket to run
-untrusted strategy code in the sandbox image. Do not mount the Docker socket
-into the public `backend` or `frontend` containers.
+Only the `runner` service mounts `/var/run/docker.sock`. It exposes a narrow
+HTTP API on the internal network: `GET /healthz` and `POST /v1/runs`. Requests
+need the `SANDBOX_RUNNER_TOKEN` bearer token. Workers and the web app call this
+service through `SANDBOX_RUNNER_URL`. Do not mount the Docker socket into the
+`worker`, `backend` or `frontend` containers.
 
-- Backtests and automatic paper strategy links run on the worker.
-- The synchronous "Run version" endpoint (`POST .../run/`) runs in the web
-  container, which has no Docker CLI. It needs a sandbox runner. Use backtests
-  and paper links on the Compose stack, or keep that endpoint on a host with
-  Docker access.
-- If the worker cannot reach Docker, link failures create `link_failure`
-  alerts on the Operations page.
+- Backtests, automatic paper strategy links and the synchronous "Run version"
+  endpoint all use the runner service.
+- The runner validates each request, enforces quotas and writes audit events
+  (`sandbox_run.started`, `sandbox_run.completed`, `sandbox_run.failed` and
+  `sandbox_run.denied`) to the workspace audit log.
+- Quotas cover active runs per workspace, accepted runs per workspace per
+  minute and active runs across all workspaces. A denied run returns HTTP 429
+  and does not start a container.
+- If the runner service is down or rejects a request, link failures create
+  `link_failure` alerts on the Operations page.
 
 The sandbox image is read from the host daemon. Rebuild it on the host after
 changing files in `infrastructure/docker/sandbox/`.
@@ -147,7 +159,8 @@ The `realtime` service runs `python manage.py run_realtime_paper_stream`. It
 subscribes to Binance kline streams for active paper links, stores closed
 candles and queues the paper task immediately. It checks the active stream
 list every 2 seconds by default and reconnects at once when the list changes.
-The Celery worker then runs the strategy in the sandbox and places the paper
+The Celery worker then sends the strategy to the runner service, which starts
+the sandbox container and returns the signals. The worker places the paper
 order.
 
 Run one Beat process only. You can run more than one Celery worker. If the
@@ -163,6 +176,21 @@ log request bodies, passwords or secret settings.
 Watch the `/healthz/` endpoint from your monitor. Watch the Operations page
 (`/operations`) for open alerts and recent audit events. Open alerts cover
 strategy link failures, risk limit blocks and rejected limit orders.
+
+Alert delivery is configured per workspace on the
+`/api/v1/workspaces/{workspace_id}/notifications/` endpoint. Email goes to
+workspace owners and admins when email delivery is enabled. A workspace can
+also set one webhook URL; each event posts JSON with the event type (`opened`
+or `resolved`) and alert fields. Delivery records deduplicate repeated open
+updates and send one resolve notice per alert. Failed webhook calls are
+recorded and do not stop email delivery. Use `ALERT_WEBHOOK_TIMEOUT_SECONDS`
+to change the outbound timeout.
+
+A scheduled GitHub Actions workflow named **Production verification** runs the
+live Binance stream test and this production Compose worker-to-sandbox check
+every day at 03:17 UTC, and on manual dispatch. It runs
+`python manage.py verify_compose_paper_link` inside the backend service and
+removes the Compose stack and volumes afterward.
 
 ## 9. Backups
 

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Alert, AuditLog, Workspace
+from .models import Alert, AuditLog, Workspace, WorkspaceNotificationSettings
 
 
 class WorkspaceSerializer(serializers.ModelSerializer):
@@ -51,3 +51,20 @@ class AuditLogSerializer(serializers.ModelSerializer):
 class WorkspaceCreateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=120)
     slug = serializers.SlugField(max_length=63, required=False, allow_blank=True)
+
+
+class NotificationSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = WorkspaceNotificationSettings
+        fields = ["email_enabled", "webhook_url", "updated_at"]
+        read_only_fields = ["updated_at"]
+
+
+class NotificationSettingsUpdateSerializer(serializers.Serializer):
+    email_enabled = serializers.BooleanField(required=False)
+    webhook_url = serializers.CharField(max_length=500, required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Provide at least one notification setting.")
+        return attrs

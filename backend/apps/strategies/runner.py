@@ -47,6 +47,7 @@ class StrategyRunRequest:
     code: str
     prices: list[float]
     parameters: dict
+    workspace_id: str | None = None
 
     def to_payload(self) -> dict:
         return {"code": self.code, "prices": self.prices, "parameters": self.parameters}
@@ -102,14 +103,17 @@ def validate_parameters(parameters) -> dict:
     return parameters
 
 
-def build_request(*, code, prices, parameters=None) -> StrategyRunRequest:
+def build_request(*, code, prices, parameters=None, workspace_id=None) -> StrategyRunRequest:
     """Validate and normalise one strategy run request."""
     if not isinstance(code, str) or not code.strip():
         raise StrategyInputError("code must be a non-empty string.")
+    if workspace_id is not None and not isinstance(workspace_id, str):
+        raise StrategyInputError("workspace_id must be a string.")
     return StrategyRunRequest(
         code=code,
         prices=validate_prices(prices),
         parameters=validate_parameters({} if parameters is None else parameters),
+        workspace_id=workspace_id,
     )
 
 
@@ -121,6 +125,7 @@ def validate_request(request: StrategyRunRequest) -> StrategyRunRequest:
         code=request.code,
         prices=request.prices,
         parameters=request.parameters,
+        workspace_id=request.workspace_id,
     )
 
 
@@ -191,7 +196,12 @@ def run_strategy_version(
         if not isinstance(parameters, Mapping):
             raise StrategyInputError("parameters must be a JSON object.")
         merged.update(parameters)
-    request = build_request(code=version.code, prices=prices, parameters=merged)
+    request = build_request(
+        code=version.code,
+        prices=prices,
+        parameters=merged,
+        workspace_id=str(version.strategy.workspace_id),
+    )
     from .concurrency import sandbox_run_slot
 
     with sandbox_run_slot(version.strategy.workspace_id):

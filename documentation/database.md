@@ -25,12 +25,16 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
 | Strategy | Strategy metadata | workspace | Implemented (milestone 5) |
 | StrategyVersion | Versioned algorithm definitions | workspace | Implemented (milestone 5) |
 | SandboxSlot | Active sandbox run slot per workspace | workspace | Implemented |
+| SandboxRunRecord | Runner service quota and audit record | workspace | Implemented |
 | BacktestRun | Simulation results | workspace | Implemented (milestone 6) |
 | PaperAccount | Virtual trading accounts | workspace | Implemented (milestone 7) |
 | PaperOrder | Simulated orders | workspace | Implemented (milestone 7) |
 | PaperFill | Simulated executions | workspace | Implemented (milestone 7) |
 | PaperStrategyLink | Strategy version linked to a paper account | workspace | Implemented |
-| Portfolio | Portfolio composition | workspace | Planned |
+| WorkspacePortfolioLimits | Workspace exposure, allocation and daily loss limits | workspace | Implemented |
+| WorkspaceNotificationSettings | Alert email and webhook settings | workspace | Implemented |
+| AlertDelivery | Deduplicated outbound alert delivery record | workspace | Implemented |
+| Alert | Open and resolved operations alerts | workspace | Implemented |
 | AuditLog | Important user and system events | workspace | Implemented (milestone 3) |
 
 ## 3. Implemented: market data
@@ -129,6 +133,23 @@ The following items still need work in provider adapters and scheduled jobs:
   `paper_strategy_link.created`, `paper_strategy_link.updated` and
   `paper_strategy_link.deleted`.
 
+### `AlertDelivery` and `WorkspaceNotificationSettings` (`workspaces`)
+
+- `WorkspaceNotificationSettings` stores one row per workspace with
+  `email_enabled` and an optional `webhook_url`.
+- `AlertDelivery` stores one outbound email or webhook attempt per alert,
+  event (`opened`, `resolved`) and recipient. A unique constraint on those
+  fields deduplicates repeated alert updates and resolve calls. Status is
+  `pending`, `sent` or `failed`. See ADR 0033.
+
+### `WorkspacePortfolioLimits` (`workspaces`)
+
+- One row per workspace with optional positive limits: `max_gross_exposure`,
+  `max_net_exposure`, `max_instrument_exposure`, `max_account_exposure`,
+  `max_link_exposure` and `max_daily_loss`.
+- Paper order fills read these limits while holding a workspace lock. See
+  ADR 0034.
+
 ### Rules in code
 
 - `apps.workspaces.services.create_workspace` creates the workspace and the
@@ -136,6 +157,8 @@ The following items still need work in provider adapters and scheduled jobs:
   the name when none is given.
 - `apps.workspaces.services.add_member` adds a user with a role and rejects
   duplicate memberships and unknown roles.
+- `raise_alert`, `resolve_alerts` and `resolve_alert` schedule deduplicated
+  email and webhook delivery after commit.
 
 ## 5. Implemented: strategies (milestone 5)
 
@@ -168,6 +191,14 @@ The following items still need work in provider adapters and scheduled jobs:
   `expires_at` (UTC, indexed), `created_at`.
 - One row per active sandbox run. The service deletes the row after the run
   and removes expired rows before it checks the workspace limit. See ADR 0017.
+
+### `SandboxRunRecord` (`strategies`)
+
+- Primary key UUID. `workspace` FK (`CASCADE`, related name `sandbox_runs`),
+  `status` (`running`, `succeeded`, `failed`, `denied`), `error`,
+  `started_at`, `finished_at`, `created_at`.
+- The runner service uses these rows for concurrency and rate quotas. Every
+  run also creates workspace audit events `sandbox_run.*`. See ADR 0032.
 
 ### Rules in code
 

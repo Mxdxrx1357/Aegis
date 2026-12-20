@@ -1,6 +1,14 @@
 from django.contrib import admin
 
-from .models import Alert, AuditLog, Membership, Workspace
+from .models import (
+    Alert,
+    AlertDelivery,
+    AuditLog,
+    Membership,
+    Workspace,
+    WorkspaceNotificationSettings,
+    WorkspacePortfolioLimits,
+)
 
 
 class MembershipInline(admin.TabularInline):
@@ -47,3 +55,32 @@ class AlertAdmin(admin.ModelAdmin):
     search_fields = ("summary", "detail", "source_id")
     list_select_related = ("workspace",)
     readonly_fields = ("id", "created_at", "updated_at", "resolved_at")
+
+
+@admin.register(AlertDelivery)
+class AlertDeliveryAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "alert", "channel", "event", "recipient", "status")
+    list_filter = ("channel", "event", "status")
+    search_fields = ("recipient", "error")
+    list_select_related = ("alert", "alert__workspace")
+    readonly_fields = ("id", "created_at", "updated_at", "sent_at")
+
+
+@admin.register(WorkspaceNotificationSettings)
+class WorkspaceNotificationSettingsAdmin(admin.ModelAdmin):
+    list_display = ("workspace", "email_enabled", "webhook_url", "updated_at")
+    list_select_related = ("workspace",)
+
+
+@admin.register(WorkspacePortfolioLimits)
+class WorkspacePortfolioLimitsAdmin(admin.ModelAdmin):
+    list_display = (
+        "workspace",
+        "max_gross_exposure",
+        "max_net_exposure",
+        "max_instrument_exposure",
+        "max_account_exposure",
+        "max_link_exposure",
+        "max_daily_loss",
+    )
+    list_select_related = ("workspace",)

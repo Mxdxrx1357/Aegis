@@ -17,6 +17,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
+from django.utils import timezone
 
 from apps.workspaces.models import Workspace
 
@@ -155,3 +156,45 @@ class SandboxSlot(models.Model):
 
     def __str__(self) -> str:
         return f"Sandbox slot for {self.workspace_id} until {self.expires_at}"
+
+
+class SandboxRunRecord(models.Model):
+    """One sandbox runner request, used for quotas and auditing."""
+
+    class Status(models.TextChoices):
+        RUNNING = "running", "Running"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+        DENIED = "denied", "Denied"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="sandbox_runs",
+    )
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.RUNNING, db_index=True
+    )
+    error = models.CharField(max_length=500, blank=True)
+    started_at = models.DateTimeField(default=timezone.now, db_index=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-started_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=["running", "succeeded", "failed", "denied"]),
+                name="sandbox_run_valid_status",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["workspace", "started_at"],
+                name="sandbox_run_ws_started_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Sandbox run {self.workspace_id} ({self.status})"

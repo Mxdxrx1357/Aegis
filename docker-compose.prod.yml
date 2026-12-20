@@ -13,6 +13,7 @@ x-backend-environment: &backend-environment
   POSTGRES_PORT: "5432"
   CELERY_BROKER_URL: redis://redis:6379/0
   AEGIS_API_URL: http://backend:8000
+  SANDBOX_RUNNER_URL: http://runner:8081
 
 services:
   postgres:
@@ -67,6 +68,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      runner:
+        condition: service_healthy
     healthcheck:
       test:
         [
@@ -80,22 +83,50 @@ services:
       retries: 10
     restart: unless-stopped
 
-  worker:
+  runner:
     build:
       context: .
       dockerfile: infrastructure/docker/worker.Dockerfile
-    image: aegis-worker:latest
+    image: aegis-runner:latest
     env_file: .env
-    environment: *backend-environment
-    command: celery -A config worker -l info
+    environment:
+      <<: *backend-environment
+      SANDBOX_RUNNER_BIND: 0.0.0.0
+      SANDBOX_RUNNER_PORT: "8081"
+    command: python manage.py run_sandbox_runner
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     group_add:
       - "${DOCKER_GID:-999}"
+    expose:
+      - "8081"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/healthz', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    image: aegis-backend:latest
+    env_file: .env
+    environment: *backend-environment
+    command: celery -A config worker -l info
     depends_on:
       migrate:
         condition: service_completed_successfully
       redis:
+        condition: service_healthy
+      runner:
         condition: service_healthy
     restart: unless-stopped
 

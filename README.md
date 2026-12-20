@@ -63,6 +63,9 @@ process. Aegis separates them:
   and `paper_order.filled`, shown on the `/operations` page.
 - Workspace alerts for strategy link failures and risk limit blocks, with a
   resolve action and automatic resolution after the next successful link run.
+- Alert email delivery to workspace owners and admins and optional webhook
+  delivery per workspace. Delivery rows deduplicate repeated open notices and
+  send one resolve notice per alert.
 
 ### Market data
 
@@ -94,6 +97,9 @@ process. Aegis separates them:
   limits, wall-clock timeout and a pinned base image digest.
 - Concurrency slots per workspace (`SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE`,
   default 2). There is no host fallback.
+- Dedicated sandbox runner service in the Compose stack. Only this service
+  mounts the Docker socket. It exposes a narrow token-protected HTTP API,
+  enforces workspace, rate and global quotas and audits every run.
 
 ### Backtesting
 
@@ -120,6 +126,12 @@ process. Aegis separates them:
   position value per instrument and a daily loss limit from UTC day-start
   equity. Orders that increase risk in either direction are blocked; orders
   that reduce or close a position still work.
+- Workspace portfolio limits across all paper accounts and strategy links:
+  gross exposure, net exposure, instrument exposure, account allocation, link
+  allocation and daily loss. Orders that reduce or close a position still pass.
+- Per-link paper performance from the link's own fills, including fees,
+  slippage cost, total return, turnover and max drawdown. A performance
+  endpoint compares it side by side with the matching completed backtest.
 - Workspace kill switch that pauses all automatic strategy links at once. On
   resume, links start from the newest stored candle.
 - Automatic strategy links: when a closed candle arrives from the real-time
@@ -174,9 +186,9 @@ Next.js dashboard ──HTTP──► Django + DRF ──► PostgreSQL
 | `workspaces` | Tenancy, membership, roles, audit log and alerts |
 | `markets` | Instruments, candles, adapters and ingestion |
 | `analytics` | Pure quantitative research library |
-| `strategies` | Strategy metadata, versions, runner and sandbox |
+| `strategies` | Strategy metadata, versions, runner, sandbox and runner service |
 | `backtesting` | Backtest runs, simulation, metrics and reports |
-| `paper_trading` | Virtual accounts, orders, fills, risk limits and strategy links |
+| `paper_trading` | Accounts, orders, fills, risk limits, portfolio limits, links and performance |
 
 Dependency rules: lower-level apps never import higher-level apps. `analytics`
 never imports trading apps or Django models. Apps call service functions
@@ -323,9 +335,15 @@ development only.
 | `EMAIL_USE_TLS` | `true` | Use TLS for SMTP. |
 | `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | empty | SMTP credentials. |
 | `DEFAULT_FROM_EMAIL` | `Aegis <noreply@aegis.local>` | Sender address of reset emails. |
-| `DOCKER_GID` | `999` | Docker socket group id for the Compose worker. |
+| `DOCKER_GID` | `999` | Docker socket group id for the Compose runner service. |
+| `SANDBOX_RUNNER_URL` | unset | Runner service URL. Compose sets `http://runner:8081`. |
+| `SANDBOX_RUNNER_TOKEN` | empty | Shared bearer token for runner requests. Required by the runner service. |
 | `SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE` | `2` | Sandbox runs per workspace at once. |
 | `SANDBOX_SLOT_TTL_SECONDS` | `120` | Seconds before a sandbox slot expires. |
+| `SANDBOX_RUNNER_MAX_RUNS_PER_MINUTE` | `60` | Accepted runs per workspace per minute. |
+| `SANDBOX_RUNNER_MAX_CONCURRENT_RUNS` | `8` | Runner-service sandbox containers across all workspaces. |
+| `SANDBOX_RUNNER_TIMEOUT_SECONDS` | `30` | Worker HTTP timeout for one runner request. |
+| `ALERT_WEBHOOK_TIMEOUT_SECONDS` | `5` | Outbound alert webhook timeout. |
 | `AEGIS_API_URL` | `http://127.0.0.1:8000` | Backend address for the Next.js proxy. |
 | `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
 
@@ -400,7 +418,15 @@ Focused tests for the newer features:
 
 ```bash
 python manage.py test tests.test_realtime tests.test_operations_api tests.test_password_reset
+python manage.py test tests.test_alert_delivery tests.test_link_performance
+python manage.py test tests.test_sandbox_runner_service tests.test_portfolio_limits
 ```
+
+The scheduled **Production verification** workflow runs every day at 03:17 UTC
+and on manual dispatch. It runs the live Binance stream test and starts the
+production Compose stack to verify one worker-to-sandbox paper order through
+`verify_compose_paper_link`. See
+[documentation/deployment.md](documentation/deployment.md).
 
 Tests never run strategy code on the host. They use `FakeStrategyRunner` and
 saved Binance fixtures. Only the opt-in real-time test makes a network call.
@@ -415,7 +441,9 @@ is in `.github/workflows/ci.yml`. It has three jobs:
 - **Browser tests:** migrate and seed a SQLite database, start Django and
   Next.js, install Chromium and run Playwright.
 
-The opt-in Docker test is skipped in CI.
+The opt-in Docker test is skipped in CI. The scheduled Production
+verification workflow runs the live Binance test and the production Compose
+worker-to-sandbox check.
 
 ## API overview
 
@@ -443,6 +471,8 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/audit/` | Workspace audit events. Query: `action`, `limit` |
 | GET | `/api/v1/workspaces/{workspace_id}/alerts/` | Workspace alerts. Query: `status` (`open`, `resolved`, `all`) |
 | POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/resolve/` | Resolve one alert |
+| GET | `/api/v1/workspaces/{workspace_id}/notifications/` | Read alert delivery settings |
+| PATCH | `/api/v1/workspaces/{workspace_id}/notifications/` | Set alert email and webhook delivery |
 | GET | `/api/v1/instruments/` | List instruments. Filters: `market`, `exchange`, `search` |
 | GET | `/api/v1/instruments/{id}/` | One instrument |
 | GET | `/api/v1/instruments/{id}/candles/` | Candles. Query: `timeframe` (required), `start`, `end`, `limit` |
@@ -465,6 +495,8 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/` | Daily equity snapshots, oldest first |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/control/` | Read the kill switch |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/portfolio/` | Read workspace portfolio limits and exposures |
+| PATCH | `/api/v1/workspaces/{workspace_id}/paper/portfolio/` | Set workspace portfolio limits |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List orders with fills |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/` | Cancel a pending order |
@@ -473,6 +505,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | One strategy link |
 | PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | Change active flag, quantity or parameters |
 | DELETE | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | Delete a strategy link |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/performance/` | Per-link paper performance and matching backtest comparison |
 
 </details>
 
@@ -550,11 +583,12 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 - [Database design](documentation/database.md)
 - [Development conventions](documentation/conventions.md)
 - [Deployment guide](documentation/deployment.md)
-- [Architecture decision records](documentation/decisions/) — 29 ADRs covering
+- [Architecture decision records](documentation/decisions/) — 34 ADRs covering
   tenancy, market data, sandbox isolation, backtesting, paper trading, risk
   limits, kill switch, reliable automatic trading, CI, paper parity, data
   quality checks, short positions, browser tests, real-time streaming,
-  operations alerts and production deployment.
+  operations alerts, production deployment, scheduled production verification,
+  link performance, the runner service, alert delivery and portfolio limits.
 - [Frontend guide](frontend/README.md)
 - [Docker assets](infrastructure/docker/README.md)
 - [Contributing](CONTRIBUTING.md)
@@ -575,6 +609,11 @@ Key decisions to read first:
 | [0027](documentation/decisions/0027-real-time-paper-stream.md) | Real-time Binance stream for automatic paper trading |
 | [0028](documentation/decisions/0028-operations-alerts-and-audit-api.md) | Operations alerts and audit log API |
 | [0029](documentation/decisions/0029-production-stack-and-password-reset.md) | Production Compose stack and password reset |
+| [0030](documentation/decisions/0030-scheduled-production-verification.md) | Scheduled live Binance and Compose verification |
+| [0031](documentation/decisions/0031-link-performance-and-backtest-comparison.md) | Per-link performance and backtest comparison |
+| [0032](documentation/decisions/0032-dedicated-sandbox-runner-service.md) | Dedicated sandbox runner service |
+| [0033](documentation/decisions/0033-alert-email-and-webhook-delivery.md) | Alert email and webhook delivery |
+| [0034](documentation/decisions/0034-workspace-portfolio-limits.md) | Workspace portfolio limits |
 
 ## Roadmap
 
@@ -589,16 +628,17 @@ Key decisions to read first:
 | 7 | Paper trading engine, risk limits and dashboard page | Done |
 | 8 | Frontend dashboard and analytics | Done |
 
-Planned next steps: portfolio composition, a second market data provider,
-email or chat notifications for alerts, and account features such as email
-verification and two-factor login.
+Planned next steps: a second market data provider and account features such
+as email verification and two-factor login.
 
 ## Safety and limitations
 
 - **No live trading.** Aegis stores and simulates only. It has no brokerage
   credentials or real order endpoints.
 - **Strategy code is isolated.** Untrusted Python runs only in the Docker
-  sandbox. Without Docker, run and backtest requests fail with a clear error.
+  sandbox. In Compose, only the dedicated runner service mounts the Docker
+  socket. Without Docker or a configured runner service, run and backtest
+  requests fail with a clear error.
 - **Paper trading is simulated only.** Market orders fill at the latest
   stored close adjusted for account slippage; limit orders fill at their limit
   price through a per-minute task. Long and short positions are supported

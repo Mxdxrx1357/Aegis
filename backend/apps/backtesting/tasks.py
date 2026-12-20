@@ -5,7 +5,7 @@ import logging
 from celery import shared_task
 
 from apps.strategies.runner import StrategyRunner
-from apps.strategies.sandbox import DockerSandboxRunner
+from apps.strategies.runner_service import configured_runner
 
 from .models import BacktestRun
 from .services import (
@@ -23,7 +23,7 @@ class BacktestQueueError(RuntimeError):
 
 def get_runner() -> StrategyRunner:
     """Return the runner for background backtests. Tests patch this function."""
-    return DockerSandboxRunner()
+    return configured_runner()
 
 
 @shared_task

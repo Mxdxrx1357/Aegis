@@ -1,9 +1,10 @@
-# Celery worker image with the Docker CLI for the strategy sandbox.
+# Dedicated sandbox runner image with the Docker CLI.
 #
-# The worker mounts /var/run/docker.sock so DockerSandboxRunner can start
-# short-lived sandbox containers on the host daemon. Do not mount the Docker
-# socket into the public web container. Build from the repository root:
-#   docker build -f infrastructure/docker/worker.Dockerfile -t aegis-worker .
+# Only the runner service mounts /var/run/docker.sock. It receives validated
+# run requests from workers and starts short-lived sandbox containers on the
+# host daemon. Workers and the web app do not have Docker access. Build from
+# the repository root:
+#   docker build -f infrastructure/docker/worker.Dockerfile -t aegis-runner .
 
 FROM docker:27-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c AS docker-cli
 

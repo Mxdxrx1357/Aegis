@@ -7,6 +7,19 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Scheduled Production verification workflow that runs the live Binance stream
+  test and the production Compose worker-to-sandbox paper link check, plus the
+  `verify_compose_paper_link` management command.
+- Per-link paper performance endpoint with fees, slippage cost, drawdown and a
+  side-by-side comparison against the matching completed backtest.
+- Dedicated sandbox runner service with a narrow token-protected HTTP API,
+  workspace and global concurrency quotas, per-minute rate quotas and run
+  auditing. Only the runner service mounts the Docker socket.
+- Workspace alert email and webhook delivery with per-event deduplication,
+  resolve notices, delivery records and a notification settings API.
+- Workspace portfolio limits for gross exposure, net exposure, instrument
+  exposure, account allocation, link allocation and daily loss, with a
+  portfolio limits and exposures API.
 - Real-time Binance kline stream worker (`run_realtime_paper_stream`) that
   stores closed candles and triggers automatic paper strategy links, and
   reconnects at once when the active stream list changes.

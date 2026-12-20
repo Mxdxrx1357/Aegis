@@ -1,6 +1,5 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import F
-from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -8,14 +7,20 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .access import get_membership_or_404, require_write_role
-from .models import Alert, AuditLog, Membership, Workspace
+from .models import Alert, AuditLog, Membership, Workspace, WorkspaceNotificationSettings
 from .serializers import (
     AlertSerializer,
     AuditLogSerializer,
+    NotificationSettingsSerializer,
+    NotificationSettingsUpdateSerializer,
     WorkspaceCreateSerializer,
     WorkspaceSerializer,
 )
-from .services import create_workspace
+from .services import (
+    create_workspace,
+    resolve_alert,
+    update_notification_settings,
+)
 
 
 class WorkspaceListCreateView(APIView):
@@ -106,8 +111,41 @@ class WorkspaceAlertResolveView(APIView):
         ).first()
         if alert is None:
             raise NotFound("Alert not found.")
-        if not alert.is_resolved:
-            alert.is_resolved = True
-            alert.resolved_at = timezone.now()
-            alert.save(update_fields=["is_resolved", "resolved_at", "updated_at"])
+        alert = resolve_alert(alert=alert)
         return Response(AlertSerializer(alert).data)
+
+
+class WorkspaceNotificationSettingsView(APIView):
+    """Read or update alert email and webhook delivery settings."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _get_settings(self, workspace):
+        notification_settings, _ = WorkspaceNotificationSettings.objects.get_or_create(
+            workspace=workspace
+        )
+        return notification_settings
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        notification_settings = self._get_settings(membership.workspace)
+        return Response(NotificationSettingsSerializer(notification_settings).data)
+
+    def patch(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        serializer = NotificationSettingsUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            notification_settings = update_notification_settings(
+                workspace=membership.workspace,
+                email_enabled=data.get("email_enabled"),
+                webhook_url=data.get("webhook_url"),
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            if hasattr(exc, "message_dict"):
+                raise DRFValidationError(exc.message_dict) from exc
+            raise DRFValidationError({"detail": exc.messages}) from exc
+        return Response(NotificationSettingsSerializer(notification_settings).data)

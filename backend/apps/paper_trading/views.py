@@ -15,8 +15,10 @@ from rest_framework.views import APIView
 from apps.markets.models import Instrument
 from apps.strategies.models import StrategyVersion
 from apps.workspaces.access import get_membership_or_404, require_write_role
+from apps.workspaces.services import update_portfolio_limits
 
 from .models import PaperAccount, PaperOrder, PaperStrategyLink, PaperTradingControl
+from .performance import link_performance
 from .serializers import (
     PaperAccountCreateSerializer,
     PaperAccountRiskLimitsSerializer,
@@ -27,6 +29,7 @@ from .serializers import (
     PaperStrategyLinkCreateSerializer,
     PaperStrategyLinkSerializer,
     PaperStrategyLinkUpdateSerializer,
+    PortfolioLimitsUpdateSerializer,
 )
 from .services import (
     account_snapshot,
@@ -35,6 +38,7 @@ from .services import (
     create_strategy_link,
     delete_strategy_link,
     place_order,
+    portfolio_snapshot,
     set_auto_trading_paused,
     update_account_risk_limits,
     update_strategy_link,
@@ -373,6 +377,54 @@ class PaperStrategyLinkDetailView(APIView):
         link = self._get_link_or_404(workspace_id, account_id, link_id)
         delete_strategy_link(link=link, actor=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PaperStrategyLinkPerformanceView(APIView):
+    """Return paper performance and a matching-backtest comparison for one link."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, account_id, link_id):
+        get_membership_or_404(request.user, workspace_id)
+        link = (
+            PaperStrategyLink.objects.filter(
+                pk=link_id,
+                account_id=account_id,
+                account__workspace_id=workspace_id,
+            )
+            .select_related(
+                "account", "strategy_version__strategy", "instrument"
+            )
+            .first()
+        )
+        if link is None:
+            raise NotFound("Paper strategy link not found.")
+        return Response(link_performance(link))
+
+
+class PaperPortfolioView(APIView):
+    """Read or update workspace portfolio limits and current exposures."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        return Response(portfolio_snapshot(membership.workspace))
+
+    def patch(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        serializer = PortfolioLimitsUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            update_portfolio_limits(
+                workspace=membership.workspace,
+                limits=serializer.validated_data,
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(portfolio_snapshot(membership.workspace))
 
 
 class PaperOrderCancelView(APIView):

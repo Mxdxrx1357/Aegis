@@ -25,7 +25,7 @@ from .runner import (
     StrategySandboxError,
     run_strategy_version,
 )
-from .sandbox import DockerSandboxRunner
+from .runner_service import configured_runner
 from .serializers import (
     StrategyCreateSerializer,
     StrategyRunSerializer,
@@ -64,7 +64,7 @@ def _get_version_or_404(workspace_id, strategy_id, version_id) -> StrategyVersio
 
 def get_runner() -> StrategyRunner:
     """Return the runner for the run endpoint. Tests patch this function."""
-    return DockerSandboxRunner()
+    return configured_runner()
 
 
 class StrategyListCreateView(APIView):

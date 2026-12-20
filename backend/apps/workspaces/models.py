@@ -205,3 +205,160 @@ class Alert(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind}: {self.summary}"
+
+
+class AlertDelivery(models.Model):
+    """One outbound delivery attempt for an alert event.
+
+    A unique row per alert, channel, event and recipient deduplicates repeated
+    alert updates and repeated resolve calls.
+    """
+
+    class Channel(models.TextChoices):
+        EMAIL = "email", "Email"
+        WEBHOOK = "webhook", "Webhook"
+
+    class Event(models.TextChoices):
+        OPENED = "opened", "Opened"
+        RESOLVED = "resolved", "Resolved"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    alert = models.ForeignKey(
+        Alert,
+        on_delete=models.CASCADE,
+        related_name="deliveries",
+    )
+    channel = models.CharField(max_length=10, choices=Channel.choices)
+    event = models.CharField(max_length=10, choices=Event.choices)
+    recipient = models.CharField(max_length=500)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    error = models.CharField(max_length=500, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["alert", "channel", "event", "recipient"],
+                name="alert_delivery_unique_event_recipient",
+            ),
+            models.CheckConstraint(
+                condition=Q(channel__in=["email", "webhook"]),
+                name="alert_delivery_valid_channel",
+            ),
+            models.CheckConstraint(
+                condition=Q(event__in=["opened", "resolved"]),
+                name="alert_delivery_valid_event",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=["pending", "sent", "failed"]),
+                name="alert_delivery_valid_status",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.channel} {self.event} -> {self.recipient}"
+
+
+class WorkspaceNotificationSettings(models.Model):
+    """Workspace-level alert delivery settings."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.OneToOneField(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="notification_settings",
+    )
+    email_enabled = models.BooleanField(default=True)
+    webhook_url = models.CharField(max_length=500, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_workspace_notification_settings",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def clean(self):
+        super().clean()
+        url = (self.webhook_url or "").strip()
+        self.webhook_url = url
+        if url and not (url.startswith("http://") or url.startswith("https://")):
+            raise ValidationError(
+                {"webhook_url": "Webhook URL must start with http:// or https://."}
+            )
+
+    def __str__(self) -> str:
+        return f"Notification settings for {self.workspace_id}"
+
+
+PORTFOLIO_LIMIT_FIELDS = (
+    "max_gross_exposure",
+    "max_net_exposure",
+    "max_instrument_exposure",
+    "max_account_exposure",
+    "max_link_exposure",
+    "max_daily_loss",
+)
+
+
+class WorkspacePortfolioLimits(models.Model):
+    """Workspace-wide portfolio risk and allocation limits."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.OneToOneField(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="portfolio_limits",
+    )
+    max_gross_exposure = models.DecimalField(
+        max_digits=28, decimal_places=10, null=True, blank=True
+    )
+    max_net_exposure = models.DecimalField(
+        max_digits=28, decimal_places=10, null=True, blank=True
+    )
+    max_instrument_exposure = models.DecimalField(
+        max_digits=28, decimal_places=10, null=True, blank=True
+    )
+    max_account_exposure = models.DecimalField(
+        max_digits=28, decimal_places=10, null=True, blank=True
+    )
+    max_link_exposure = models.DecimalField(
+        max_digits=28, decimal_places=10, null=True, blank=True
+    )
+    max_daily_loss = models.DecimalField(
+        max_digits=28, decimal_places=10, null=True, blank=True
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_workspace_portfolio_limits",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(**{f"{field}__isnull": True})
+                | Q(**{f"{field}__gt": 0}),
+                name=f"portfolio_limits_positive_{field}",
+            )
+            for field in PORTFOLIO_LIMIT_FIELDS
+        ]
+
+    def __str__(self) -> str:
+        return f"Portfolio limits for {self.workspace_id}"

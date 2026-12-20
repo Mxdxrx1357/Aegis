@@ -232,6 +232,32 @@ SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE = int(
 )
 SANDBOX_SLOT_TTL_SECONDS = int(os.environ.get("SANDBOX_SLOT_TTL_SECONDS", "120"))
 
+# Dedicated sandbox runner service. When SANDBOX_RUNNER_URL is set, workers
+# and the web app send run requests to this service instead of starting
+# Docker containers directly. The service holds the Docker socket.
+SANDBOX_RUNNER_URL = os.environ.get("SANDBOX_RUNNER_URL", "").strip().rstrip("/")
+SANDBOX_RUNNER_TOKEN = os.environ.get("SANDBOX_RUNNER_TOKEN", "")
+SANDBOX_RUNNER_BIND = os.environ.get("SANDBOX_RUNNER_BIND", "127.0.0.1")
+SANDBOX_RUNNER_PORT = int(os.environ.get("SANDBOX_RUNNER_PORT", "8081"))
+SANDBOX_RUNNER_TIMEOUT_SECONDS = float(
+    os.environ.get("SANDBOX_RUNNER_TIMEOUT_SECONDS", "30")
+)
+SANDBOX_RUNNER_MAX_RUNS_PER_MINUTE = int(
+    os.environ.get("SANDBOX_RUNNER_MAX_RUNS_PER_MINUTE", "60")
+)
+SANDBOX_RUNNER_MAX_CONCURRENT_RUNS = int(
+    os.environ.get("SANDBOX_RUNNER_MAX_CONCURRENT_RUNS", "8")
+)
+SANDBOX_RUNNER_MAX_REQUEST_BYTES = int(
+    os.environ.get("SANDBOX_RUNNER_MAX_REQUEST_BYTES", "5000000")
+)
+SANDBOX_RUNNER_STALE_AFTER_SECONDS = int(
+    os.environ.get("SANDBOX_RUNNER_STALE_AFTER_SECONDS", "120")
+)
+# --- Alert delivery -----------------------------------------------------------
+# Outbound email and webhook calls use this timeout in seconds.
+ALERT_WEBHOOK_TIMEOUT_SECONDS = float(os.environ.get("ALERT_WEBHOOK_TIMEOUT_SECONDS", "5"))
+
 # --- Market data sync ---------------------------------------------------------
 # What the scheduled Binance sync fetches on each run: the timeframes to keep
 # up to date and how far back to refetch. The lookback rewrites recent bars and

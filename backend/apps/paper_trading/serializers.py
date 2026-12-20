@@ -189,3 +189,29 @@ class PaperOrderCreateSerializer(serializers.Serializer):
     limit_price = serializers.DecimalField(
         max_digits=28, decimal_places=10, required=False, allow_null=True
     )
+
+
+class PortfolioLimitsUpdateSerializer(serializers.Serializer):
+    max_gross_exposure = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_net_exposure = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_instrument_exposure = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_account_exposure = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_link_exposure = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_daily_loss = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Provide at least one portfolio limit field.")
+        return attrs

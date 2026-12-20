@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Strategy, StrategyVersion
+from .models import SandboxRunRecord, Strategy, StrategyVersion
 
 
 class StrategyVersionInline(admin.TabularInline):
@@ -42,3 +42,12 @@ class StrategyVersionAdmin(admin.ModelAdmin):
     def has_change_permission(self, request, obj=None):
         # Version rows are immutable.
         return False
+
+
+@admin.register(SandboxRunRecord)
+class SandboxRunRecordAdmin(admin.ModelAdmin):
+    list_display = ("started_at", "workspace", "status", "finished_at", "error")
+    list_filter = ("status",)
+    search_fields = ("error", "workspace__name")
+    list_select_related = ("workspace",)
+    readonly_fields = ("id", "started_at", "finished_at", "created_at")
