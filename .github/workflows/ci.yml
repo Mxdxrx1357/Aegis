@@ -72,6 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DJANGO_DEBUG: "true"
+      AEGIS_FAST_PASSWORD_HASHER: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -98,7 +99,7 @@ jobs:
         working-directory: backend
         run: |
           python manage.py migrate
-          python manage.py seed_demo
+          python manage.py prepare_e2e
 
       - name: Start backend
         working-directory: backend

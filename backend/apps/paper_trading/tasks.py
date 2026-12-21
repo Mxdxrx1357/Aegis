@@ -10,6 +10,7 @@ from apps.markets.models import Instrument
 from .models import PaperAccount
 from .services import (
     catch_up_strategy_links,
+    evaluate_paper_drift as evaluate_paper_drift_service,
     evaluate_paper_safety_pauses as evaluate_paper_safety_pauses_service,
     process_new_candles,
     process_pending_orders,
@@ -36,6 +37,12 @@ def catch_up_paper_strategy_links() -> int:
 def evaluate_paper_safety_pauses() -> int:
     """Scheduled task: auto-pause accounts and links on safety breaches."""
     return evaluate_paper_safety_pauses_service()
+
+
+@shared_task
+def evaluate_paper_drift() -> int:
+    """Scheduled task: alert when paper results drift from matching backtests."""
+    return evaluate_paper_drift_service()
 
 
 @shared_task

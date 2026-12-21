@@ -7,7 +7,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from .models import Candle, Instrument
+from .models import Candle, Instrument, MarketQualityIncident
 from .quality import check_candle_quality, market_quality_status
 from .selectors import DEFAULT_CANDLE_LIMIT, MAX_CANDLE_LIMIT, get_candles, list_instruments
 from .serializers import CandleSerializer, InstrumentSerializer
@@ -124,6 +124,41 @@ class MarketQualityView(APIView):
 
     def get(self, request):
         return Response(market_quality_status())
+
+
+class MarketQualityIncidentListView(APIView):
+    """List quality incidents. Use ``?status=open|resolved|all``."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = MarketQualityIncident.objects.select_related("instrument")
+        status_filter = (request.query_params.get("status") or "open").lower()
+        if status_filter == "open":
+            queryset = queryset.filter(status=MarketQualityIncident.Status.OPEN)
+        elif status_filter == "resolved":
+            queryset = queryset.filter(status=MarketQualityIncident.Status.RESOLVED)
+        elif status_filter != "all":
+            raise DRFValidationError({"status": "Status must be open, resolved or all."})
+        return Response(
+            [
+                {
+                    "id": str(item.id),
+                    "instrument_id": str(item.instrument_id),
+                    "symbol": item.instrument.symbol,
+                    "exchange": item.instrument.exchange,
+                    "timeframe": item.timeframe,
+                    "reason": item.reason,
+                    "status": item.status,
+                    "summary": item.summary,
+                    "details": item.details,
+                    "opened_at": item.opened_at.isoformat(),
+                    "last_seen_at": item.last_seen_at.isoformat(),
+                    "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
+                }
+                for item in queryset[:200]
+            ]
+        )
 
 
 class CandleQualityView(APIView):

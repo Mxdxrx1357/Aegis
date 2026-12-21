@@ -5,10 +5,13 @@ task then calls ``execute_backtest_run``, which loads candles, runs the
 strategy version through the runner, simulates fills and stores the result.
 """
 
+import itertools
 import logging
+import uuid
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils import timezone
 
 from apps.markets.models import Candle, Instrument
@@ -31,7 +34,7 @@ from .engine import (
     periods_per_year_for,
     simulate,
 )
-from .models import BacktestRun
+from .models import BacktestBatch, BacktestRun, PortfolioBacktest
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +198,7 @@ def create_backtest_run(
     parameters: dict | None = None,
     created_by=None,
     status: str = BacktestRun.Status.PENDING,
+    batch_id=None,
 ) -> BacktestRun:
     """Validate a backtest request and store a run in ``status``.
 
@@ -226,6 +230,7 @@ def create_backtest_run(
         parameters=parameters,
         status=status,
         created_by=created_by,
+        batch_id=batch_id,
     )
 
 
@@ -233,11 +238,13 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
     """Execute one running run using only its stored inputs."""
     candles = _load_candles(run)
     prices = [float(candle.close) for candle in candles]
+    strategy_parameters = dict(run.parameters or {})
+    strategy_parameters.pop("_walkforward", None)
     try:
         run_result = run_strategy_version(
             version=run.strategy_version,
             prices=prices,
-            parameters=run.parameters,
+            parameters=strategy_parameters,
             runner=runner,
         )
     except StrategyInputError as exc:
@@ -319,6 +326,7 @@ def execute_backtest(
     parameters: dict | None = None,
     created_by=None,
     run: BacktestRun | None = None,
+    batch_id=None,
 ) -> BacktestRun:
     """Run and store a backtest for one strategy version and instrument.
 

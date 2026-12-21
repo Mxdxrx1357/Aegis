@@ -6,14 +6,32 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from django.conf import settings
+from django.contrib.auth import authenticate, login, logout
+
 from .serializers import (
+    EmailVerifySerializer,
     LoginSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
     SignupSerializer,
+    TwoFactorCodeSerializer,
+    TwoFactorDisableSerializer,
+    TwoFactorLoginSerializer,
     UserSerializer,
 )
-from .services import confirm_password_reset, register_user, request_password_reset
+from .services import (
+    confirm_password_reset,
+    create_two_factor_challenge,
+    disable_two_factor,
+    enable_two_factor,
+    register_user,
+    request_email_verification,
+    request_password_reset,
+    setup_two_factor,
+    verify_email_address,
+    verify_two_factor_login,
+)
 from .throttles import (
     LoginEmailThrottle,
     LoginIPThrottle,
@@ -75,8 +93,127 @@ class LoginView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if getattr(settings, "REQUIRE_EMAIL_VERIFICATION", False) and not user.email_verified:
+            return Response(
+                {
+                    "detail": "Verify your email address before signing in.",
+                    "code": "email_not_verified",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if user.two_factor_enabled:
+            return Response(
+                {
+                    "two_factor_required": True,
+                    "challenge": create_two_factor_challenge(user),
+                }
+            )
         login(request, user)
         return Response(UserSerializer(user).data)
+
+
+class TwoFactorLoginView(APIView):
+    """Complete a login with a TOTP code or recovery code."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+    throttle_classes = [LoginIPThrottle]
+
+    def post(self, request):
+        serializer = TwoFactorLoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            user = verify_two_factor_login(
+                challenge=serializer.validated_data["challenge"],
+                code=serializer.validated_data["code"],
+            )
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        login(request, user)
+        return Response(UserSerializer(user).data)
+
+
+class EmailVerifyView(APIView):
+    """Verify an email address from the emailed token."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = EmailVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            user = verify_email_address(token=serializer.validated_data["token"])
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        return Response({"detail": "Email address verified.", "email_verified": user.email_verified})
+
+
+class EmailVerificationResendView(APIView):
+    """Send a new verification email to the signed-in user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        try:
+            request_email_verification(request.user)
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        except Exception as exc:  # noqa: BLE001 - return a clear mail failure.
+            return Response(
+                {"detail": f"Could not send verification email: {exc}"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response({"detail": "Verification email sent."})
+
+
+class TwoFactorSetupView(APIView):
+    """Start two-factor setup and return the shared secret."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        try:
+            data = setup_two_factor(request.user)
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        return Response(data)
+
+
+class TwoFactorEnableView(APIView):
+    """Confirm a TOTP code and enable two-factor login."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = TwoFactorCodeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            recovery_codes = enable_two_factor(
+                request.user, code=serializer.validated_data["code"]
+            )
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        return Response(
+            {"two_factor_enabled": True, "recovery_codes": recovery_codes}
+        )
+
+
+class TwoFactorDisableView(APIView):
+    """Disable two-factor login after checking the password."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = TwoFactorDisableSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            disable_two_factor(
+                request.user, password=serializer.validated_data["password"]
+            )
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        return Response({"two_factor_enabled": False})
 
 
 class LogoutView(APIView):

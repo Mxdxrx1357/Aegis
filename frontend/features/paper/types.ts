@@ -15,6 +15,8 @@ export type PaperOrder = {
   order_type: string;
   quantity: string;
   limit_price: string | null;
+  stop_price?: string | null;
+  not_before?: string | null;
   status: string;
   reject_reason: string;
   filled_at: string | null;
@@ -44,10 +46,14 @@ export type PaperAccount = {
   cash: string;
   fee_rate: string;
   slippage_bps: string;
+  spread_bps?: string;
+  fill_delay_seconds?: number;
+  volume_limit_pct?: string;
   max_order_value: string | null;
   max_position_value: string | null;
   daily_loss_limit: string | null;
   is_active: boolean;
+  archived_at?: string | null;
   trading_paused: boolean;
   paused_at: string | null;
   auto_paused: boolean;
@@ -106,6 +112,10 @@ export type PaperStrategyLink = {
   auto_paused_at: string | null;
   last_signal: number | null;
   last_candle_at: string | null;
+  last_drift_checked_at?: string | null;
+  last_drift_status?: string;
+  last_drift_return_gap?: string | null;
+  last_drift_drawdown_gap?: string | null;
   last_error: string;
   created_by_id: string | null;
   created_at: string;

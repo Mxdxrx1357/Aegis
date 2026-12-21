@@ -1,6 +1,14 @@
 from rest_framework import serializers
 
-from .models import Alert, AlertDelivery, AuditLog, Workspace, WorkspaceNotificationSettings
+from .models import (
+    Alert,
+    AlertDelivery,
+    ApiToken,
+    AuditLog,
+    ServiceHeartbeat,
+    Workspace,
+    WorkspaceNotificationSettings,
+)
 
 
 class WorkspaceSerializer(serializers.ModelSerializer):
@@ -14,17 +22,32 @@ class WorkspaceSerializer(serializers.ModelSerializer):
 
 
 class AlertSerializer(serializers.ModelSerializer):
+    severity = serializers.CharField(read_only=True)
+    acknowledged_by_email = serializers.EmailField(
+        source="acknowledged_by.email", read_only=True, allow_null=True
+    )
+    assigned_to_email = serializers.EmailField(
+        source="assigned_to.email", read_only=True, allow_null=True
+    )
+
     class Meta:
         model = Alert
         fields = [
             "id",
             "kind",
+            "severity",
             "summary",
             "detail",
             "source_type",
             "source_id",
             "is_resolved",
             "resolved_at",
+            "acknowledged_at",
+            "acknowledged_by_email",
+            "snoozed_until",
+            "assigned_to",
+            "assigned_to_email",
+            "escalated_at",
             "created_at",
             "updated_at",
         ]
@@ -98,6 +121,8 @@ class NotificationSettingsSerializer(serializers.ModelSerializer):
             "quiet_hours_end",
             "email_min_severity",
             "webhook_min_severity",
+            "escalation_minutes",
+            "webhook_format",
             "updated_at",
         ]
         read_only_fields = ["updated_at"]
@@ -118,8 +143,56 @@ class NotificationSettingsUpdateSerializer(serializers.Serializer):
     webhook_min_severity = serializers.ChoiceField(
         choices=Alert.Severity.choices, required=False
     )
+    escalation_minutes = serializers.IntegerField(
+        required=False, min_value=0, max_value=1440
+    )
+    webhook_format = serializers.ChoiceField(
+        choices=["auto", "generic", "slack", "discord"], required=False
+    )
 
     def validate(self, attrs):
         if not attrs:
             raise serializers.ValidationError("Provide at least one notification setting.")
         return attrs
+
+
+class AlertSnoozeSerializer(serializers.Serializer):
+    snoozed_until = serializers.DateTimeField()
+
+
+class AlertAssignSerializer(serializers.Serializer):
+    assigned_to = serializers.UUIDField(required=False, allow_null=True)
+
+
+class ApiTokenSerializer(serializers.ModelSerializer):
+    created_by_email = serializers.EmailField(
+        source="created_by.email", read_only=True, allow_null=True
+    )
+
+    class Meta:
+        model = ApiToken
+        fields = [
+            "id",
+            "workspace_id",
+            "name",
+            "prefix",
+            "read_only",
+            "expires_at",
+            "revoked_at",
+            "last_used_at",
+            "created_by_email",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class ApiTokenCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class ServiceHeartbeatSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ServiceHeartbeat
+        fields = ["service", "last_seen", "detail", "updated_at"]
+        read_only_fields = fields

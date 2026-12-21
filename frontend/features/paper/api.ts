@@ -27,6 +27,7 @@ export type CreateOrderInput = {
   order_type: string;
   quantity: string;
   limit_price?: string;
+  stop_price?: string;
 };
 
 export type CreateStrategyLinkInput = {
@@ -47,6 +48,9 @@ export type UpdateRiskLimitsInput = {
   max_order_value?: string | null;
   max_position_value?: string | null;
   daily_loss_limit?: string | null;
+  spread_bps?: string;
+  fill_delay_seconds?: number;
+  volume_limit_pct?: string;
 };
 
 export type UpdatePortfolioLimitsInput = {

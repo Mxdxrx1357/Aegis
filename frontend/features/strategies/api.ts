@@ -12,10 +12,45 @@ export function getMe(): Promise<User> {
   return apiFetch<User>("/auth/me/");
 }
 
-export function login(email: string, password: string): Promise<User> {
-  return apiFetch<User>("/auth/login/", {
+export type LoginResult =
+  | User
+  | { two_factor_required: true; challenge: string };
+
+export function login(email: string, password: string): Promise<LoginResult> {
+  return apiFetch<LoginResult>("/auth/login/", {
     method: "POST",
     body: JSON.stringify({ email, password }),
+  });
+}
+
+export function loginTwoFactor(challenge: string, code: string): Promise<User> {
+  return apiFetch<User>("/auth/2fa/login/", {
+    method: "POST",
+    body: JSON.stringify({ challenge, code }),
+  });
+}
+
+export function verifyEmail(token: string): Promise<{ detail: string }> {
+  return apiFetch<{ detail: string }>("/auth/verify-email/", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
+}
+
+export function resendEmailVerification(): Promise<{ detail: string }> {
+  return apiFetch<{ detail: string }>("/auth/verify-email/resend/", { method: "POST" });
+}
+
+export function setupTwoFactor(): Promise<{ secret: string; otpauth_uri: string }> {
+  return apiFetch<{ secret: string; otpauth_uri: string }>("/auth/2fa/setup/", {
+    method: "POST",
+  });
+}
+
+export function enableTwoFactor(code: string): Promise<{ recovery_codes: string[] }> {
+  return apiFetch<{ recovery_codes: string[] }>("/auth/2fa/enable/", {
+    method: "POST",
+    body: JSON.stringify({ code }),
   });
 }
 

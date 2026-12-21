@@ -7,7 +7,8 @@ from celery import shared_task
 from apps.strategies.runner import StrategyRunner
 from apps.strategies.runner_service import configured_runner
 
-from .models import BacktestRun
+from .batches import execute_backtest_batch, execute_portfolio_backtest
+from .models import BacktestBatch, BacktestRun, PortfolioBacktest
 from .services import (
     QUEUE_FAILURE_MESSAGE,
     execute_backtest_run,
@@ -40,4 +41,44 @@ def enqueue_backtest(run: BacktestRun) -> None:
     except Exception as exc:
         logger.exception("Could not queue backtest run %s", run.id)
         fail_backtest_run(run, QUEUE_FAILURE_MESSAGE)
+        raise BacktestQueueError(QUEUE_FAILURE_MESSAGE) from exc
+
+
+@shared_task
+def run_backtest_batch_task(batch_id: str) -> str:
+    """Execute every run in a sweep or walk-forward batch."""
+    batch = execute_backtest_batch(batch_id, runner=get_runner())
+    return batch.status if batch is not None else "missing"
+
+
+@shared_task
+def run_portfolio_backtest_task(portfolio_id: str) -> str:
+    """Execute every leg of a portfolio backtest."""
+    portfolio = execute_portfolio_backtest(portfolio_id, runner=get_runner())
+    return portfolio.status if portfolio is not None else "missing"
+
+
+def enqueue_batch(batch: BacktestBatch) -> None:
+    """Send a batch to Celery. Mark it failed if the queue is down."""
+    try:
+        run_backtest_batch_task.delay(str(batch.id))
+    except Exception as exc:
+        logger.exception("Could not queue backtest batch %s", batch.id)
+        BacktestBatch.objects.filter(pk=batch.pk).update(
+            status=BacktestBatch.Status.FAILED,
+            error_message=QUEUE_FAILURE_MESSAGE,
+        )
+        raise BacktestQueueError(QUEUE_FAILURE_MESSAGE) from exc
+
+
+def enqueue_portfolio(portfolio: PortfolioBacktest) -> None:
+    """Send a portfolio backtest to Celery. Mark it failed if the queue is down."""
+    try:
+        run_portfolio_backtest_task.delay(str(portfolio.id))
+    except Exception as exc:
+        logger.exception("Could not queue portfolio backtest %s", portfolio.id)
+        PortfolioBacktest.objects.filter(pk=portfolio.pk).update(
+            status=PortfolioBacktest.Status.FAILED,
+            error_message=QUEUE_FAILURE_MESSAGE,
+        )
         raise BacktestQueueError(QUEUE_FAILURE_MESSAGE) from exc

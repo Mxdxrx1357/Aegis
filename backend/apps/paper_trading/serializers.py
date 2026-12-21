@@ -30,6 +30,8 @@ class PaperOrderSerializer(serializers.ModelSerializer):
             "order_type",
             "quantity",
             "limit_price",
+            "stop_price",
+            "not_before",
             "status",
             "reject_reason",
             "filled_at",
@@ -56,10 +58,14 @@ class PaperAccountSerializer(serializers.ModelSerializer):
             "cash",
             "fee_rate",
             "slippage_bps",
+            "spread_bps",
+            "fill_delay_seconds",
+            "volume_limit_pct",
             "max_order_value",
             "max_position_value",
             "daily_loss_limit",
             "is_active",
+            "archived_at",
             "trading_paused",
             "paused_at",
             "auto_paused",
@@ -102,6 +108,10 @@ class PaperStrategyLinkSerializer(serializers.ModelSerializer):
             "auto_paused",
             "auto_pause_reason",
             "auto_paused_at",
+            "last_drift_checked_at",
+            "last_drift_status",
+            "last_drift_return_gap",
+            "last_drift_drawdown_gap",
             "last_signal",
             "last_candle_at",
             "last_error",
@@ -155,6 +165,15 @@ class PaperAccountCreateSerializer(serializers.Serializer):
     slippage_bps = serializers.DecimalField(
         max_digits=10, decimal_places=4, required=False, default=Decimal("0")
     )
+    spread_bps = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False, default=Decimal("0")
+    )
+    fill_delay_seconds = serializers.IntegerField(
+        required=False, default=0, min_value=0, max_value=86400
+    )
+    volume_limit_pct = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False, default=Decimal("0")
+    )
     max_order_value = serializers.DecimalField(
         max_digits=28, decimal_places=10, required=False, allow_null=True
     )
@@ -175,6 +194,15 @@ class PaperAccountRiskLimitsSerializer(serializers.Serializer):
     )
     daily_loss_limit = serializers.DecimalField(
         max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    spread_bps = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False
+    )
+    fill_delay_seconds = serializers.IntegerField(
+        required=False, min_value=0, max_value=86400
+    )
+    volume_limit_pct = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False
     )
 
     def validate(self, attrs):
@@ -200,6 +228,30 @@ class PaperOrderCreateSerializer(serializers.Serializer):
     quantity = serializers.DecimalField(max_digits=36, decimal_places=12)
     limit_price = serializers.DecimalField(
         max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    stop_price = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+
+
+class PaperAccountCloneSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+
+
+class PaperAccountArchiveSerializer(serializers.Serializer):
+    archived = serializers.BooleanField()
+
+
+class PaperAccountCashAdjustmentSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=28, decimal_places=10)
+    reason = serializers.CharField(max_length=200)
+
+
+class PaperBulkControlSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["pause", "resume"])
+    scope = serializers.ChoiceField(choices=["accounts", "links", "all"], required=False, default="accounts")
+    account_ids = serializers.ListField(
+        child=serializers.UUIDField(), required=False, allow_empty=True
     )
 
 

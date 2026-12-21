@@ -1,10 +1,4 @@
-"""Celery tasks for scheduled market data ingestion.
-
-``sync_binance_candles`` runs from Celery Beat (see ``CELERY_BEAT_SCHEDULE``).
-For each tracked Binance instrument it refetches a short recent window for each
-configured timeframe and upserts the bars. A failed request for one instrument
-is logged and recorded; it does not stop the other instruments.
-"""
+"""Celery tasks for market data sync, repair and provider cross-checks."""
 
 import logging
 from collections.abc import Iterable
@@ -14,9 +8,17 @@ from celery import shared_task
 from django.conf import settings
 from django.utils import timezone
 
-from apps.markets.adapters import BinanceSpotAdapter, MarketDataProviderError
+from apps.markets.adapters import (
+    BinanceSpotAdapter,
+    KrakenSpotAdapter,
+    MarketDataProviderError,
+)
 from apps.markets.ingestion import MarketDataAdapter, floor_to_timeframe, ingest_from_adapter
-from apps.markets.models import Instrument
+from apps.markets.models import Candle, Instrument
+from apps.markets.quality import (
+    cross_check_provider,
+    monitor_market_quality,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +29,12 @@ def sync_tracked_binance_candles(
     now: datetime,
     timeframes: Iterable[str] | None = None,
     lookback: timedelta | None = None,
+    fallback_adapter: MarketDataAdapter | None = None,
 ) -> dict:
     """Fetch recent candles for every tracked Binance instrument.
 
-    For each timeframe the window runs from ``floor(now - lookback)`` to
-    ``floor(now)`` on the timeframe grid. Returns a summary with the counts of
-    inserted, updated and rejected candles and a ``failed`` list.
+    When the primary provider fails and ``fallback_adapter`` is set, the same
+    window is requested from the fallback provider.
     """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
@@ -42,12 +44,20 @@ def sync_tracked_binance_candles(
         lookback = settings.MARKET_DATA_SYNC_LOOKBACK
     timeframes = list(timeframes)
 
-    summary = {"inserted": 0, "updated": 0, "rejected": 0, "failed": []}
+    summary = {
+        "inserted": 0,
+        "updated": 0,
+        "rejected": 0,
+        "failed": [],
+        "fallback_used": 0,
+    }
     instruments = Instrument.objects.filter(is_active=True, exchange__iexact="BINANCE")
     for instrument in instruments:
         for timeframe in timeframes:
             start = floor_to_timeframe(now - lookback, timeframe)
             end = floor_to_timeframe(now, timeframe)
+            result = None
+            error = None
             try:
                 result = ingest_from_adapter(
                     adapter=adapter,
@@ -57,14 +67,37 @@ def sync_tracked_binance_candles(
                     end=end,
                 )
             except MarketDataProviderError as exc:
+                error = exc
+                if fallback_adapter is not None:
+                    try:
+                        result = ingest_from_adapter(
+                            adapter=fallback_adapter,
+                            instrument=instrument,
+                            timeframe=timeframe,
+                            start=start,
+                            end=end,
+                        )
+                        summary["fallback_used"] += 1
+                        logger.warning(
+                            "Primary provider failed for %s %s; used fallback: %s",
+                            instrument,
+                            timeframe,
+                            exc,
+                        )
+                        error = None
+                    except (MarketDataProviderError, ValueError) as fallback_exc:
+                        error = MarketDataProviderError(
+                            f"{exc}; fallback failed: {fallback_exc}"
+                        )
+            if error is not None:
                 logger.warning(
-                    "Market data sync failed for %s %s: %s", instrument, timeframe, exc
+                    "Market data sync failed for %s %s: %s", instrument, timeframe, error
                 )
                 summary["failed"].append(
                     {
                         "instrument": str(instrument),
                         "timeframe": timeframe,
-                        "error": str(exc),
+                        "error": str(error),
                     }
                 )
                 continue
@@ -83,8 +116,17 @@ def sync_tracked_binance_candles(
 
 @shared_task(ignore_result=True)
 def sync_binance_candles() -> dict:
-    """Scheduled task: sync recent Binance candles for tracked instruments."""
-    summary = sync_tracked_binance_candles(adapter=BinanceSpotAdapter(), now=timezone.now())
+    """Scheduled task: sync recent Binance candles with a fallback provider."""
+    fallback = (
+        KrakenSpotAdapter()
+        if getattr(settings, "MARKET_DATA_FALLBACK_ENABLED", True)
+        else None
+    )
+    summary = sync_tracked_binance_candles(
+        adapter=BinanceSpotAdapter(),
+        fallback_adapter=fallback,
+        now=timezone.now(),
+    )
     logger.info(
         "Binance candle sync finished: %d inserted, %d updated, %d rejected, %d failed",
         summary["inserted"],
@@ -93,3 +135,51 @@ def sync_binance_candles() -> dict:
         len(summary["failed"]),
     )
     return summary
+
+
+@shared_task(ignore_result=True)
+def monitor_and_repair_market_data() -> dict:
+    """Scheduled task: check quality, repair gaps and update incident history."""
+    now = timezone.now()
+    adapter = BinanceSpotAdapter() if getattr(settings, "MARKET_DATA_REPAIR_ENABLED", True) else None
+    checked = monitor_market_quality(now=now, adapter=adapter, repair=adapter is not None)
+    return {"checked": checked}
+
+
+@shared_task(ignore_result=True)
+def cross_check_market_data() -> dict:
+    """Scheduled task: compare stored candles with the second provider."""
+    if not getattr(settings, "MARKET_DATA_CROSS_CHECK_ENABLED", True):
+        return {"checked": 0, "mismatches": 0}
+    now = timezone.now()
+    lookback = getattr(settings, "MARKET_DATA_CROSS_CHECK_LOOKBACK", timedelta(days=2))
+    adapter = KrakenSpotAdapter()
+    checked = 0
+    mismatches = 0
+    instruments = Instrument.objects.filter(
+        is_active=True, exchange__iexact="BINANCE", market=Instrument.Market.CRYPTO
+    )
+    for instrument in instruments:
+        timeframes = list(
+            Candle.objects.filter(instrument=instrument)
+            .values_list("timeframe", flat=True)
+            .distinct()
+        )
+        for timeframe in timeframes:
+            if timeframe not in ("1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"):
+                continue
+            try:
+                mismatches += cross_check_provider(
+                    instrument,
+                    timeframe,
+                    adapter,
+                    now=now,
+                    lookback=lookback,
+                    tolerance=getattr(settings, "MARKET_DATA_CROSS_CHECK_TOLERANCE", 0.02),
+                )
+                checked += 1
+            except Exception:  # noqa: BLE001 - one provider error must not stop checks.
+                logger.exception(
+                    "Market data cross-check failed for %s %s", instrument, timeframe
+                )
+    return {"checked": checked, "mismatches": mismatches}

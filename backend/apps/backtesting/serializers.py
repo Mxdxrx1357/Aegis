@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from apps.markets.models import Candle
 
-from .models import BacktestRun
+from .models import BacktestBatch, BacktestRun, PortfolioBacktest
 
 
 class BacktestRunListSerializer(serializers.ModelSerializer):
@@ -23,6 +23,7 @@ class BacktestRunListSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "workspace_id",
+            "batch_id",
             "strategy_id",
             "strategy_name",
             "version_id",
@@ -104,3 +105,94 @@ class BacktestCreateSerializer(serializers.Serializer):
                 {"slippage_bps": "Slippage cannot be negative."}
             )
         return attrs
+
+
+class BacktestBatchSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BacktestBatch
+        fields = [
+            "id",
+            "workspace_id",
+            "kind",
+            "status",
+            "parameters",
+            "total_runs",
+            "completed_runs",
+            "metrics",
+            "error_message",
+            "created_by_id",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class BacktestSweepCreateSerializer(BacktestCreateSerializer):
+    parameter_grid = serializers.DictField()
+
+    def validate_parameter_grid(self, value):
+        if not value:
+            raise serializers.ValidationError("Provide at least one parameter with values.")
+        for key, options in value.items():
+            if not isinstance(options, list) or not options:
+                raise serializers.ValidationError(
+                    f"Parameter '{key}' must map to a non-empty list."
+                )
+        return value
+
+
+class BacktestWalkForwardCreateSerializer(BacktestSweepCreateSerializer):
+    train_bars = serializers.IntegerField(min_value=2, default=60)
+    test_bars = serializers.IntegerField(min_value=2, default=20)
+
+
+class PortfolioLegSerializer(serializers.Serializer):
+    version_id = serializers.UUIDField()
+    instrument_id = serializers.UUIDField()
+    weight = serializers.DecimalField(
+        max_digits=12, decimal_places=6, required=False, default=Decimal("1")
+    )
+    parameters = serializers.DictField(required=False)
+
+
+class PortfolioBacktestCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+    timeframe = serializers.ChoiceField(choices=Candle.Timeframe.choices)
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    initial_capital = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, default=Decimal("10000")
+    )
+    fee_rate = serializers.DecimalField(
+        max_digits=10, decimal_places=8, required=False, default=Decimal("0.001")
+    )
+    slippage_bps = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False, default=Decimal("0")
+    )
+    legs = PortfolioLegSerializer(many=True)
+
+
+class PortfolioBacktestSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PortfolioBacktest
+        fields = [
+            "id",
+            "workspace_id",
+            "name",
+            "timeframe",
+            "start",
+            "end",
+            "initial_capital",
+            "fee_rate",
+            "slippage_bps",
+            "legs",
+            "status",
+            "error_message",
+            "metrics",
+            "equity_curve",
+            "leg_results",
+            "created_by_id",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields

@@ -1,12 +1,18 @@
 from django.urls import path
 
 from .views import (
+    EmailVerificationResendView,
+    EmailVerifyView,
     LoginView,
     LogoutView,
     MeView,
     PasswordResetConfirmView,
     PasswordResetRequestView,
     SignupView,
+    TwoFactorDisableView,
+    TwoFactorEnableView,
+    TwoFactorLoginView,
+    TwoFactorSetupView,
 )
 
 app_name = "accounts"
@@ -22,4 +28,14 @@ urlpatterns = [
         PasswordResetConfirmView.as_view(),
         name="password-reset-confirm",
     ),
+    path("verify-email/", EmailVerifyView.as_view(), name="verify-email"),
+    path(
+        "verify-email/resend/",
+        EmailVerificationResendView.as_view(),
+        name="verify-email-resend",
+    ),
+    path("2fa/login/", TwoFactorLoginView.as_view(), name="two-factor-login"),
+    path("2fa/setup/", TwoFactorSetupView.as_view(), name="two-factor-setup"),
+    path("2fa/enable/", TwoFactorEnableView.as_view(), name="two-factor-enable"),
+    path("2fa/disable/", TwoFactorDisableView.as_view(), name="two-factor-disable"),
 ]

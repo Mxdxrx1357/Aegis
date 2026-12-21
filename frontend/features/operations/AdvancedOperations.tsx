@@ -1,0 +1,409 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+import { errorMessage } from "@/lib/api";
+
+import {
+  acknowledgeAlert,
+  assignAlert,
+  createApiToken,
+  createScheduledReport,
+  getSystemHealth,
+  listApiTokens,
+  listQualityIncidents,
+  listScheduledReports,
+  revokeApiToken,
+  runScheduledReport,
+  snoozeAlert,
+} from "./api";
+import type {
+  ApiToken,
+  QualityIncident,
+  ScheduledReport,
+  SystemHealth,
+  WorkspaceAlert,
+} from "./types";
+
+type Props = {
+  workspaceId: string;
+  userId: string;
+  alerts: WorkspaceAlert[];
+  onAlertsChanged: () => void | Promise<void>;
+};
+
+export default function AdvancedOperations({
+  workspaceId,
+  userId,
+  alerts,
+  onAlertsChanged,
+}: Props) {
+  const [health, setHealth] = useState<SystemHealth | null>(null);
+  const [services, setServices] = useState<QualityIncident[]>([]);
+  const [tokens, setTokens] = useState<ApiToken[]>([]);
+  const [reports, setReports] = useState<ScheduledReport[]>([]);
+  const [newToken, setNewToken] = useState<ApiToken | null>(null);
+  const [tokenName, setTokenName] = useState("");
+  const [reportName, setReportName] = useState("");
+  const [reportFrequency, setReportFrequency] = useState("daily");
+  const [reportRecipients, setReportRecipients] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!workspaceId) return;
+    try {
+      const [healthData, incidentData, tokenData, reportData] = await Promise.all([
+        getSystemHealth(workspaceId),
+        listQualityIncidents("open"),
+        listApiTokens(workspaceId),
+        listScheduledReports(workspaceId),
+      ]);
+      setHealth(healthData);
+      setServices(incidentData);
+      setTokens(tokenData);
+      setReports(reportData);
+    } catch (loadError) {
+      setError(errorMessage(loadError));
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    setHealth(null);
+    setServices([]);
+    setTokens([]);
+    setReports([]);
+    setNewToken(null);
+    setMessage(null);
+    setError(null);
+    void load();
+  }, [load]);
+
+  async function handleAlertAction(
+    alertId: string,
+    action: "ack" | "snooze" | "assign",
+  ) {
+    setBusy(alertId);
+    setError(null);
+    try {
+      if (action === "ack") {
+        await acknowledgeAlert(workspaceId, alertId);
+      } else if (action === "snooze") {
+        await snoozeAlert(
+          workspaceId,
+          alertId,
+          new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        );
+      } else {
+        await assignAlert(workspaceId, alertId, userId);
+      }
+      await onAlertsChanged();
+    } catch (actionError) {
+      setError(errorMessage(actionError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleCreateToken(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!tokenName.trim()) return;
+    setBusy("token");
+    setError(null);
+    try {
+      const created = await createApiToken(workspaceId, tokenName.trim());
+      setNewToken(created);
+      setTokenName("");
+      setTokens(await listApiTokens(workspaceId));
+    } catch (tokenError) {
+      setError(errorMessage(tokenError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRevokeToken(tokenId: string) {
+    setBusy(tokenId);
+    try {
+      await revokeApiToken(workspaceId, tokenId);
+      setTokens(await listApiTokens(workspaceId));
+    } catch (tokenError) {
+      setError(errorMessage(tokenError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleCreateReport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reportName.trim()) return;
+    setBusy("report");
+    setError(null);
+    setMessage(null);
+    try {
+      await createScheduledReport(workspaceId, {
+        name: reportName.trim(),
+        frequency: reportFrequency,
+        hour_utc: 8,
+        weekday: 0,
+        recipients: reportRecipients
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean),
+      });
+      setReportName("");
+      setMessage("Scheduled report saved.");
+      setReports(await listScheduledReports(workspaceId));
+    } catch (reportError) {
+      setError(errorMessage(reportError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRunReport(reportId: string) {
+    setBusy(reportId);
+    setError(null);
+    try {
+      await runScheduledReport(workspaceId, reportId);
+      setMessage("Report sent.");
+      setReports(await listScheduledReports(workspaceId));
+    } catch (reportError) {
+      setError(errorMessage(reportError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const openAlerts = alerts.filter((alert) => !alert.is_resolved);
+
+  return (
+    <>
+      {error ? <p className="error" role="alert">{error}</p> : null}
+      {message ? <p className="muted" role="status">{message}</p> : null}
+
+      <section className="card">
+        <h2>Service health</h2>
+        {health ? (
+          <>
+            <p className="muted">
+              Overall status: <strong>{health.status}</strong>. Queue: {health.queue.status}
+              {health.queue.pending_backtests_old || health.queue.due_alert_deliveries_old
+                ? ` (${health.queue.pending_backtests_old} old backtests, ${health.queue.due_alert_deliveries_old} old deliveries)`
+                : ""}
+            </p>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr><th>Service</th><th>Status</th><th>Last seen</th><th>Age (seconds)</th></tr>
+                </thead>
+                <tbody>
+                  {health.services.map((item) => (
+                    <tr key={item.service}>
+                      <td>{item.service}</td>
+                      <td>{item.status}</td>
+                      <td>{item.last_seen ? new Date(item.last_seen).toLocaleString() : "Never"}</td>
+                      <td>{item.age_seconds ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <p className="muted">Loading service health…</p>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>Alert actions</h2>
+        {openAlerts.length === 0 ? (
+          <p className="muted">No open alerts to acknowledge, snooze or assign.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr><th>Summary</th><th>Status</th><th>Owner</th><th>Actions</th></tr>
+              </thead>
+              <tbody>
+                {openAlerts.map((alert) => (
+                  <tr key={alert.id}>
+                    <td>{alert.summary}</td>
+                    <td>
+                      {alert.acknowledged_at ? "Acknowledged" : "Open"}
+                      {alert.snoozed_until
+                        ? `, snoozed to ${new Date(alert.snoozed_until).toLocaleTimeString()}`
+                        : ""}
+                    </td>
+                    <td>{alert.assigned_to_email ?? "Unassigned"}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === alert.id || Boolean(alert.acknowledged_at)}
+                        onClick={() => handleAlertAction(alert.id, "ack")}
+                      >
+                        Acknowledge
+                      </button>{" "}
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === alert.id}
+                        onClick={() => handleAlertAction(alert.id, "snooze")}
+                      >
+                        Snooze 1h
+                      </button>{" "}
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === alert.id}
+                        onClick={() => handleAlertAction(alert.id, "assign")}
+                      >
+                        Assign to me
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>Market data incidents</h2>
+        {services.length === 0 ? (
+          <p className="muted">No open market quality incidents.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Symbol</th><th>Timeframe</th><th>Reason</th><th>Opened</th></tr></thead>
+              <tbody>
+                {services.map((incident) => (
+                  <tr key={incident.id}>
+                    <td>{incident.symbol}</td>
+                    <td>{incident.timeframe}</td>
+                    <td>{incident.reason}</td>
+                    <td>{new Date(incident.opened_at).toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>API tokens</h2>
+        <p className="muted">Read-only bearer tokens can read one workspace. They cannot change data.</p>
+        <form onSubmit={handleCreateToken}>
+          <div className="field">
+            <label htmlFor="api-token-name">Token name</label>
+            <input
+              id="api-token-name"
+              value={tokenName}
+              onChange={(event) => setTokenName(event.target.value)}
+            />
+          </div>
+          <button type="submit" disabled={busy === "token"}>Create token</button>
+        </form>
+        {newToken?.token ? (
+          <p className="muted" role="status">
+            Copy this token now. It will not be shown again: <code>{newToken.token}</code>
+          </p>
+        ) : null}
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Name</th><th>Prefix</th><th>Status</th><th>Last used</th><th>Action</th></tr></thead>
+            <tbody>
+              {tokens.map((token) => (
+                <tr key={token.id}>
+                  <td>{token.name}</td>
+                  <td>{token.prefix}</td>
+                  <td>{token.revoked_at ? "Revoked" : "Active"}</td>
+                  <td>{token.last_used_at ? new Date(token.last_used_at).toLocaleString() : "Never"}</td>
+                  <td>
+                    {token.revoked_at ? "—" : (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === token.id}
+                        onClick={() => handleRevokeToken(token.id)}
+                      >
+                        Revoke
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>Scheduled reports</h2>
+        <p>
+          CSV exports:{" "}
+          <a href={`/api/v1/workspaces/${workspaceId}/reports/export/performance/`}>performance</a>,{" "}
+          <a href={`/api/v1/workspaces/${workspaceId}/reports/export/trades/`}>trades</a>,{" "}
+          <a href={`/api/v1/workspaces/${workspaceId}/reports/export/alerts/`}>alerts</a>
+        </p>
+        <form onSubmit={handleCreateReport}>
+          <div className="field">
+            <label htmlFor="report-name">Report name</label>
+            <input id="report-name" value={reportName} onChange={(event) => setReportName(event.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="report-frequency">Report frequency</label>
+            <select
+              id="report-frequency"
+              value={reportFrequency}
+              onChange={(event) => setReportFrequency(event.target.value)}
+            >
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="report-recipients">Report recipients (comma separated)</label>
+            <input
+              id="report-recipients"
+              value={reportRecipients}
+              onChange={(event) => setReportRecipients(event.target.value)}
+            />
+          </div>
+          <button type="submit" disabled={busy === "report"}>Add scheduled report</button>
+        </form>
+        {reports.length > 0 ? (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Name</th><th>Frequency</th><th>Next run</th><th>Action</th></tr></thead>
+              <tbody>
+                {reports.map((report) => (
+                  <tr key={report.id}>
+                    <td>{report.name}</td>
+                    <td>{report.frequency}</td>
+                    <td>{report.next_run_at ? new Date(report.next_run_at).toLocaleString() : "—"}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === report.id}
+                        onClick={() => handleRunReport(report.id)}
+                      >
+                        Send now
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </section>
+    </>
+  );
+}

@@ -66,6 +66,7 @@ INSTALLED_APPS = [
     "apps.strategies.apps.StrategiesConfig",
     "apps.backtesting.apps.BacktestingConfig",
     "apps.paper_trading.apps.PaperTradingConfig",
+    "apps.reporting.apps.ReportingConfig",
 ]
 
 MIDDLEWARE = [
@@ -74,6 +75,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.workspaces.middleware.ApiTokenScopeMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -153,6 +155,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
+        "apps.workspaces.authentication.ApiTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
@@ -204,6 +207,34 @@ CELERY_BEAT_SCHEDULE = {
     "evaluate-paper-safety-pauses": {
         "task": "apps.paper_trading.tasks.evaluate_paper_safety_pauses",
         "schedule": 60.0,
+    },
+    "evaluate-paper-drift": {
+        "task": "apps.paper_trading.tasks.evaluate_paper_drift",
+        "schedule": 15 * 60.0,
+    },
+    "monitor-and-repair-market-data": {
+        "task": "apps.markets.tasks.monitor_and_repair_market_data",
+        "schedule": 30 * 60.0,
+    },
+    "cross-check-market-data": {
+        "task": "apps.markets.tasks.cross_check_market_data",
+        "schedule": 60 * 60.0,
+    },
+    "record-celery-heartbeat": {
+        "task": "apps.workspaces.tasks.record_celery_heartbeat",
+        "schedule": 60.0,
+    },
+    "check-service-heartbeats": {
+        "task": "apps.workspaces.tasks.check_service_heartbeats",
+        "schedule": 60.0,
+    },
+    "escalate-unacknowledged-alerts": {
+        "task": "apps.workspaces.tasks.escalate_unacknowledged_alerts",
+        "schedule": 60.0,
+    },
+    "send-scheduled-reports": {
+        "task": "apps.reporting.tasks.send_scheduled_reports",
+        "schedule": 15 * 60.0,
     },
 }
 
@@ -288,6 +319,54 @@ PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD = int(
 MARKET_DATA_SYNC_TIMEFRAMES = ["1h", "1d"]
 MARKET_DATA_SYNC_LOOKBACK = timedelta(days=2)
 
+# --- Second market data provider and quality repair -------------------------
+MARKET_DATA_FALLBACK_ENABLED = os.environ.get(
+    "MARKET_DATA_FALLBACK_ENABLED", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+MARKET_DATA_REPAIR_ENABLED = os.environ.get(
+    "MARKET_DATA_REPAIR_ENABLED", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+MARKET_DATA_CROSS_CHECK_ENABLED = os.environ.get(
+    "MARKET_DATA_CROSS_CHECK_ENABLED", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+MARKET_DATA_CROSS_CHECK_LOOKBACK = timedelta(days=2)
+MARKET_DATA_CROSS_CHECK_TOLERANCE = float(
+    os.environ.get("MARKET_DATA_CROSS_CHECK_TOLERANCE", "0.02")
+)
+KRAKEN_API_BASE_URL = os.environ.get("KRAKEN_API_BASE_URL", "https://api.kraken.com")
+
+# --- Service health, drift and reports ---------------------------------------
+SERVICE_HEARTBEAT_STALE_SECONDS = int(
+    os.environ.get("SERVICE_HEARTBEAT_STALE_SECONDS", "600")
+)
+SERVICE_QUEUE_BACKLOG_MINUTES = int(
+    os.environ.get("SERVICE_QUEUE_BACKLOG_MINUTES", "30")
+)
+HOSTNAME_FOR_HEARTBEATS = os.environ.get("HOSTNAME_FOR_HEARTBEATS", "")
+PAPER_DRIFT_MAX_RETURN_GAP = float(
+    os.environ.get("PAPER_DRIFT_MAX_RETURN_GAP", "0.10")
+)
+PAPER_DRIFT_MAX_DRAWDOWN_GAP = float(
+    os.environ.get("PAPER_DRIFT_MAX_DRAWDOWN_GAP", "0.10")
+)
+PAPER_DRIFT_MIN_TRADES = int(os.environ.get("PAPER_DRIFT_MIN_TRADES", "5"))
+PAPER_DRIFT_AUTO_PAUSE_ENABLED = os.environ.get(
+    "PAPER_DRIFT_AUTO_PAUSE_ENABLED", "false"
+).strip().lower() in {"1", "true", "yes", "on"}
+REPORTING_MAX_ROWS = int(os.environ.get("REPORTING_MAX_ROWS", "10000"))
+
+# --- Account security ---------------------------------------------------------
+REQUIRE_EMAIL_VERIFICATION = os.environ.get(
+    "REQUIRE_EMAIL_VERIFICATION", "false"
+).strip().lower() in {"1", "true", "yes", "on"}
+TWO_FACTOR_ISSUER = os.environ.get("TWO_FACTOR_ISSUER", "Aegis")
+TWO_FACTOR_CHALLENGE_TTL_SECONDS = int(
+    os.environ.get("TWO_FACTOR_CHALLENGE_TTL_SECONDS", "300")
+)
+EMAIL_VERIFICATION_TTL_HOURS = int(
+    os.environ.get("EMAIL_VERIFICATION_TTL_HOURS", "24")
+)
+
 # --- Real-time market stream ------------------------------------------------
 # The real-time paper stream worker subscribes to Binance kline websocket
 # streams for active strategy links. It refreshes subscriptions and reconnects
@@ -330,6 +409,14 @@ LOGGING = {
 # --- Testing ------------------------------------------------------------------
 # Use a fast password hasher while tests run. Test passwords need no strong
 # hashing, and PBKDF2 dominates the runtime of the test suite.
+
+if os.environ.get("AEGIS_FAST_PASSWORD_HASHER", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}:
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 _ARGV0 = Path(sys.argv[0]).as_posix().lower() if sys.argv else ""
 if "test" in sys.argv or "pytest" in _ARGV0:

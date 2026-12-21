@@ -4,12 +4,18 @@ from django.contrib import admin
 from django.urls import include, path
 
 from apps.workspaces.views import (
+    ApiTokenListCreateView,
+    ApiTokenRevokeView,
+    WorkspaceAlertAcknowledgeView,
+    WorkspaceAlertAssignView,
     WorkspaceAlertDeliveryListView,
     WorkspaceAlertListView,
     WorkspaceAlertResolveView,
+    WorkspaceAlertSnoozeView,
     WorkspaceAuditListView,
     WorkspaceNotificationSettingsView,
     WorkspaceNotificationTestView,
+    WorkspaceSystemHealthView,
 )
 
 from apps.strategies.views import RunnerHealthView
@@ -35,6 +41,40 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/alerts/<uuid:alert_id>/resolve/",
         WorkspaceAlertResolveView.as_view(),
         name="workspace-alert-resolve",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/alerts/<uuid:alert_id>/acknowledge/",
+        WorkspaceAlertAcknowledgeView.as_view(),
+        name="workspace-alert-acknowledge",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/alerts/<uuid:alert_id>/snooze/",
+        WorkspaceAlertSnoozeView.as_view(),
+        name="workspace-alert-snooze",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/alerts/<uuid:alert_id>/assign/",
+        WorkspaceAlertAssignView.as_view(),
+        name="workspace-alert-assign",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/system-health/",
+        WorkspaceSystemHealthView.as_view(),
+        name="workspace-system-health",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/api-tokens/",
+        ApiTokenListCreateView.as_view(),
+        name="workspace-api-tokens",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/api-tokens/<uuid:token_id>/revoke/",
+        ApiTokenRevokeView.as_view(),
+        name="workspace-api-token-revoke",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/reports/",
+        include("apps.reporting.urls"),
     ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/notifications/",

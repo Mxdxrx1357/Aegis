@@ -7,17 +7,24 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .access import get_membership_or_404, require_write_role
+from apps.accounts.models import User
+
 from .models import (
     Alert,
     AlertDelivery,
+    ApiToken,
     AuditLog,
     Membership,
     Workspace,
     WorkspaceNotificationSettings,
 )
 from .serializers import (
+    AlertAssignSerializer,
     AlertDeliverySerializer,
     AlertSerializer,
+    AlertSnoozeSerializer,
+    ApiTokenCreateSerializer,
+    ApiTokenSerializer,
     AuditLogSerializer,
     NotificationSettingsSerializer,
     NotificationSettingsUpdateSerializer,
@@ -25,8 +32,14 @@ from .serializers import (
     WorkspaceSerializer,
 )
 from .services import (
+    acknowledge_alert,
+    assign_alert,
+    create_api_token,
     create_workspace,
     resolve_alert,
+    revoke_api_token,
+    service_health,
+    snooze_alert,
     test_alert_delivery,
     update_notification_settings,
 )
@@ -47,6 +60,9 @@ class WorkspaceListCreateView(APIView):
             .annotate(caller_role=F("memberships__role"))
             .order_by("name")
         )
+        token = getattr(request, "api_token", None)
+        if token is not None:
+            workspaces = workspaces.filter(pk=token.workspace_id)
         return Response(WorkspaceSerializer(workspaces, many=True).data)
 
     def post(self, request):
@@ -107,6 +123,15 @@ class WorkspaceAlertListView(APIView):
         return Response(AlertSerializer(queryset[:200], many=True).data)
 
 
+def _get_alert_or_404(workspace, alert_id):
+    alert = Alert.objects.select_related(
+        "workspace", "acknowledged_by", "assigned_to"
+    ).filter(workspace=workspace, pk=alert_id).first()
+    if alert is None:
+        raise NotFound("Alert not found.")
+    return alert
+
+
 class WorkspaceAlertResolveView(APIView):
     """Mark one workspace alert as resolved."""
 
@@ -115,12 +140,70 @@ class WorkspaceAlertResolveView(APIView):
     def post(self, request, workspace_id, alert_id):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)
-        alert = Alert.objects.filter(
-            workspace=membership.workspace, pk=alert_id
-        ).first()
-        if alert is None:
-            raise NotFound("Alert not found.")
+        alert = _get_alert_or_404(membership.workspace, alert_id)
         alert = resolve_alert(alert=alert)
+        return Response(AlertSerializer(alert).data)
+
+
+class WorkspaceAlertAcknowledgeView(APIView):
+    """Acknowledge one open alert so escalation stops."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, alert_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        alert = _get_alert_or_404(membership.workspace, alert_id)
+        try:
+            alert = acknowledge_alert(alert=alert, actor=request.user)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict) from exc
+        return Response(AlertSerializer(alert).data)
+
+
+class WorkspaceAlertSnoozeView(APIView):
+    """Snooze one open alert until a chosen time."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, alert_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        alert = _get_alert_or_404(membership.workspace, alert_id)
+        serializer = AlertSnoozeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            alert = snooze_alert(
+                alert=alert,
+                until=serializer.validated_data["snoozed_until"],
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict) from exc
+        return Response(AlertSerializer(alert).data)
+
+
+class WorkspaceAlertAssignView(APIView):
+    """Assign an alert to a workspace member or clear the assignment."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, alert_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        alert = _get_alert_or_404(membership.workspace, alert_id)
+        serializer = AlertAssignSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user_id = serializer.validated_data.get("assigned_to")
+        user = None
+        if user_id is not None:
+            user = User.objects.filter(pk=user_id).first()
+            if user is None:
+                raise DRFValidationError({"assigned_to": "User not found."})
+        try:
+            alert = assign_alert(alert=alert, user=user, actor=request.user)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict) from exc
         return Response(AlertSerializer(alert).data)
 
 
@@ -153,6 +236,8 @@ class WorkspaceNotificationSettingsView(APIView):
             "quiet_hours_end",
             "email_min_severity",
             "webhook_min_severity",
+            "escalation_minutes",
+            "webhook_format",
         }
         changes = {key: value for key, value in data.items() if key in allowed}
         try:
@@ -222,3 +307,59 @@ class WorkspaceNotificationTestView(APIView):
             {"deliveries": AlertDeliverySerializer(deliveries, many=True).data},
             status=status.HTTP_200_OK,
         )
+
+
+class WorkspaceSystemHealthView(APIView):
+    """Return background service heartbeats and queue backlog health."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        return Response(service_health())
+
+
+class ApiTokenListCreateView(APIView):
+    """List active and revoked workspace API tokens and create a new one."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        tokens = ApiToken.objects.filter(workspace_id=workspace_id).select_related(
+            "created_by"
+        )
+        return Response(ApiTokenSerializer(tokens, many=True).data)
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        serializer = ApiTokenCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            token, raw = create_api_token(
+                workspace=membership.workspace,
+                name=serializer.validated_data["name"],
+                expires_at=serializer.validated_data.get("expires_at"),
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.message_dict) from exc
+        payload = ApiTokenSerializer(token).data
+        payload["token"] = raw
+        return Response(payload, status=status.HTTP_201_CREATED)
+
+
+class ApiTokenRevokeView(APIView):
+    """Revoke one workspace API token."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, token_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        token = ApiToken.objects.filter(workspace_id=workspace_id, pk=token_id).first()
+        if token is None:
+            raise NotFound("API token not found.")
+        token = revoke_api_token(token=token, actor=request.user)
+        return Response(ApiTokenSerializer(token).data)

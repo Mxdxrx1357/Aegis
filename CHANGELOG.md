@@ -7,6 +7,25 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Service heartbeats and `service_health` alerts for Celery worker/Beat, the
+  real-time stream and old queue backlog, with a `/system-health/` API.
+- Backtest-to-paper drift alerts (`backtest_drift`) with per-link drift fields,
+  scheduled checks and optional automatic pause.
+- Market data quality incidents and quarantine state, repair/cross-check tasks
+  and `GET /instruments/quality/incidents/`.
+- Second market data provider (Kraken) with Binance failover and cross-check.
+- Realistic paper fills: spread, fill delay, volume limits and partial fills,
+  plus stop orders.
+- Email verification (optional requirement) and TOTP two-factor login with
+  recovery codes.
+- Parameter sweeps, walk-forward backtests and multi-leg portfolio backtests.
+- Alert acknowledge, snooze, assign and escalation, plus Slack/Discord webhook
+  formats.
+- Paper account reset, clone, archive, cash adjustment, bulk pause/resume and
+  an incident timeline.
+- Read-only workspace API tokens and scheduled CSV reports by email.
+- Faster browser tests with `AEGIS_FAST_PASSWORD_HASHER=1` and the
+  `prepare_e2e` management command.
 - Alert delivery retries with exponential backoff, failed-delivery view,
   test-send action, UTC quiet hours, severity routing and a scheduled
   delivery worker.

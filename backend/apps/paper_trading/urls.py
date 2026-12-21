@@ -1,11 +1,17 @@
 from django.urls import path
 
 from .views import (
+    PaperAccountArchiveView,
+    PaperAccountCashAdjustmentView,
+    PaperAccountCloneView,
     PaperAccountControlView,
     PaperAccountDetailView,
     PaperAccountListCreateView,
+    PaperAccountResetView,
+    PaperBulkControlView,
     PaperControlView,
     PaperEquityHistoryView,
+    PaperIncidentTimelineView,
     PaperOrderCancelView,
     PaperOrderListCreateView,
     PaperPortfolioView,
@@ -18,6 +24,8 @@ app_name = "paper_trading"
 
 urlpatterns = [
     path("control/", PaperControlView.as_view(), name="control"),
+    path("bulk-control/", PaperBulkControlView.as_view(), name="bulk-control"),
+    path("incidents/", PaperIncidentTimelineView.as_view(), name="incidents"),
     path("portfolio/", PaperPortfolioView.as_view(), name="portfolio"),
     path("accounts/", PaperAccountListCreateView.as_view(), name="account-list-create"),
     path("accounts/<uuid:account_id>/", PaperAccountDetailView.as_view(), name="account-detail"),
@@ -25,6 +33,26 @@ urlpatterns = [
         "accounts/<uuid:account_id>/control/",
         PaperAccountControlView.as_view(),
         name="account-control",
+    ),
+    path(
+        "accounts/<uuid:account_id>/reset/",
+        PaperAccountResetView.as_view(),
+        name="account-reset",
+    ),
+    path(
+        "accounts/<uuid:account_id>/clone/",
+        PaperAccountCloneView.as_view(),
+        name="account-clone",
+    ),
+    path(
+        "accounts/<uuid:account_id>/archive/",
+        PaperAccountArchiveView.as_view(),
+        name="account-archive",
+    ),
+    path(
+        "accounts/<uuid:account_id>/cash-adjustment/",
+        PaperAccountCashAdjustmentView.as_view(),
+        name="account-cash-adjustment",
     ),
     path(
         "accounts/<uuid:account_id>/equity-history/",

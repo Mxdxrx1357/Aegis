@@ -1,6 +1,9 @@
 """Authentication business rules."""
 
+import hashlib
 import logging
+import secrets
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
@@ -8,10 +11,18 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
-from .models import User
+from .models import EmailVerificationToken, TwoFactorChallenge, User
+from .totp import (
+    generate_secret,
+    hash_recovery_code,
+    new_recovery_codes,
+    provisioning_uri,
+    verify_totp,
+)
 
 logger = logging.getLogger(__name__)
 EMAIL_TAKEN_MESSAGE = "An account with this email already exists."
@@ -38,7 +49,7 @@ def register_user(*, email: str, password: str, full_name: str = "") -> User:
 
     try:
         with transaction.atomic():
-            return User.objects.create_user(
+            user = User.objects.create_user(
                 email=email,
                 password=password,
                 full_name=candidate.full_name,
@@ -46,6 +57,151 @@ def register_user(*, email: str, password: str, full_name: str = "") -> User:
     except IntegrityError as exc:
         # Another request created the same email at the same time.
         raise ValidationError({"email": EMAIL_TAKEN_MESSAGE}) from exc
+    try:
+        request_email_verification(user)
+    except Exception:  # noqa: BLE001 - email outage must not fail signup.
+        logger.exception("Could not send verification email for user %s", user.pk)
+    return user
+
+
+def _hash_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def request_email_verification(user: User) -> str:
+    """Create a single-use verification token and email the link."""
+    if user.email_verified:
+        raise ValidationError({"email": "This email address is already verified."})
+    raw = secrets.token_urlsafe(32)
+    EmailVerificationToken.objects.create(
+        user=user,
+        token_hash=_hash_token(raw),
+        expires_at=timezone.now() + timedelta(hours=24),
+    )
+    verify_url = f"{settings.FRONTEND_URL}/verify-email?token={raw}"
+    send_mail(
+        "Verify your Aegis email address",
+        (
+            "Use this link to verify your email address for Aegis:\n\n"
+            f"{verify_url}\n\n"
+            "The link expires in 24 hours. If you did not sign up, ignore this email."
+        ),
+        settings.DEFAULT_FROM_EMAIL,
+        [user.email],
+        fail_silently=False,
+    )
+    return raw
+
+
+def verify_email_address(*, token: str) -> User:
+    digest = _hash_token((token or "").strip())
+    row = (
+        EmailVerificationToken.objects.select_related("user")
+        .filter(token_hash=digest, used_at__isnull=True)
+        .first()
+    )
+    if row is None or row.expires_at <= timezone.now():
+        raise ValidationError(
+            {"token": "This verification link is invalid or has expired."}
+        )
+    now = timezone.now()
+    with transaction.atomic():
+        row.used_at = now
+        row.save(update_fields=["used_at"])
+        user = row.user
+        user.email_verified = True
+        user.email_verified_at = now
+        user.save(update_fields=["email_verified", "email_verified_at", "updated_at"])
+    return user
+
+
+def setup_two_factor(user: User) -> dict:
+    if user.two_factor_enabled:
+        raise ValidationError({"two_factor": "Two-factor login is already enabled."})
+    secret = generate_secret()
+    user.two_factor_secret = secret
+    user.save(update_fields=["two_factor_secret", "updated_at"])
+    return {
+        "secret": secret,
+        "otpauth_uri": provisioning_uri(email=user.email, secret=secret),
+    }
+
+
+def enable_two_factor(user: User, *, code: str) -> list[str]:
+    if user.two_factor_enabled:
+        raise ValidationError({"two_factor": "Two-factor login is already enabled."})
+    if not user.two_factor_secret or not verify_totp(user.two_factor_secret, code):
+        raise ValidationError({"code": "The authentication code is not valid."})
+    recovery_codes = new_recovery_codes()
+    user.two_factor_enabled = True
+    user.two_factor_recovery_codes = [hash_recovery_code(item) for item in recovery_codes]
+    user.save(
+        update_fields=[
+            "two_factor_enabled",
+            "two_factor_recovery_codes",
+            "updated_at",
+        ]
+    )
+    return recovery_codes
+
+
+def disable_two_factor(user: User, *, password: str) -> None:
+    if not user.two_factor_enabled:
+        raise ValidationError({"two_factor": "Two-factor login is not enabled."})
+    if not user.check_password(password or ""):
+        raise ValidationError({"password": "Password is not correct."})
+    user.two_factor_enabled = False
+    user.two_factor_secret = ""
+    user.two_factor_recovery_codes = []
+    user.save(
+        update_fields=[
+            "two_factor_enabled",
+            "two_factor_secret",
+            "two_factor_recovery_codes",
+            "updated_at",
+        ]
+    )
+
+
+def create_two_factor_challenge(user: User) -> str:
+    raw = secrets.token_urlsafe(32)
+    TwoFactorChallenge.objects.create(
+        user=user,
+        token_hash=_hash_token(raw),
+        expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    return raw
+
+
+def verify_two_factor_login(*, challenge: str, code: str) -> User:
+    digest = _hash_token((challenge or "").strip())
+    row = (
+        TwoFactorChallenge.objects.select_related("user")
+        .filter(token_hash=digest, used_at__isnull=True)
+        .first()
+    )
+    if row is None or row.expires_at <= timezone.now():
+        raise ValidationError({"challenge": "The login challenge is invalid or has expired."})
+    user = row.user
+    if not user.is_active or not user.two_factor_enabled:
+        raise ValidationError({"challenge": "The login challenge is not valid."})
+    code = (code or "").strip()
+    valid = verify_totp(user.two_factor_secret, code)
+    if not valid:
+        digest_code = hash_recovery_code(code)
+        codes = list(user.two_factor_recovery_codes or [])
+        if digest_code in codes:
+            codes.remove(digest_code)
+            user.two_factor_recovery_codes = codes
+            user.save(update_fields=["two_factor_recovery_codes", "updated_at"])
+            valid = True
+    if not valid:
+        raise ValidationError({"code": "The authentication code is not valid."})
+    now = timezone.now()
+    row.used_at = now
+    row.save(update_fields=["used_at"])
+    TwoFactorChallenge.objects.filter(user=user, used_at__isnull=True).update(used_at=now)
+    return user
 
 
 def request_password_reset(*, email: str) -> bool:

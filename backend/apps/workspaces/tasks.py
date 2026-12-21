@@ -1,11 +1,41 @@
 """Celery tasks for workspace operations."""
 
 from celery import shared_task
+from django.utils import timezone
 
-from .services import process_due_alert_deliveries
+from .models import ServiceHeartbeat
+from .services import (
+    check_service_health as check_service_health_service,
+    escalate_stale_alerts,
+    process_due_alert_deliveries,
+    record_service_heartbeat,
+)
 
 
 @shared_task
 def process_alert_deliveries() -> int:
     """Retry failed alert deliveries and send deferred quiet-hour deliveries."""
     return process_due_alert_deliveries()
+
+
+@shared_task
+def escalate_unacknowledged_alerts() -> int:
+    """Send one escalation notice for alerts left open too long."""
+    return escalate_stale_alerts()
+
+
+@shared_task
+def record_celery_heartbeat() -> str:
+    """Record that Beat scheduled a task and a Celery worker ran it."""
+    record_service_heartbeat(
+        ServiceHeartbeat.Service.CELERY_WORKER_BEAT,
+        {"recorded_at": timezone.now().isoformat()},
+    )
+    return "ok"
+
+
+@shared_task
+def check_service_heartbeats() -> int:
+    """Raise or resolve service health alerts for stale heartbeats and queues."""
+    return check_service_health_service()
+

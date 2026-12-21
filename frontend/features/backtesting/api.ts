@@ -1,10 +1,12 @@
 import { apiFetch } from "@/lib/api";
 
 import type {
+  BacktestBatch,
   BacktestRun,
   BacktestRunSummary,
   CreateBacktestInput,
   Instrument,
+  PortfolioBacktest,
 } from "./types";
 
 type Paginated<T> = {
@@ -36,6 +38,48 @@ export function createBacktest(
   input: CreateBacktestInput,
 ): Promise<BacktestRun> {
   return apiFetch<BacktestRun>(`/workspaces/${workspaceId}/backtests/`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function listBacktestBatches(workspaceId: string): Promise<BacktestBatch[]> {
+  return apiFetch<BacktestBatch[]>(`/workspaces/${workspaceId}/backtests/sweeps/`);
+}
+
+export function createBacktestSweep(
+  workspaceId: string,
+  input: CreateBacktestInput & {
+    parameter_grid: Record<string, unknown[]>;
+    kind?: "sweep" | "walkforward";
+    train_bars?: number;
+    test_bars?: number;
+  },
+): Promise<BacktestBatch> {
+  return apiFetch<BacktestBatch>(`/workspaces/${workspaceId}/backtests/sweeps/`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function listPortfolioBacktests(workspaceId: string): Promise<PortfolioBacktest[]> {
+  return apiFetch<PortfolioBacktest[]>(`/workspaces/${workspaceId}/backtests/portfolio/`);
+}
+
+export function createPortfolioBacktest(
+  workspaceId: string,
+  input: {
+    name: string;
+    timeframe: string;
+    start: string;
+    end: string;
+    initial_capital: string;
+    fee_rate: string;
+    slippage_bps: string;
+    legs: { version_id: string; instrument_id: string; weight?: string }[];
+  },
+): Promise<PortfolioBacktest> {
+  return apiFetch<PortfolioBacktest>(`/workspaces/${workspaceId}/backtests/portfolio/`, {
     method: "POST",
     body: JSON.stringify(input),
   });

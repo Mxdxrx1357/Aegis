@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
+import AdvancedOperations from "./AdvancedOperations";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
@@ -686,6 +687,16 @@ export default function OperationsPage() {
                   </div>
                 )}
               </section>
+
+              <AdvancedOperations
+                workspaceId={workspaceId}
+                userId={user.id}
+                alerts={alerts}
+                onAlertsChanged={async () => {
+                  setAlerts(await listAlerts(workspaceId, alertFilter));
+                  await refreshDeliveriesAndEvents();
+                }}
+              />
             </>
           ) : null}
         </>

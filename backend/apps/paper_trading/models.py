@@ -63,6 +63,22 @@ class PaperAccount(models.Model):
         default="0",
         help_text="Slippage in basis points on market fills, against the trade direction.",
     )
+    spread_bps = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        default="0",
+        help_text="Extra spread cost in basis points on market fills.",
+    )
+    fill_delay_seconds = models.PositiveIntegerField(
+        default=0,
+        help_text="Delay before a market order fills. Zero fills at once.",
+    )
+    volume_limit_pct = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        default="0",
+        help_text="Maximum percentage of the latest candle volume per fill. Zero means no limit.",
+    )
     max_order_value = models.DecimalField(
         max_digits=PRICE_MAX_DIGITS,
         decimal_places=PRICE_DECIMAL_PLACES,
@@ -85,6 +101,7 @@ class PaperAccount(models.Model):
         help_text="Largest equity loss from UTC day start before new risk is blocked. Empty means no limit.",
     )
     is_active = models.BooleanField(default=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
     trading_paused = models.BooleanField(default=False)
     paused_at = models.DateTimeField(null=True, blank=True)
     paused_by = models.ForeignKey(
@@ -135,6 +152,14 @@ class PaperAccount(models.Model):
                 name="paper_account_valid_slippage_bps",
             ),
             models.CheckConstraint(
+                condition=Q(spread_bps__gte=0) & Q(spread_bps__lt=10000),
+                name="paper_account_valid_spread_bps",
+            ),
+            models.CheckConstraint(
+                condition=Q(volume_limit_pct__gte=0) & Q(volume_limit_pct__lte=100),
+                name="paper_account_valid_volume_limit_pct",
+            ),
+            models.CheckConstraint(
                 condition=Q(max_order_value__isnull=True) | Q(max_order_value__gt=0),
                 name="paper_account_positive_max_order_value",
             ),
@@ -163,6 +188,10 @@ class PaperAccount(models.Model):
             errors["fee_rate"] = "Fee rate must be at least 0 and less than 1."
         if self.slippage_bps is not None and not (0 <= self.slippage_bps < 10000):
             errors["slippage_bps"] = "Slippage must be at least 0 and less than 10000 basis points."
+        if self.spread_bps is not None and not (0 <= self.spread_bps < 10000):
+            errors["spread_bps"] = "Spread must be at least 0 and less than 10000 basis points."
+        if self.volume_limit_pct is not None and not (0 <= self.volume_limit_pct <= 100):
+            errors["volume_limit_pct"] = "Volume limit must be between 0 and 100 percent."
         for field in ("max_order_value", "max_position_value", "daily_loss_limit"):
             value = getattr(self, field, None)
             if value is not None and value <= 0:
@@ -184,9 +213,11 @@ class PaperOrder(models.Model):
     class OrderType(models.TextChoices):
         MARKET = "market", "Market"
         LIMIT = "limit", "Limit"
+        STOP = "stop", "Stop"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
+        PARTIALLY_FILLED = "partially_filled", "Partially filled"
         FILLED = "filled", "Filled"
         CANCELLED = "cancelled", "Cancelled"
         REJECTED = "rejected", "Rejected"
@@ -213,8 +244,19 @@ class PaperOrder(models.Model):
         null=True,
         blank=True,
     )
+    stop_price = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    not_before = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Earliest time this pending order can fill.",
+    )
     status = models.CharField(
-        max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
+        max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True
     )
     reject_reason = models.CharField(max_length=200, blank=True)
     source_link = models.ForeignKey(
@@ -253,19 +295,26 @@ class PaperOrder(models.Model):
                 name="paper_order_valid_side",
             ),
             models.CheckConstraint(
-                condition=Q(order_type__in=["market", "limit"]),
+                condition=Q(order_type__in=["market", "limit", "stop"]),
                 name="paper_order_valid_type",
             ),
             models.CheckConstraint(
-                condition=Q(status__in=["pending", "filled", "cancelled", "rejected"]),
+                condition=Q(status__in=["pending", "partially_filled", "filled", "cancelled", "rejected"]),
                 name="paper_order_valid_status",
             ),
             models.CheckConstraint(
                 condition=(
-                    Q(order_type="market", limit_price__isnull=True)
+                    (Q(order_type__in=["market", "stop"]) & Q(limit_price__isnull=True))
                     | Q(order_type="limit", limit_price__isnull=False, limit_price__gt=0)
                 ),
                 name="paper_order_valid_limit_price",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(order_type="stop", stop_price__isnull=False, stop_price__gt=0)
+                    | (~Q(order_type="stop") & Q(stop_price__isnull=True))
+                ),
+                name="paper_order_valid_stop_price",
             ),
             models.UniqueConstraint(
                 fields=["source_link", "source_candle_at"],
@@ -287,7 +336,12 @@ class PaperOrder(models.Model):
             if self.limit_price is None or self.limit_price <= 0:
                 errors["limit_price"] = "Limit orders need a positive limit price."
         elif self.limit_price is not None:
-            errors["limit_price"] = "Market orders must not have a limit price."
+            errors["limit_price"] = "Market and stop orders must not have a limit price."
+        if self.order_type == self.OrderType.STOP:
+            if self.stop_price is None or self.stop_price <= 0:
+                errors["stop_price"] = "Stop orders need a positive stop price."
+        elif self.stop_price is not None:
+            errors["stop_price"] = "Only stop orders can have a stop price."
         if errors:
             raise ValidationError(errors)
 
@@ -332,6 +386,14 @@ class PaperStrategyLink(models.Model):
     auto_paused = models.BooleanField(default=False)
     auto_pause_reason = models.CharField(max_length=200, blank=True)
     auto_paused_at = models.DateTimeField(null=True, blank=True)
+    last_drift_checked_at = models.DateTimeField(null=True, blank=True)
+    last_drift_status = models.CharField(max_length=20, blank=True)
+    last_drift_return_gap = models.DecimalField(
+        max_digits=12, decimal_places=8, null=True, blank=True
+    )
+    last_drift_drawdown_gap = models.DecimalField(
+        max_digits=12, decimal_places=8, null=True, blank=True
+    )
     last_signal = models.SmallIntegerField(null=True, blank=True)
     last_candle_at = models.DateTimeField(null=True, blank=True)
     processing_candle_at = models.DateTimeField(null=True, blank=True)

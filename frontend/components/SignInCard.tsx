@@ -9,6 +9,35 @@ export default function SignInCard({ session }: { session: Session }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const isSignup = mode === "signup";
 
+  if (session.twoFactorChallenge) {
+    return (
+      <section className="card">
+        <h2>Two-factor login</h2>
+        <form onSubmit={session.handleTwoFactorLogin}>
+          {session.authError ? (
+            <p className="error" role="alert">
+              {session.authError}
+            </p>
+          ) : null}
+          <p className="muted">Enter the 6-digit code from your authenticator app or a recovery code.</p>
+          <div className="field">
+            <label htmlFor="two-factor-code">Authentication code</label>
+            <input
+              id="two-factor-code"
+              value={session.twoFactorCode}
+              onChange={(event) => session.setTwoFactorCode(event.target.value)}
+              autoComplete="one-time-code"
+              required
+            />
+          </div>
+          <button type="submit" disabled={session.busy === "login"}>
+            {session.busy === "login" ? "Checking code…" : "Verify and sign in"}
+          </button>
+        </form>
+      </section>
+    );
+  }
+
   return (
     <section className="card">
       <h2>{isSignup ? "Create account" : "Sign in"}</h2>

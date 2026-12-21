@@ -21,14 +21,29 @@ from apps.markets.models import Instrument
 from apps.strategies.models import Strategy, StrategyVersion
 from apps.workspaces.access import get_membership_or_404, require_write_role
 
-from .models import BacktestRun
+from .batches import (
+    create_parameter_sweep,
+    create_portfolio_backtest,
+    create_walk_forward,
+)
+from .models import BacktestBatch, BacktestRun, PortfolioBacktest
 from .serializers import (
+    BacktestBatchSerializer,
     BacktestCreateSerializer,
     BacktestRunDetailSerializer,
     BacktestRunListSerializer,
+    BacktestSweepCreateSerializer,
+    BacktestWalkForwardCreateSerializer,
+    PortfolioBacktestCreateSerializer,
+    PortfolioBacktestSerializer,
 )
 from .services import create_backtest_run
-from .tasks import BacktestQueueError, enqueue_backtest
+from .tasks import (
+    BacktestQueueError,
+    enqueue_backtest,
+    enqueue_batch,
+    enqueue_portfolio,
+)
 
 
 def _to_drf_error(exc: DjangoValidationError) -> DRFValidationError:
@@ -160,3 +175,189 @@ class BacktestTradesExportView(APIView):
                 ]
             )
         return response
+
+
+def _resolve_submission(workspace_id, data):
+    """Resolve strategy, version and instrument IDs shared by batch requests."""
+    strategy = Strategy.objects.filter(
+        workspace_id=workspace_id, pk=data["strategy_id"]
+    ).first()
+    if strategy is None:
+        raise NotFound("Strategy not found.")
+    version = StrategyVersion.objects.filter(
+        pk=data["version_id"], strategy=strategy, strategy__workspace_id=workspace_id
+    ).first()
+    if version is None:
+        raise NotFound("Strategy version not found.")
+    instrument = Instrument.objects.filter(pk=data["instrument_id"]).first()
+    if instrument is None:
+        raise DRFValidationError({"instrument_id": "Instrument not found."})
+    return version, instrument
+
+
+class BacktestSweepListCreateView(APIView):
+    """List batch studies and create a parameter sweep or walk-forward study."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "backtest_submit"
+
+    def get_throttles(self):
+        if self.request.method == "POST":
+            return [ScopedRateThrottle()]
+        return []
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        kind = request.query_params.get("kind")
+        batches = BacktestBatch.objects.filter(workspace_id=workspace_id)
+        if kind in (BacktestBatch.Kind.SWEEP, BacktestBatch.Kind.WALKFORWARD):
+            batches = batches.filter(kind=kind)
+        return Response(BacktestBatchSerializer(batches, many=True).data)
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        is_walkforward = (
+            (request.data.get("kind") == "walkforward")
+            or request.query_params.get("kind") == "walkforward"
+            or "train_bars" in request.data
+        )
+        serializer_class = (
+            BacktestWalkForwardCreateSerializer if is_walkforward else BacktestSweepCreateSerializer
+        )
+        serializer = serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        version, instrument = _resolve_submission(workspace_id, data)
+        try:
+            if is_walkforward:
+                batch = create_walk_forward(
+                    workspace=membership.workspace,
+                    strategy_version=version,
+                    instrument=instrument,
+                    timeframe=data["timeframe"],
+                    start=data["start"],
+                    end=data["end"],
+                    parameter_grid=data["parameter_grid"],
+                    train_bars=data.get("train_bars", 60),
+                    test_bars=data.get("test_bars", 20),
+                    initial_capital=data["initial_capital"],
+                    fee_rate=data["fee_rate"],
+                    slippage_bps=data["slippage_bps"],
+                    created_by=request.user,
+                )
+            else:
+                batch = create_parameter_sweep(
+                    workspace=membership.workspace,
+                    strategy_version=version,
+                    instrument=instrument,
+                    timeframe=data["timeframe"],
+                    start=data["start"],
+                    end=data["end"],
+                    parameter_grid=data["parameter_grid"],
+                    initial_capital=data["initial_capital"],
+                    fee_rate=data["fee_rate"],
+                    slippage_bps=data["slippage_bps"],
+                    created_by=request.user,
+                )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        try:
+            enqueue_batch(batch)
+        except BacktestQueueError as exc:
+            batch.refresh_from_db()
+            return Response(
+                {"id": str(batch.id), "detail": str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        batch.refresh_from_db()
+        return Response(BacktestBatchSerializer(batch).data, status=status.HTTP_202_ACCEPTED)
+
+
+class BacktestBatchDetailView(APIView):
+    """Return one batch study with its run summaries and ranking."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, batch_id):
+        get_membership_or_404(request.user, workspace_id)
+        batch = BacktestBatch.objects.filter(workspace_id=workspace_id, pk=batch_id).first()
+        if batch is None:
+            raise NotFound("Backtest batch not found.")
+        payload = BacktestBatchSerializer(batch).data
+        runs = BacktestRun.objects.filter(
+            workspace_id=workspace_id, batch_id=batch.id
+        ).select_related("strategy_version__strategy", "instrument")
+        payload["runs"] = BacktestRunListSerializer(runs, many=True).data
+        return Response(payload)
+
+
+class PortfolioBacktestListCreateView(APIView):
+    """List portfolio backtests and submit a new multi-leg backtest."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "backtest_submit"
+
+    def get_throttles(self):
+        if self.request.method == "POST":
+            return [ScopedRateThrottle()]
+        return []
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        portfolios = PortfolioBacktest.objects.filter(workspace_id=workspace_id)
+        return Response(PortfolioBacktestSerializer(portfolios, many=True).data)
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        data_in = dict(request.data)
+        data_in.pop("strategy_id", None)
+        data_in.pop("version_id", None)
+        data_in.pop("instrument_id", None)
+        data_in.pop("parameters", None)
+        serializer = PortfolioBacktestCreateSerializer(data=data_in)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            portfolio = create_portfolio_backtest(
+                workspace=membership.workspace,
+                name=data.get("name", ""),
+                timeframe=data["timeframe"],
+                start=data["start"],
+                end=data["end"],
+                legs=data["legs"],
+                initial_capital=data["initial_capital"],
+                fee_rate=data["fee_rate"],
+                slippage_bps=data["slippage_bps"],
+                created_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        try:
+            enqueue_portfolio(portfolio)
+        except BacktestQueueError as exc:
+            portfolio.refresh_from_db()
+            return Response(
+                {"id": str(portfolio.id), "detail": str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        portfolio.refresh_from_db()
+        return Response(
+            PortfolioBacktestSerializer(portfolio).data, status=status.HTTP_202_ACCEPTED
+        )
+
+
+class PortfolioBacktestDetailView(APIView):
+    """Return one portfolio backtest with legs and combined equity."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, portfolio_id):
+        get_membership_or_404(request.user, workspace_id)
+        portfolio = PortfolioBacktest.objects.filter(
+            workspace_id=workspace_id, pk=portfolio_id
+        ).first()
+        if portfolio is None:
+            raise NotFound("Portfolio backtest not found.")
+        return Response(PortfolioBacktestSerializer(portfolio).data)

@@ -256,3 +256,74 @@ class Candle(TimestampedModel):
 
     def __str__(self):
         return f"{self.instrument.symbol} {self.timeframe} {self.timestamp:%Y-%m-%d %H:%M}"
+
+
+class MarketQualityIncident(models.Model):
+    """One quality problem found for an instrument and timeframe."""
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        RESOLVED = "resolved", "Resolved"
+
+    class Reason(models.TextChoices):
+        MISSING_DATA = "missing_data", "Missing data"
+        STALE = "stale", "Stale data"
+        DUPLICATE = "duplicate", "Duplicate bars"
+        OUTLIER = "outlier", "Price outlier"
+        CLOCK_DRIFT = "clock_drift", "Clock drift"
+        PROVIDER_MISMATCH = "provider_mismatch", "Provider mismatch"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    instrument = models.ForeignKey(
+        Instrument, on_delete=models.CASCADE, related_name="quality_incidents"
+    )
+    timeframe = models.CharField(max_length=4, choices=Candle.Timeframe.choices)
+    reason = models.CharField(max_length=24, choices=Reason.choices)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.OPEN, db_index=True
+    )
+    summary = models.CharField(max_length=250)
+    details = models.JSONField(default=dict, blank=True)
+    opened_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-opened_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["instrument", "timeframe", "reason"],
+                condition=Q(status="open"),
+                name="market_quality_unique_open_incident",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.instrument_id} {self.timeframe} {self.reason} ({self.status})"
+
+
+class InstrumentQualityState(models.Model):
+    """Stored quality state and quarantine flag for one instrument timeframe."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    instrument = models.ForeignKey(
+        Instrument, on_delete=models.CASCADE, related_name="quality_states"
+    )
+    timeframe = models.CharField(max_length=4, choices=Candle.Timeframe.choices)
+    status = models.CharField(max_length=10, default="ok")
+    is_blocked = models.BooleanField(default=False)
+    last_warning = models.CharField(max_length=500, blank=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["instrument", "timeframe"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["instrument", "timeframe"],
+                name="market_quality_unique_state",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Quality state for {self.instrument_id} {self.timeframe}"

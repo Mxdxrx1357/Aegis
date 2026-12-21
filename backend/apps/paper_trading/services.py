@@ -107,6 +107,42 @@ def _clean_risk_limits(limits: dict) -> dict:
     return cleaned
 
 
+def _clean_execution_settings(values: dict) -> dict:
+    cleaned = {}
+    errors = {}
+    for field in ("spread_bps", "volume_limit_pct"):
+        if field not in values or values[field] is None:
+            continue
+        try:
+            value = Decimal(values[field])
+        except Exception:  # noqa: BLE001
+            errors[field] = "Value must be a number."
+            continue
+        if field == "spread_bps":
+            if not (Decimal("0") <= value < Decimal("10000")):
+                errors[field] = "Spread must be at least 0 and less than 10000 basis points."
+                continue
+            cleaned[field] = value
+        else:
+            if not (Decimal("0") <= value <= Decimal("100")):
+                errors[field] = "Volume limit must be between 0 and 100 percent."
+                continue
+            cleaned[field] = value
+    if "fill_delay_seconds" in values and values["fill_delay_seconds"] is not None:
+        try:
+            delay = int(values["fill_delay_seconds"])
+        except (TypeError, ValueError):
+            errors["fill_delay_seconds"] = "Fill delay must be a whole number of seconds."
+        else:
+            if not 0 <= delay <= 86400:
+                errors["fill_delay_seconds"] = "Fill delay must be between 0 and 86400 seconds."
+            else:
+                cleaned["fill_delay_seconds"] = delay
+    if errors:
+        raise ValidationError(errors)
+    return cleaned
+
+
 def create_account(
     *,
     workspace: Workspace,
@@ -115,6 +151,9 @@ def create_account(
     base_currency: str = "USD",
     fee_rate: Decimal = Decimal("0.001"),
     slippage_bps: Decimal = Decimal("0"),
+    spread_bps: Decimal = Decimal("0"),
+    fill_delay_seconds: int = 0,
+    volume_limit_pct: Decimal = Decimal("0"),
     max_order_value=None,
     max_position_value=None,
     daily_loss_limit=None,
@@ -137,6 +176,13 @@ def create_account(
         raise ValidationError(
             {"slippage_bps": "Slippage must be at least 0 and less than 10000 basis points."}
         )
+    execution = _clean_execution_settings(
+        {
+            "spread_bps": spread_bps,
+            "fill_delay_seconds": fill_delay_seconds,
+            "volume_limit_pct": volume_limit_pct,
+        }
+    )
     base_currency = (base_currency or "USD").strip().upper()
     if not base_currency:
         raise ValidationError({"base_currency": "Base currency cannot be empty."})
@@ -157,6 +203,7 @@ def create_account(
             fee_rate=fee_rate,
             slippage_bps=slippage_bps,
             created_by=created_by,
+            **execution,
             **limits,
         )
         record_audit_event(
@@ -171,17 +218,19 @@ def create_account(
 
 
 def update_account_risk_limits(
-    *, account: PaperAccount, limits: dict, actor=None
+    *, account: PaperAccount, limits: dict, actor=None, execution: dict | None = None
 ) -> PaperAccount:
-    """Set or clear the risk limits of a paper account."""
+    """Set or clear the risk limits and execution settings of a paper account."""
     cleaned = _clean_risk_limits(limits)
-    if not cleaned:
-        raise ValidationError({"detail": "Provide at least one risk limit field."})
+    cleaned_execution = _clean_execution_settings(execution or {})
+    combined = {**cleaned, **cleaned_execution}
+    if not combined:
+        raise ValidationError({"detail": "Provide at least one account setting to update."})
     with transaction.atomic():
         locked = PaperAccount.objects.select_for_update().get(pk=account.pk)
-        for field, value in cleaned.items():
+        for field, value in combined.items():
             setattr(locked, field, value)
-        locked.save(update_fields=[*cleaned, "updated_at"])
+        locked.save(update_fields=[*combined, "updated_at"])
         record_audit_event(
             workspace=locked.workspace,
             action="paper_account.risk_limits_updated",
@@ -190,7 +239,7 @@ def update_account_risk_limits(
             target_id=str(locked.id),
             metadata={
                 field: (None if value is None else format(value, "f"))
-                for field, value in cleaned.items()
+                for field, value in combined.items()
             },
         )
     return locked
@@ -826,17 +875,18 @@ def _validate_order_inputs(
     quantity,
     order_type: str,
     limit_price,
-) -> tuple[Decimal, Decimal | None]:
+    stop_price=None,
+) -> tuple[Decimal, Decimal | None, Decimal | None]:
     errors = {}
     if not account.is_active:
         errors["account"] = "This paper account is not active."
     if side not in PaperOrder.Side.values:
         errors["side"] = "Side must be 'buy' or 'sell'."
     if order_type not in PaperOrder.OrderType.values:
-        errors["order_type"] = "Order type must be 'market' or 'limit'."
+        errors["order_type"] = "Order type must be 'market', 'limit' or 'stop'."
     try:
         quantity = Decimal(quantity)
-    except Exception:  # noqa: BLE001 - Decimal raises InvalidOperation or TypeError.
+    except Exception:  # noqa: BLE001
         errors["quantity"] = "Quantity must be a number."
         quantity = Decimal("0")
     if quantity <= 0:
@@ -855,18 +905,66 @@ def _validate_order_inputs(
                 if limit_price <= 0:
                     errors["limit_price"] = "Limit price must be greater than zero."
     elif limit_price not in (None, ""):
-        errors["limit_price"] = "Market orders must not have a limit price."
+        errors["limit_price"] = "Market and stop orders must not have a limit price."
         limit_price = None
+    if order_type == PaperOrder.OrderType.STOP:
+        if stop_price is None or stop_price == "":
+            errors["stop_price"] = "Stop orders need a stop price."
+            stop_price = None
+        else:
+            try:
+                stop_price = Decimal(stop_price)
+            except Exception:  # noqa: BLE001
+                errors["stop_price"] = "Stop price must be a number."
+                stop_price = None
+            else:
+                if stop_price <= 0:
+                    errors["stop_price"] = "Stop price must be greater than zero."
+    elif stop_price not in (None, ""):
+        errors["stop_price"] = "Only stop orders can have a stop price."
+        stop_price = None
     if errors:
         raise ValidationError(errors)
-    return _quantity(quantity), (_money(limit_price) if limit_price is not None else None)
+    return (
+        _quantity(quantity),
+        (_money(limit_price) if limit_price is not None else None),
+        (_money(stop_price) if stop_price is not None else None),
+    )
 
 
 def _slippage_price(account: PaperAccount, side: str, reference: Decimal) -> Decimal:
-    """Apply account slippage against the trade direction to a market price."""
-    slip = account.slippage_bps / Decimal("10000")
+    """Apply slippage and spread against the trade direction to a market price."""
+    cost_bps = account.slippage_bps + account.spread_bps
+    slip = cost_bps / Decimal("10000")
     multiplier = Decimal("1") + slip if side == PaperOrder.Side.BUY else Decimal("1") - slip
     return _money(reference * multiplier)
+
+
+def _latest_candle(instrument: Instrument):
+    return (
+        Candle.objects.filter(instrument=instrument)
+        .order_by("-timestamp", "-id")
+        .first()
+    )
+
+
+def _order_remaining(order: PaperOrder) -> Decimal:
+    filled = order.fills.aggregate(total=Sum("quantity"))["total"] or Decimal("0")
+    remaining = order.quantity - filled
+    return remaining if remaining > 0 else Decimal("0")
+
+
+def _capped_fill_quantity(account: PaperAccount, instrument: Instrument, remaining: Decimal) -> Decimal:
+    pct = account.volume_limit_pct
+    if pct is None or pct <= 0:
+        return remaining
+    candle = _latest_candle(instrument)
+    if candle is None or candle.volume <= 0:
+        return Decimal("0")
+    cap = _quantity(candle.volume * pct / Decimal("100"))
+    if cap <= 0:
+        return Decimal("0")
+    return min(remaining, cap)
 
 
 def record_equity_snapshot(account: PaperAccount, *, at=None) -> PaperEquitySnapshot:
@@ -896,14 +994,25 @@ def record_all_equity_snapshots(*, at=None) -> int:
     return count
 
 
-def _fill_order(order: PaperOrder, price: Decimal) -> PaperFill:
-    """Fill ``order`` at ``price`` and update account cash. Call inside a transaction."""
+def _fill_order(
+    order: PaperOrder,
+    price: Decimal,
+    *,
+    fill_quantity: Decimal | None = None,
+) -> PaperFill:
+    """Fill all or part of ``order`` at ``price`` and update cash."""
     account = order.account
     now = timezone.now()
+    remaining = _order_remaining(order)
+    if remaining <= 0:
+        raise ValidationError({"quantity": "This order has no remaining quantity."})
+    quantity = remaining if fill_quantity is None else min(remaining, fill_quantity)
+    if quantity <= 0:
+        raise ValidationError({"volume": "No candle volume is available for this fill."})
     pause_reason = _account_pause_reason(account)
     if pause_reason:
         current = held_quantity(account, order.instrument)
-        delta = order.quantity if order.side == PaperOrder.Side.BUY else -order.quantity
+        delta = quantity if order.side == PaperOrder.Side.BUY else -quantity
         if abs(current + delta) > abs(current):
             raise ValidationError({"account": pause_reason})
     quality_error = paper_data_quality_error(
@@ -911,16 +1020,16 @@ def _fill_order(order: PaperOrder, price: Decimal) -> PaperFill:
     )
     if quality_error:
         raise ValidationError({"data_quality": quality_error})
-    _check_risk_limits(account, order.instrument, order.side, order.quantity, price)
+    _check_risk_limits(account, order.instrument, order.side, quantity, price)
     _check_portfolio_limits(
         account,
         order.instrument,
         order.side,
-        order.quantity,
+        quantity,
         price,
         source_link=order.source_link,
     )
-    notional = order.quantity * price
+    notional = quantity * price
     fee = _money(notional * account.fee_rate)
     if order.side == PaperOrder.Side.BUY:
         total = _money(notional + fee)
@@ -931,13 +1040,17 @@ def _fill_order(order: PaperOrder, price: Decimal) -> PaperFill:
         # Selling can reduce a long, open a short or grow a short.
         account.cash = _money(account.cash + notional - fee)
     account.save(update_fields=["cash", "updated_at"])
-    order.status = PaperOrder.Status.FILLED
+    order.status = (
+        PaperOrder.Status.PARTIALLY_FILLED
+        if quantity < remaining
+        else PaperOrder.Status.FILLED
+    )
     order.filled_at = now
     order.reject_reason = ""
     order.save(update_fields=["status", "filled_at", "reject_reason", "updated_at"])
     return PaperFill.objects.create(
         order=order,
-        quantity=order.quantity,
+        quantity=quantity,
         price=price,
         fee=fee,
         filled_at=now,
@@ -952,25 +1065,26 @@ def place_order(
     quantity,
     order_type: str = PaperOrder.OrderType.MARKET,
     limit_price=None,
+    stop_price=None,
     created_by=None,
     source_link: PaperStrategyLink | None = None,
     source_candle_at=None,
 ) -> PaperOrder:
     """Validate and place a paper order.
 
-    Market orders fill at the latest candle close adjusted for account
-    slippage. Limit orders fill at their limit price when the market price
-    crosses the limit, otherwise they stay pending. Raises
-    ``ValidationError`` with a field key on bad input or insufficient
-    cash/position; no order is stored in that case.
+    Market orders fill at the latest candle close plus slippage and spread,
+    unless the account sets a fill delay. Limit orders fill at their limit
+    when the market crosses it. Stop orders trigger when the market crosses
+    the stop price. Account volume limits can produce partial fills.
     """
-    quantity, limit_price = _validate_order_inputs(
+    quantity, limit_price, stop_price = _validate_order_inputs(
         account=account,
         instrument=instrument,
         side=side,
         quantity=quantity,
         order_type=order_type,
         limit_price=limit_price,
+        stop_price=stop_price,
     )
     # Reload so risk limits changed after the caller loaded the account apply.
     account = PaperAccount.objects.get(pk=account.pk)
@@ -986,20 +1100,26 @@ def place_order(
             {"instrument": "No market price is available for this instrument yet."}
         )
     if order_type == PaperOrder.OrderType.LIMIT:
-        limit_check_price = limit_price
+        check_price = limit_price
+    elif order_type == PaperOrder.OrderType.STOP:
+        check_price = _slippage_price(account, side, stop_price)
     else:
-        limit_check_price = _slippage_price(account, side, market_price)
-    _check_risk_limits(account, instrument, side, quantity, limit_check_price)
+        check_price = _slippage_price(account, side, market_price)
+    _check_risk_limits(account, instrument, side, quantity, check_price)
     _check_portfolio_limits(
         account,
         instrument,
         side,
         quantity,
-        limit_check_price,
+        check_price,
         source_link=source_link,
     )
 
     failure: ValidationError | None = None
+    now = timezone.now()
+    not_before = None
+    if order_type == PaperOrder.OrderType.MARKET and account.fill_delay_seconds > 0:
+        not_before = now + timedelta(seconds=account.fill_delay_seconds)
     with transaction.atomic():
         Workspace.objects.select_for_update().get(pk=account.workspace_id)
         account = PaperAccount.objects.select_for_update().get(pk=account.pk)
@@ -1010,25 +1130,37 @@ def place_order(
             order_type=order_type,
             quantity=quantity,
             limit_price=limit_price,
+            stop_price=stop_price,
+            not_before=not_before,
             status=PaperOrder.Status.PENDING,
             source_link=source_link,
             source_candle_at=source_candle_at,
             created_by=created_by,
         )
-        if order_type == PaperOrder.OrderType.MARKET:
-            _fill_order(order, limit_check_price)
-            action = "paper_order.filled"
-        else:
+        action = "paper_order.placed"
+        if order_type == PaperOrder.OrderType.MARKET and not_before is None:
+            cap = _capped_fill_quantity(account, instrument, quantity)
+            _fill_order(order, _slippage_price(account, side, market_price), fill_quantity=cap)
+            action = (
+                "paper_order.partially_filled"
+                if order.status == PaperOrder.Status.PARTIALLY_FILLED
+                else "paper_order.filled"
+            )
+        elif order_type == PaperOrder.OrderType.LIMIT:
             crosses = (
                 side == PaperOrder.Side.BUY and market_price <= limit_price
             ) or (side == PaperOrder.Side.SELL and market_price >= limit_price)
-            action = "paper_order.placed"
             if crosses:
                 try:
                     # A savepoint keeps the rejected order when the fill fails.
                     with transaction.atomic():
-                        _fill_order(order, limit_price)
-                    action = "paper_order.filled"
+                        cap = _capped_fill_quantity(account, instrument, quantity)
+                        _fill_order(order, limit_price, fill_quantity=cap)
+                    action = (
+                        "paper_order.partially_filled"
+                        if order.status == PaperOrder.Status.PARTIALLY_FILLED
+                        else "paper_order.filled"
+                    )
                 except ValidationError as exc:
                     order.status = PaperOrder.Status.REJECTED
                     order.reject_reason = "Insufficient cash or position at fill time."
@@ -1040,6 +1172,36 @@ def place_order(
                         order,
                         _first_error_message(exc),
                         "Paper order rejected.",
+                    )
+        elif order_type == PaperOrder.OrderType.STOP:
+            triggered = (
+                side == PaperOrder.Side.BUY and market_price >= stop_price
+            ) or (side == PaperOrder.Side.SELL and market_price <= stop_price)
+            if triggered:
+                try:
+                    with transaction.atomic():
+                        cap = _capped_fill_quantity(account, instrument, quantity)
+                        _fill_order(
+                            order,
+                            _slippage_price(account, side, market_price),
+                            fill_quantity=cap,
+                        )
+                    action = (
+                        "paper_order.partially_filled"
+                        if order.status == PaperOrder.Status.PARTIALLY_FILLED
+                        else "paper_order.filled"
+                    )
+                except ValidationError as exc:
+                    order.status = PaperOrder.Status.REJECTED
+                    order.reject_reason = _first_error_message(exc)[:200]
+                    order.save(update_fields=["status", "reject_reason", "updated_at"])
+                    action = "paper_order.rejected"
+                    failure = exc
+                    _raise_order_alert(
+                        account,
+                        order,
+                        _first_error_message(exc),
+                        "Paper stop order rejected.",
                     )
         record_audit_event(
             workspace=account.workspace,
@@ -1079,47 +1241,81 @@ def cancel_order(*, account: PaperAccount, order: PaperOrder, actor=None) -> Pap
 
 
 def process_pending_orders(*, account: PaperAccount | None = None) -> int:
-    """Try to fill pending limit orders at the latest market price.
-
-    Returns the number of orders that changed status. Orders that cross the
-    limit but fail the cash or position check become rejected.
-    """
-    queryset = PaperOrder.objects.filter(status=PaperOrder.Status.PENDING).select_related(
-        "account", "instrument"
-    )
+    """Try to fill pending, partially filled, delayed and stop orders."""
+    queryset = PaperOrder.objects.filter(
+        status__in=[PaperOrder.Status.PENDING, PaperOrder.Status.PARTIALLY_FILLED]
+    ).select_related("account", "instrument")
     if account is not None:
         queryset = queryset.filter(account=account)
     changed = 0
+    now = timezone.now()
     for order in queryset:
         with transaction.atomic():
-            # Serialize workspace fills, then lock the order and check its
-            # status again. Another worker or cancel may have changed it.
             Workspace.objects.select_for_update().get(pk=order.account.workspace_id)
             locked_order = (
                 PaperOrder.objects.select_for_update()
                 .select_related("account", "instrument")
-                .filter(pk=order.pk, status=PaperOrder.Status.PENDING)
+                .filter(
+                    pk=order.pk,
+                    status__in=[PaperOrder.Status.PENDING, PaperOrder.Status.PARTIALLY_FILLED],
+                )
                 .first()
             )
             if locked_order is None:
-                continue
-            price = latest_price(locked_order.instrument)
-            if price is None:
-                continue
-            crosses = (
-                locked_order.side == PaperOrder.Side.BUY and price <= locked_order.limit_price
-            ) or (
-                locked_order.side == PaperOrder.Side.SELL and price >= locked_order.limit_price
-            )
-            if not crosses:
                 continue
             locked_account = PaperAccount.objects.select_for_update().get(
                 pk=locked_order.account_id
             )
             locked_order.account = locked_account
+            if locked_account.archived_at is not None or not locked_account.is_active:
+                continue
+            if locked_order.not_before is not None and locked_order.not_before > now:
+                continue
+            price = latest_price(locked_order.instrument)
+            if price is None:
+                continue
+            fill_price = None
+            order_label = "Paper limit order rejected."
+            remaining = _order_remaining(locked_order)
+            if remaining <= 0:
+                locked_order.status = PaperOrder.Status.FILLED
+                locked_order.save(update_fields=["status", "updated_at"])
+                changed += 1
+                continue
+            if locked_order.order_type == PaperOrder.OrderType.MARKET:
+                fill_price = _slippage_price(locked_account, locked_order.side, price)
+                order_label = "Paper market order rejected."
+            elif locked_order.order_type == PaperOrder.OrderType.LIMIT:
+                crosses = (
+                    locked_order.side == PaperOrder.Side.BUY
+                    and price <= locked_order.limit_price
+                ) or (
+                    locked_order.side == PaperOrder.Side.SELL
+                    and price >= locked_order.limit_price
+                )
+                if not crosses:
+                    continue
+                fill_price = locked_order.limit_price
+            elif locked_order.order_type == PaperOrder.OrderType.STOP:
+                triggered = (
+                    locked_order.side == PaperOrder.Side.BUY
+                    and price >= locked_order.stop_price
+                ) or (
+                    locked_order.side == PaperOrder.Side.SELL
+                    and price <= locked_order.stop_price
+                )
+                if not triggered:
+                    continue
+                fill_price = _slippage_price(locked_account, locked_order.side, price)
+                order_label = "Paper stop order rejected."
+            if fill_price is None:
+                continue
             action = "paper_order.filled"
             try:
-                _fill_order(locked_order, locked_order.limit_price)
+                cap = _capped_fill_quantity(locked_account, locked_order.instrument, remaining)
+                _fill_order(locked_order, fill_price, fill_quantity=cap)
+                if locked_order.status == PaperOrder.Status.PARTIALLY_FILLED:
+                    action = "paper_order.partially_filled"
             except ValidationError as exc:
                 rejection_message = _first_error_message(exc)
                 locked_order.status = PaperOrder.Status.REJECTED
@@ -1132,7 +1328,7 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
                     locked_account,
                     locked_order,
                     rejection_message,
-                    "Paper limit order rejected.",
+                    order_label,
                 )
             record_audit_event(
                 workspace=locked_account.workspace,
@@ -1746,3 +1942,409 @@ def account_snapshot(account: PaperAccount) -> dict:
         "positions_value": _money(positions_value),
         "equity": _money(account.cash + positions_value),
     }
+
+
+def _unique_account_name(workspace: Workspace, base: str) -> str:
+    base = (base or "Paper account")[:100].strip() or "Paper account"
+    candidate = base
+    index = 2
+    while PaperAccount.objects.filter(workspace=workspace, name=candidate).exists():
+        candidate = f"{base} {index}"[:120]
+        index += 1
+    return candidate
+
+
+def reset_account(*, account: PaperAccount, actor=None) -> PaperAccount:
+    """Clear orders, fills, snapshots and pause state; keep linked strategies."""
+    with transaction.atomic():
+        locked = PaperAccount.objects.select_for_update().get(pk=account.pk)
+        PaperOrder.objects.filter(account=locked).delete()
+        PaperEquitySnapshot.objects.filter(account=locked).delete()
+        links = PaperStrategyLink.objects.select_for_update().filter(account=locked)
+        for link in links:
+            link.last_signal = None
+            link.last_candle_at = _latest_candle_time(link.instrument, link.timeframe)
+            link.processing_candle_at = None
+            link.processing_started_at = None
+            link.retry_count = 0
+            link.last_error = ""
+            link.auto_paused = False
+            link.auto_pause_reason = ""
+            link.auto_paused_at = None
+            link.last_drift_checked_at = None
+            link.last_drift_status = ""
+            link.last_drift_return_gap = None
+            link.last_drift_drawdown_gap = None
+            link.is_active = True
+            link.save(
+                update_fields=[
+                    "last_signal",
+                    "last_candle_at",
+                    "processing_candle_at",
+                    "processing_started_at",
+                    "retry_count",
+                    "last_error",
+                    "auto_paused",
+                    "auto_pause_reason",
+                    "auto_paused_at",
+                    "last_drift_checked_at",
+                    "last_drift_status",
+                    "last_drift_return_gap",
+                    "last_drift_drawdown_gap",
+                    "is_active",
+                    "updated_at",
+                ]
+            )
+        locked.cash = locked.initial_cash
+        locked.is_active = True
+        locked.archived_at = None
+        locked.trading_paused = False
+        locked.paused_at = None
+        locked.paused_by = None
+        locked.auto_paused = False
+        locked.auto_pause_reason = ""
+        locked.auto_paused_at = None
+        locked.save(
+            update_fields=[
+                "cash",
+                "is_active",
+                "archived_at",
+                "trading_paused",
+                "paused_at",
+                "paused_by",
+                "auto_paused",
+                "auto_pause_reason",
+                "auto_paused_at",
+                "updated_at",
+            ]
+        )
+        record_audit_event(
+            workspace=locked.workspace,
+            action="paper_account.reset",
+            actor=actor,
+            target_type="paper_account",
+            target_id=str(locked.id),
+        )
+        resolve_alerts(
+            workspace=locked.workspace,
+            source_type="paper_account",
+            source_id=str(locked.pk),
+        )
+    return locked
+
+
+def clone_account(
+    *, account: PaperAccount, name: str | None = None, actor=None
+) -> PaperAccount:
+    """Create a new account with the same settings, limits and costs."""
+    new_name = _unique_account_name(account.workspace, (name or f"{account.name} copy"))
+    cloned = create_account(
+        workspace=account.workspace,
+        name=new_name,
+        initial_cash=account.initial_cash,
+        base_currency=account.base_currency,
+        fee_rate=account.fee_rate,
+        slippage_bps=account.slippage_bps,
+        spread_bps=account.spread_bps,
+        fill_delay_seconds=account.fill_delay_seconds,
+        volume_limit_pct=account.volume_limit_pct,
+        max_order_value=account.max_order_value,
+        max_position_value=account.max_position_value,
+        daily_loss_limit=account.daily_loss_limit,
+        created_by=actor,
+    )
+    record_audit_event(
+        workspace=account.workspace,
+        action="paper_account.cloned",
+        actor=actor,
+        target_type="paper_account",
+        target_id=str(cloned.id),
+        metadata={"source_account_id": str(account.id)},
+    )
+    return cloned
+
+
+def set_account_archived(*, account: PaperAccount, archived: bool, actor=None) -> PaperAccount:
+    archived = bool(archived)
+    now = timezone.now()
+    with transaction.atomic():
+        locked = PaperAccount.objects.select_for_update().get(pk=account.pk)
+        if archived:
+            locked.archived_at = now
+            locked.is_active = False
+            locked.trading_paused = True
+            locked.paused_at = now
+            locked.paused_by = actor
+            PaperStrategyLink.objects.filter(account=locked, is_active=True).update(
+                is_active=False, updated_at=now
+            )
+            update_fields = [
+                "archived_at",
+                "is_active",
+                "trading_paused",
+                "paused_at",
+                "paused_by",
+                "updated_at",
+            ]
+        else:
+            locked.archived_at = None
+            locked.is_active = True
+            update_fields = ["archived_at", "is_active", "updated_at"]
+        locked.save(update_fields=update_fields)
+        record_audit_event(
+            workspace=locked.workspace,
+            action="paper_account.archived" if archived else "paper_account.unarchived",
+            actor=actor,
+            target_type="paper_account",
+            target_id=str(locked.id),
+        )
+    return locked
+
+
+def adjust_account_cash(
+    *, account: PaperAccount, amount, reason: str = "", actor=None
+) -> PaperAccount:
+    try:
+        delta = Decimal(amount)
+    except Exception:  # noqa: BLE001
+        raise ValidationError({"amount": "Amount must be a number."}) from None
+    delta = _money(delta)
+    if delta == 0:
+        raise ValidationError({"amount": "Amount must not be zero."})
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValidationError({"reason": "Reason is required for a cash adjustment."})
+    with transaction.atomic():
+        locked = PaperAccount.objects.select_for_update().get(pk=account.pk)
+        new_cash = _money(locked.cash + delta)
+        if new_cash < 0:
+            raise ValidationError(
+                {"amount": "Cash adjustment would make the account cash negative."}
+            )
+        old_cash = locked.cash
+        locked.cash = new_cash
+        locked.save(update_fields=["cash", "updated_at"])
+        record_audit_event(
+            workspace=locked.workspace,
+            action="paper_account.cash_adjusted",
+            actor=actor,
+            target_type="paper_account",
+            target_id=str(locked.id),
+            metadata={
+                "amount": format(delta, "f"),
+                "old_cash": format(old_cash, "f"),
+                "new_cash": format(new_cash, "f"),
+                "reason": reason[:200],
+            },
+        )
+    return locked
+
+
+def bulk_paper_control(
+    *,
+    workspace: Workspace,
+    action: str,
+    scope: str = "accounts",
+    account_ids=None,
+    actor=None,
+) -> dict:
+    """Pause or resume many accounts or strategy links in one request."""
+    if action not in ("pause", "resume"):
+        raise ValidationError({"action": "Action must be pause or resume."})
+    if scope not in ("accounts", "links", "all"):
+        raise ValidationError({"scope": "Scope must be accounts, links or all."})
+    paused = action == "pause"
+    result = {"accounts": 0, "links": 0}
+    accounts = PaperAccount.objects.filter(workspace=workspace).exclude(
+        archived_at__isnull=False
+    )
+    if account_ids:
+        accounts = accounts.filter(pk__in=account_ids)
+    if scope in ("accounts", "all"):
+        for account in accounts:
+            set_account_trading_paused(account=account, paused=paused, actor=actor)
+            result["accounts"] += 1
+    if scope in ("links", "all"):
+        links = PaperStrategyLink.objects.filter(account__workspace=workspace).exclude(
+            account__archived_at__isnull=False
+        )
+        if account_ids:
+            links = links.filter(account_id__in=account_ids)
+        for link in links.select_related("instrument", "account"):
+            update_strategy_link(link=link, is_active=not paused, actor=actor)
+            result["links"] += 1
+    record_audit_event(
+        workspace=workspace,
+        action="paper.bulk_control",
+        actor=actor,
+        target_type="workspace",
+        target_id=str(workspace.id),
+        metadata={"action": action, "scope": scope, **result},
+    )
+    return result
+
+
+def paper_incident_timeline(
+    *,
+    workspace: Workspace,
+    account_id=None,
+    link_id=None,
+    limit: int = 100,
+) -> list[dict]:
+    """Return a merged timeline of paper alerts and related audit events."""
+    from apps.workspaces.models import AuditLog
+
+    link_ids = list(
+        PaperStrategyLink.objects.filter(account__workspace=workspace).values_list(
+            "id", flat=True
+        )
+    )
+    alerts_qs = Alert.objects.filter(workspace=workspace).filter(
+        kind__in=[
+            Alert.Kind.SAFETY_PAUSE,
+            Alert.Kind.DATA_QUALITY,
+            Alert.Kind.LINK_FAILURE,
+            Alert.Kind.BACKTEST_DRIFT,
+        ]
+    )
+    if account_id is not None:
+        source_ids = [str(account_id)] + [str(item) for item in link_ids]
+        alerts_qs = alerts_qs.filter(
+            source_type__in=["paper_account", "paper_strategy_link"],
+            source_id__in=source_ids,
+        )
+    if link_id is not None:
+        alerts_qs = alerts_qs.filter(
+            source_type="paper_strategy_link", source_id=str(link_id)
+        )
+    items = []
+    for alert in alerts_qs.order_by("-created_at")[: max(1, int(limit))]:
+        items.append(
+            {
+                "type": "alert",
+                "id": str(alert.id),
+                "event": alert.kind,
+                "summary": alert.summary,
+                "status": "resolved" if alert.is_resolved else "open",
+                "source_type": alert.source_type,
+                "source_id": alert.source_id,
+                "created_at": alert.created_at.isoformat(),
+                "detail": alert.detail,
+            }
+        )
+    audit_qs = AuditLog.objects.filter(workspace=workspace).filter(
+        action__startswith="paper_"
+    )
+    if account_id is not None:
+        audit_qs = audit_qs.filter(
+            target_type__in=["paper_account", "paper_order", "paper_strategy_link"],
+            target_id__in=[str(account_id)] + [str(item) for item in link_ids],
+        )
+    if link_id is not None:
+        audit_qs = audit_qs.filter(
+            target_type="paper_strategy_link", target_id=str(link_id)
+        )
+    for event in audit_qs.order_by("-created_at")[: max(1, int(limit))]:
+        items.append(
+            {
+                "type": "audit",
+                "id": str(event.id),
+                "event": event.action,
+                "summary": event.action.replace(".", " "),
+                "status": "recorded",
+                "source_type": event.target_type,
+                "source_id": event.target_id,
+                "created_at": event.created_at.isoformat(),
+                "detail": event.metadata or {},
+            }
+        )
+    items.sort(key=lambda item: item["created_at"], reverse=True)
+    return items[: max(1, min(int(limit), 200))]
+
+
+def evaluate_paper_drift(*, workspace=None, now=None) -> int:
+    """Compare active links with their matching backtest and alert on drift."""
+    from .performance import link_performance
+
+    now = now or timezone.now()
+    max_return_gap = Decimal(str(getattr(settings, "PAPER_DRIFT_MAX_RETURN_GAP", 0.10)))
+    max_drawdown_gap = Decimal(str(getattr(settings, "PAPER_DRIFT_MAX_DRAWDOWN_GAP", 0.10)))
+    min_trades = int(getattr(settings, "PAPER_DRIFT_MIN_TRADES", 5))
+    auto_pause = bool(getattr(settings, "PAPER_DRIFT_AUTO_PAUSE_ENABLED", False))
+    links = PaperStrategyLink.objects.filter(
+        is_active=True,
+        auto_paused=False,
+        account__is_active=True,
+        account__archived_at__isnull=True,
+    ).select_related("account", "account__workspace", "instrument", "strategy_version__strategy")
+    if workspace is not None:
+        links = links.filter(account__workspace=workspace)
+    triggered = 0
+    for link in links:
+        data = link_performance(link)
+        paper = data["paper"]
+        comparison = data["comparison"]
+        if not comparison["matched"] or paper["trade_count"] < min_trades:
+            link.last_drift_checked_at = now
+            link.last_drift_status = "insufficient_data"
+            link.save(
+                update_fields=["last_drift_checked_at", "last_drift_status", "updated_at"]
+            )
+            continue
+        differences = comparison["differences"] or {}
+        return_gap = differences.get("total_return")
+        drawdown_gap = differences.get("max_drawdown")
+        breached = (
+            (return_gap is not None and abs(Decimal(str(return_gap))) > max_return_gap)
+            or (drawdown_gap is not None and abs(Decimal(str(drawdown_gap))) > max_drawdown_gap)
+        )
+        link.last_drift_checked_at = now
+        link.last_drift_status = "drift" if breached else "ok"
+        link.last_drift_return_gap = (
+            Decimal(str(return_gap)).quantize(Decimal("0.00000001"))
+            if return_gap is not None
+            else None
+        )
+        link.last_drift_drawdown_gap = (
+            Decimal(str(drawdown_gap)).quantize(Decimal("0.00000001"))
+            if drawdown_gap is not None
+            else None
+        )
+        link.save(
+            update_fields=[
+                "last_drift_checked_at",
+                "last_drift_status",
+                "last_drift_return_gap",
+                "last_drift_drawdown_gap",
+                "updated_at",
+            ]
+        )
+        if breached:
+            triggered += 1
+            detail = (
+                f"Return difference {return_gap:.4f} and drawdown difference "
+                f"{drawdown_gap:.4f} exceed the limits "
+                f"({max_return_gap:.4f} return, {max_drawdown_gap:.4f} drawdown)."
+            )
+            raise_alert(
+                workspace=link.account.workspace,
+                kind=Alert.Kind.BACKTEST_DRIFT,
+                summary=f"Backtest drift on {link.instrument.symbol} {link.timeframe}"[:200],
+                detail=detail,
+                source_type="paper_strategy_link",
+                source_id=str(link.id),
+            )
+            if auto_pause and not link.auto_paused:
+                _mark_link_auto_paused(
+                    link,
+                    "Paused by backtest-to-paper drift: " + detail[:150],
+                    now,
+                )
+        else:
+            resolve_alerts(
+                workspace=link.account.workspace,
+                source_type="paper_strategy_link",
+                source_id=str(link.id),
+                kind=Alert.Kind.BACKTEST_DRIFT,
+            )
+    return triggered

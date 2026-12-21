@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
+import AccountTools from "./AccountTools";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
@@ -1463,6 +1464,16 @@ export default function PaperPage() {
                       </div>
                     )}
                   </section>
+
+                  <AccountTools
+                    workspaceId={workspaceId}
+                    account={account}
+                    links={links}
+                    onChanged={async () => {
+                      if (accountId) await refreshAccountDetail(workspaceId, accountId);
+                      await refreshAccounts(workspaceId, accountId);
+                    }}
+                  />
                 </>
               ) : null}
             </>

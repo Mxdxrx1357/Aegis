@@ -2,6 +2,8 @@ export type User = {
   id: string;
   email: string;
   full_name: string;
+  email_verified?: boolean;
+  two_factor_enabled?: boolean;
 };
 
 export type Workspace = {

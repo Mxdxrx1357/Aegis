@@ -411,7 +411,7 @@ backend plus a running frontend. From the repository root:
 ```bash
 cd backend
 python manage.py migrate
-python manage.py seed_demo
+python manage.py prepare_e2e
 python manage.py runserver 127.0.0.1:8000
 
 # In a second terminal:
@@ -429,7 +429,8 @@ The tests cover signup, workspace and strategy creation, the paper page with
 its kill switch, equity chart, order form, portfolio limits, link performance
 and account pause, and viewing a completed backtest. They also cover
 operations alert settings, test send, deliveries, runner health and market
-data quality. See ADR 0026 and ADR 0038.
+data quality. Set `AEGIS_FAST_PASSWORD_HASHER=1` on the backend to use the fast
+MD5 hasher for test accounts. See ADR 0026, ADR 0038 and ADR 0039.
 
 Focused tests for the newer features:
 
@@ -438,6 +439,7 @@ python manage.py test tests.test_realtime tests.test_operations_api tests.test_p
 python manage.py test tests.test_alert_delivery tests.test_link_performance
 python manage.py test tests.test_sandbox_runner_service tests.test_portfolio_limits
 python manage.py test tests.test_market_quality tests.test_paper_safety_pauses
+python manage.py test tests.test_eleven_features
 ```
 
 The scheduled **Production verification** workflow runs every day at 03:17 UTC

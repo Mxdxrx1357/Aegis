@@ -4,10 +4,14 @@ import type {
   AlertDelivery,
   AlertStatusFilter,
   AuditEvent,
+  ApiToken,
   MarketQuality,
   NotificationSettings,
+  QualityIncident,
   RunnerHealth,
+  ScheduledReport,
   Severity,
+  SystemHealth,
   WorkspaceAlert,
 } from "./types";
 
@@ -92,4 +96,70 @@ export function getRunnerHealth(workspaceId: string): Promise<RunnerHealth> {
 
 export function getMarketQuality(): Promise<MarketQuality> {
   return apiFetch<MarketQuality>("/instruments/quality/");
+}
+
+export function getSystemHealth(workspaceId: string): Promise<SystemHealth> {
+  return apiFetch<SystemHealth>(`/workspaces/${workspaceId}/system-health/`);
+}
+
+export function acknowledgeAlert(workspaceId: string, alertId: string) {
+  return apiFetch<WorkspaceAlert>(
+    `/workspaces/${workspaceId}/alerts/${alertId}/acknowledge/`,
+    { method: "POST" },
+  );
+}
+
+export function snoozeAlert(workspaceId: string, alertId: string, snoozedUntil: string) {
+  return apiFetch<WorkspaceAlert>(
+    `/workspaces/${workspaceId}/alerts/${alertId}/snooze/`,
+    { method: "POST", body: JSON.stringify({ snoozed_until: snoozedUntil }) },
+  );
+}
+
+export function assignAlert(workspaceId: string, alertId: string, assignedTo: string | null) {
+  return apiFetch<WorkspaceAlert>(
+    `/workspaces/${workspaceId}/alerts/${alertId}/assign/`,
+    { method: "POST", body: JSON.stringify({ assigned_to: assignedTo }) },
+  );
+}
+
+export function listQualityIncidents(status = "open"): Promise<QualityIncident[]> {
+  return apiFetch<QualityIncident[]>(`/instruments/quality/incidents/?status=${status}`);
+}
+
+export function listApiTokens(workspaceId: string): Promise<ApiToken[]> {
+  return apiFetch<ApiToken[]>(`/workspaces/${workspaceId}/api-tokens/`);
+}
+
+export function createApiToken(workspaceId: string, name: string): Promise<ApiToken> {
+  return apiFetch<ApiToken>(`/workspaces/${workspaceId}/api-tokens/`, {
+    method: "POST", body: JSON.stringify({ name }),
+  });
+}
+
+export function revokeApiToken(workspaceId: string, tokenId: string) {
+  return apiFetch<ApiToken>(
+    `/workspaces/${workspaceId}/api-tokens/${tokenId}/revoke/`,
+    { method: "POST" },
+  );
+}
+
+export function listScheduledReports(workspaceId: string): Promise<ScheduledReport[]> {
+  return apiFetch<ScheduledReport[]>(`/workspaces/${workspaceId}/reports/`);
+}
+
+export function createScheduledReport(
+  workspaceId: string,
+  input: { name: string; frequency: string; hour_utc: number; weekday: number; recipients: string[] },
+): Promise<ScheduledReport> {
+  return apiFetch<ScheduledReport>(`/workspaces/${workspaceId}/reports/`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+}
+
+export function runScheduledReport(workspaceId: string, reportId: string) {
+  return apiFetch<ScheduledReport>(
+    `/workspaces/${workspaceId}/reports/${reportId}/run/`,
+    { method: "POST" },
+  );
 }

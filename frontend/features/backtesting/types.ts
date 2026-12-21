@@ -69,6 +69,45 @@ export type BacktestRun = BacktestRunSummary & {
   trades: BacktestTrade[];
 };
 
+export type BacktestBatch = {
+  id: string;
+  kind: string;
+  status: string;
+  parameters: Record<string, unknown>;
+  total_runs: number;
+  completed_runs: number;
+  metrics: {
+    run_count?: number;
+    completed_count?: number;
+    best_run_id?: string | null;
+    best_total_return?: string | null;
+    best_parameters?: Record<string, unknown> | null;
+    fold_count?: number;
+    runs?: unknown[];
+  };
+  error_message: string;
+  created_at: string;
+};
+
+export type PortfolioBacktest = {
+  id: string;
+  name: string;
+  status: string;
+  timeframe: string;
+  start: string;
+  end: string;
+  metrics: {
+    final_equity?: string;
+    total_return?: string;
+    max_drawdown?: string;
+    completed_count?: number;
+    failed_count?: number;
+  };
+  leg_results: unknown[];
+  error_message: string;
+  created_at: string;
+};
+
 export type CreateBacktestInput = {
   strategy_id: string;
   version_id: string;

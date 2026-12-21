@@ -78,6 +78,7 @@ class BacktestRun(models.Model):
         blank=True,
         help_text="Caller parameter overrides for this run.",
     )
+    batch_id = models.UUIDField(null=True, blank=True, db_index=True)
     status = models.CharField(
         max_length=10,
         choices=Status.choices,
@@ -148,3 +149,117 @@ class BacktestRun(models.Model):
 
     def __str__(self) -> str:
         return f"Backtest {self.strategy_version} on {self.instrument} ({self.status})"
+
+
+class BacktestBatch(models.Model):
+    """A parameter sweep or walk-forward study that owns several runs."""
+
+    class Kind(models.TextChoices):
+        SWEEP = "sweep", "Parameter sweep"
+        WALKFORWARD = "walkforward", "Walk-forward"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE, related_name="backtest_batches"
+    )
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    parameters = models.JSONField(default=dict, blank=True)
+    total_runs = models.PositiveIntegerField(default=0)
+    completed_runs = models.PositiveIntegerField(default=0)
+    metrics = models.JSONField(default=dict, blank=True)
+    error_message = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_backtest_batches",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.kind} batch {self.id}"
+
+
+class PortfolioBacktest(models.Model):
+    """A combined backtest of several strategy legs on one capital base."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RUNNING = "running", "Running"
+        COMPLETED = "completed", "Completed"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE, related_name="portfolio_backtests"
+    )
+    name = models.CharField(max_length=120, blank=True)
+    timeframe = models.CharField(max_length=4, choices=Candle.Timeframe.choices)
+    start = models.DateTimeField()
+    end = models.DateTimeField()
+    initial_capital = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        default="10000",
+    )
+    fee_rate = models.DecimalField(
+        max_digits=RATE_MAX_DIGITS, decimal_places=RATE_DECIMAL_PLACES, default="0.001"
+    )
+    slippage_bps = models.DecimalField(
+        max_digits=SLIPPAGE_MAX_DIGITS, decimal_places=SLIPPAGE_DECIMAL_PLACES, default="0"
+    )
+    legs = models.JSONField(default=list, blank=True)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    error_message = models.TextField(blank=True)
+    metrics = models.JSONField(default=dict, blank=True)
+    equity_curve = models.JSONField(default=list, blank=True)
+    leg_results = models.JSONField(default=list, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_portfolio_backtests",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(initial_capital__gt=0),
+                name="portfolio_backtest_positive_capital",
+            ),
+            models.CheckConstraint(
+                condition=Q(fee_rate__gte=0) & Q(fee_rate__lt=1),
+                name="portfolio_backtest_valid_fee",
+            ),
+            models.CheckConstraint(
+                condition=Q(slippage_bps__gte=0),
+                name="portfolio_backtest_valid_slippage",
+            ),
+            models.CheckConstraint(
+                condition=Q(end__gt=models.F("start")),
+                name="portfolio_backtest_end_after_start",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name or f"Portfolio backtest {self.id}"

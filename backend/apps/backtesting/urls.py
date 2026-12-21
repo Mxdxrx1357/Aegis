@@ -1,15 +1,27 @@
 from django.urls import path
 
 from .views import (
+    BacktestBatchDetailView,
     BacktestDetailView,
     BacktestListCreateView,
+    BacktestSweepListCreateView,
     BacktestTradesExportView,
+    PortfolioBacktestDetailView,
+    PortfolioBacktestListCreateView,
 )
 
 app_name = "backtesting"
 
 urlpatterns = [
     path("", BacktestListCreateView.as_view(), name="list-create"),
+    path("sweeps/", BacktestSweepListCreateView.as_view(), name="sweeps"),
+    path("sweeps/<uuid:batch_id>/", BacktestBatchDetailView.as_view(), name="batch-detail"),
+    path("portfolio/", PortfolioBacktestListCreateView.as_view(), name="portfolio"),
+    path(
+        "portfolio/<uuid:portfolio_id>/",
+        PortfolioBacktestDetailView.as_view(),
+        name="portfolio-detail",
+    ),
     path("<uuid:run_id>/", BacktestDetailView.as_view(), name="detail"),
     path(
         "<uuid:run_id>/trades.csv/",

@@ -168,6 +168,8 @@ class Alert(models.Model):
         LINK_FAILURE = "link_failure", "Strategy link failure"
         DATA_QUALITY = "data_quality", "Data quality"
         SAFETY_PAUSE = "safety_pause", "Safety pause"
+        SERVICE_HEALTH = "service_health", "Service health"
+        BACKTEST_DRIFT = "backtest_drift", "Backtest drift"
         TEST = "test", "Test alert"
 
     class Severity(models.TextChoices):
@@ -181,6 +183,8 @@ class Alert(models.Model):
         "risk_limit": Severity.WARNING,
         "data_quality": Severity.WARNING,
         "safety_pause": Severity.CRITICAL,
+        "service_health": Severity.CRITICAL,
+        "backtest_drift": Severity.WARNING,
     }
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -196,6 +200,23 @@ class Alert(models.Model):
     source_id = models.CharField(max_length=64, blank=True)
     is_resolved = models.BooleanField(default=False, db_index=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="acknowledged_alerts",
+    )
+    snoozed_until = models.DateTimeField(null=True, blank=True)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_alerts",
+    )
+    escalated_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -209,6 +230,8 @@ class Alert(models.Model):
                         "link_failure",
                         "data_quality",
                         "safety_pause",
+                        "service_health",
+                        "backtest_drift",
                         "test",
                     ]
                 ),
@@ -249,6 +272,7 @@ class AlertDelivery(models.Model):
     class Event(models.TextChoices):
         OPENED = "opened", "Opened"
         RESOLVED = "resolved", "Resolved"
+        ESCALATED = "escalated", "Escalated"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
@@ -289,7 +313,7 @@ class AlertDelivery(models.Model):
                 name="alert_delivery_valid_channel",
             ),
             models.CheckConstraint(
-                condition=Q(event__in=["opened", "resolved"]),
+                condition=Q(event__in=["opened", "resolved", "escalated"]),
                 name="alert_delivery_valid_event",
             ),
             models.CheckConstraint(
@@ -322,6 +346,12 @@ class WorkspaceNotificationSettings(models.Model):
     )
     webhook_min_severity = models.CharField(
         max_length=10, choices=Alert.Severity.choices, default=Alert.Severity.INFO
+    )
+    escalation_minutes = models.PositiveSmallIntegerField(default=15)
+    webhook_format = models.CharField(
+        max_length=10,
+        choices=[("auto", "Auto"), ("generic", "Generic"), ("slack", "Slack"), ("discord", "Discord")],
+        default="auto",
     )
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -416,3 +446,55 @@ class WorkspacePortfolioLimits(models.Model):
 
     def __str__(self) -> str:
         return f"Portfolio limits for {self.workspace_id}"
+
+
+class ServiceHeartbeat(models.Model):
+    """Last time a background service reported that it is alive."""
+
+    class Service(models.TextChoices):
+        CELERY_WORKER_BEAT = "celery_worker_beat", "Celery worker and Beat"
+        REALTIME_STREAM = "realtime_stream", "Real-time stream"
+
+    service = models.CharField(max_length=40, unique=True, choices=Service.choices)
+    last_seen = models.DateTimeField(db_index=True)
+    detail = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"{self.service} at {self.last_seen}"
+
+
+class ApiToken(models.Model):
+    """A workspace-scoped read-only bearer token for automation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE, related_name="api_tokens"
+    )
+    name = models.CharField(max_length=120)
+    prefix = models.CharField(max_length=12, db_index=True)
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_api_tokens",
+    )
+    read_only = models.BooleanField(default=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(name=""), name="api_token_name_not_empty"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.prefix})"

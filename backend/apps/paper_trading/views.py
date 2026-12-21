@@ -20,10 +20,14 @@ from apps.workspaces.services import update_portfolio_limits
 from .models import PaperAccount, PaperOrder, PaperStrategyLink, PaperTradingControl
 from .performance import link_performance
 from .serializers import (
+    PaperAccountArchiveSerializer,
+    PaperAccountCashAdjustmentSerializer,
+    PaperAccountCloneSerializer,
     PaperAccountControlSerializer,
     PaperAccountCreateSerializer,
     PaperAccountRiskLimitsSerializer,
     PaperAccountSerializer,
+    PaperBulkControlSerializer,
     PaperControlSerializer,
     PaperOrderCreateSerializer,
     PaperOrderSerializer,
@@ -34,12 +38,18 @@ from .serializers import (
 )
 from .services import (
     account_snapshot,
+    adjust_account_cash,
+    bulk_paper_control,
     cancel_order,
+    clone_account,
     create_account,
     create_strategy_link,
     delete_strategy_link,
+    paper_incident_timeline,
     place_order,
     portfolio_snapshot,
+    reset_account,
+    set_account_archived,
     set_account_trading_paused,
     set_auto_trading_paused,
     update_account_risk_limits,
@@ -126,6 +136,9 @@ class PaperAccountListCreateView(APIView):
                 base_currency=data.get("base_currency", "USD"),
                 fee_rate=data["fee_rate"],
                 slippage_bps=data.get("slippage_bps", "0"),
+                spread_bps=data.get("spread_bps", "0"),
+                fill_delay_seconds=data.get("fill_delay_seconds", 0),
+                volume_limit_pct=data.get("volume_limit_pct", "0"),
                 max_order_value=data.get("max_order_value"),
                 max_position_value=data.get("max_position_value"),
                 daily_loss_limit=data.get("daily_loss_limit"),
@@ -156,15 +169,142 @@ class PaperAccountDetailView(APIView):
         account = _get_account_or_404(workspace_id, account_id)
         serializer = PaperAccountRiskLimitsSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        execution = {
+            key: data.pop(key)
+            for key in ("spread_bps", "fill_delay_seconds", "volume_limit_pct")
+            if key in data
+        }
         try:
             account = update_account_risk_limits(
                 account=account,
-                limits=serializer.validated_data,
+                limits=data,
+                execution=execution,
                 actor=request.user,
             )
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(_account_detail_payload(account))
+
+
+class PaperAccountResetView(APIView):
+    """Clear account trading history and restore starting cash."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, account_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        account = _get_account_or_404(workspace_id, account_id)
+        account = reset_account(account=account, actor=request.user)
+        return Response(_account_detail_payload(account))
+
+
+class PaperAccountCloneView(APIView):
+    """Clone account settings into a new empty account."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, account_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        account = _get_account_or_404(workspace_id, account_id)
+        serializer = PaperAccountCloneSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            cloned = clone_account(
+                account=account,
+                name=serializer.validated_data.get("name") or None,
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(_account_detail_payload(cloned), status=status.HTTP_201_CREATED)
+
+
+class PaperAccountArchiveView(APIView):
+    """Archive or restore a paper account."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, account_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        account = _get_account_or_404(workspace_id, account_id)
+        serializer = PaperAccountArchiveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        account = set_account_archived(
+            account=account,
+            archived=serializer.validated_data["archived"],
+            actor=request.user,
+        )
+        return Response(_account_detail_payload(account))
+
+
+class PaperAccountCashAdjustmentView(APIView):
+    """Add or remove cash with a required reason."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, account_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        account = _get_account_or_404(workspace_id, account_id)
+        serializer = PaperAccountCashAdjustmentSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            account = adjust_account_cash(
+                account=account,
+                amount=serializer.validated_data["amount"],
+                reason=serializer.validated_data["reason"],
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(_account_detail_payload(account))
+
+
+class PaperBulkControlView(APIView):
+    """Pause or resume many paper accounts or strategy links."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        serializer = PaperBulkControlSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            result = bulk_paper_control(
+                workspace=membership.workspace,
+                action=data["action"],
+                scope=data.get("scope", "accounts"),
+                account_ids=data.get("account_ids"),
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(result)
+
+
+class PaperIncidentTimelineView(APIView):
+    """Return alerts and audit events for paper account incidents."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        account_id = request.query_params.get("account_id") or None
+        link_id = request.query_params.get("link_id") or None
+        return Response(
+            paper_incident_timeline(
+                workspace=membership.workspace,
+                account_id=account_id,
+                link_id=link_id,
+                limit=int(request.query_params.get("limit", "100") or 100),
+            )
+        )
 
 
 class PaperAccountControlView(APIView):
@@ -294,6 +434,7 @@ class PaperOrderListCreateView(APIView):
                 order_type=data.get("order_type", PaperOrder.OrderType.MARKET),
                 quantity=data["quantity"],
                 limit_price=data.get("limit_price"),
+                stop_price=data.get("stop_price"),
                 created_by=request.user,
             )
         except DjangoValidationError as exc:

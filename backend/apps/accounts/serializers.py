@@ -10,7 +10,16 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "email", "full_name", "date_joined", "created_at", "updated_at"]
+        fields = [
+            "id",
+            "email",
+            "full_name",
+            "email_verified",
+            "two_factor_enabled",
+            "date_joined",
+            "created_at",
+            "updated_at",
+        ]
         read_only_fields = fields
 
 
@@ -53,3 +62,20 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     uid = serializers.CharField(max_length=200)
     token = serializers.CharField(max_length=200)
     new_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+
+
+class EmailVerifySerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=200)
+
+
+class TwoFactorCodeSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=20)
+
+
+class TwoFactorLoginSerializer(serializers.Serializer):
+    challenge = serializers.CharField(max_length=200)
+    code = serializers.CharField(max_length=20)
+
+
+class TwoFactorDisableSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)

@@ -4,12 +4,15 @@ Views and other apps call these functions. They keep the models and the
 membership rules together in one place.
 """
 
+import hashlib
 import json
 import logging
+import secrets
 import urllib.request
 import uuid
 from datetime import datetime, time, timedelta, timezone as dt_timezone
 from decimal import Decimal
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -25,8 +28,10 @@ from .models import (
     PORTFOLIO_LIMIT_FIELDS,
     Alert,
     AlertDelivery,
+    ApiToken,
     AuditLog,
     Membership,
+    ServiceHeartbeat,
     Workspace,
     WorkspaceNotificationSettings,
     WorkspacePortfolioLimits,
@@ -185,16 +190,23 @@ def _alert_email_recipients(workspace: Workspace) -> list[str]:
 
 def _deliver_email(delivery: AlertDelivery) -> None:
     alert = delivery.alert
-    state = "RESOLVED" if delivery.event == AlertDelivery.Event.RESOLVED else "OPEN"
+    state = {
+        AlertDelivery.Event.OPENED: "OPEN",
+        AlertDelivery.Event.RESOLVED: "RESOLVED",
+        AlertDelivery.Event.ESCALATED: "ESCALATED",
+    }.get(delivery.event, "OPEN")
     subject = f"[Aegis] {state}: {alert.summary}"
     lines = [
         f"Workspace: {alert.workspace.name}",
         f"Alert: {alert.kind} ({state.lower()})",
+        f"Severity: {alert.severity}",
         f"Summary: {alert.summary}",
         f"Detail: {alert.detail or 'None'}",
     ]
-    if alert.resolved_at is not None:
-        lines.append(f"Resolved at: {alert.resolved_at.isoformat()}")
+    if alert.assigned_to_id:
+        lines.append(f"Assigned to: {alert.assigned_to.email}")
+    if alert.is_resolved:
+        lines.append(f"Resolved at: {alert.resolved_at.isoformat() if alert.resolved_at else ''}")
     lines.append(f"Operations page: {settings.FRONTEND_URL}/operations")
     send_mail(
         subject,
@@ -205,6 +217,21 @@ def _deliver_email(delivery: AlertDelivery) -> None:
     )
 
 
+def _webhook_format(delivery: AlertDelivery) -> str:
+    try:
+        configured = delivery.alert.workspace.notification_settings.webhook_format
+    except Exception:  # noqa: BLE001 - missing settings use automatic detection.
+        configured = "auto"
+    if configured and configured != "auto":
+        return configured
+    host = (urlsplit(delivery.recipient).hostname or "").lower()
+    if host.endswith("slack.com"):
+        return "slack"
+    if host.endswith("discord.com") or host.endswith("discordapp.com"):
+        return "discord"
+    return "generic"
+
+
 def _deliver_webhook(delivery: AlertDelivery) -> None:
     alert = delivery.alert
     payload = {
@@ -212,18 +239,33 @@ def _deliver_webhook(delivery: AlertDelivery) -> None:
         "alert_id": str(alert.pk),
         "workspace_id": str(alert.workspace_id),
         "kind": alert.kind,
+        "severity": alert.severity,
         "summary": alert.summary,
         "detail": alert.detail,
         "source_type": alert.source_type,
         "source_id": alert.source_id,
         "is_resolved": alert.is_resolved,
+        "acknowledged_at": alert.acknowledged_at.isoformat() if alert.acknowledged_at else None,
+        "assigned_to": alert.assigned_to.email if alert.assigned_to_id else None,
         "created_at": alert.created_at.isoformat(),
         "updated_at": alert.updated_at.isoformat(),
         "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
     }
+    format_name = _webhook_format(delivery)
+    if format_name in ("slack", "discord"):
+        text = (
+            f"[Aegis] {delivery.event.upper()}: {alert.summary}\n"
+            f"Workspace: {alert.workspace.name}\n"
+            f"Kind: {alert.kind} ({alert.severity})\n"
+            f"Detail: {alert.detail or 'None'}\n"
+            f"Operations: {settings.FRONTEND_URL}/operations"
+        )
+        body = {"text": text} if format_name == "slack" else {"content": text}
+    else:
+        body = payload
     request = urllib.request.Request(
         delivery.recipient,
-        data=json.dumps(payload).encode("utf-8"),
+        data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "User-Agent": "Aegis-Alerts/1.0"},
         method="POST",
     )
@@ -471,6 +513,8 @@ def update_notification_settings(
     quiet_hours_end=_UNSET,
     email_min_severity=_UNSET,
     webhook_min_severity=_UNSET,
+    escalation_minutes=_UNSET,
+    webhook_format=_UNSET,
     actor: User | None = None,
 ) -> WorkspaceNotificationSettings:
     """Set workspace alert delivery options, quiet hours and severity routing."""
@@ -502,6 +546,19 @@ def update_notification_settings(
                 {field: "Severity must be info, warning or critical."}
             )
         changes[field] = severity
+    if escalation_minutes is not _UNSET:
+        try:
+            minutes = int(escalation_minutes)
+        except (TypeError, ValueError):
+            raise ValidationError({"escalation_minutes": "Escalation minutes must be a whole number."}) from None
+        if not 0 <= minutes <= 1440:
+            raise ValidationError({"escalation_minutes": "Escalation minutes must be between 0 and 1440."})
+        changes["escalation_minutes"] = minutes
+    if webhook_format is not _UNSET:
+        format_value = str(webhook_format or "").strip().lower()
+        if format_value not in ("auto", "generic", "slack", "discord"):
+            raise ValidationError({"webhook_format": "Webhook format must be auto, generic, slack or discord."})
+        changes["webhook_format"] = format_value
     if not changes:
         raise ValidationError({"detail": "Provide at least one notification setting."})
     with transaction.atomic():
@@ -550,9 +607,281 @@ def update_notification_settings(
                     if notification_settings.quiet_hours_end
                     else None
                 ),
+                "escalation_minutes": notification_settings.escalation_minutes,
+                "webhook_format": notification_settings.webhook_format,
             },
         )
     return notification_settings
+
+
+def acknowledge_alert(*, alert: Alert, actor: User | None = None) -> Alert:
+    if alert.is_resolved:
+        raise ValidationError({"alert": "Resolved alerts cannot be acknowledged."})
+    if alert.acknowledged_at is not None:
+        return alert
+    now = timezone.now()
+    alert.acknowledged_at = now
+    alert.acknowledged_by = actor
+    alert.save(update_fields=["acknowledged_at", "acknowledged_by", "updated_at"])
+    record_audit_event(
+        workspace=alert.workspace,
+        action="alert.acknowledged",
+        actor=actor,
+        target_type="alert",
+        target_id=str(alert.id),
+    )
+    return alert
+
+
+def snooze_alert(*, alert: Alert, until, actor: User | None = None) -> Alert:
+    if alert.is_resolved:
+        raise ValidationError({"alert": "Resolved alerts cannot be snoozed."})
+    now = timezone.now()
+    if until is None:
+        raise ValidationError({"snoozed_until": "Snooze end time is required."})
+    if until <= now:
+        raise ValidationError({"snoozed_until": "Snooze end time must be in the future."})
+    limits = now + timedelta(days=30)
+    if until > limits:
+        raise ValidationError({"snoozed_until": "Snooze end time can be at most 30 days ahead."})
+    alert.snoozed_until = until
+    alert.save(update_fields=["snoozed_until", "updated_at"])
+    record_audit_event(
+        workspace=alert.workspace,
+        action="alert.snoozed",
+        actor=actor,
+        target_type="alert",
+        target_id=str(alert.id),
+        metadata={"snoozed_until": until.isoformat()},
+    )
+    return alert
+
+
+def assign_alert(*, alert: Alert, user: User | None, actor: User | None = None) -> Alert:
+    if user is not None and not Membership.objects.filter(
+        workspace=alert.workspace, user=user
+    ).exists():
+        raise ValidationError({"assigned_to": "User is not a member of this workspace."})
+    alert.assigned_to = user
+    alert.save(update_fields=["assigned_to", "updated_at"])
+    record_audit_event(
+        workspace=alert.workspace,
+        action="alert.assigned",
+        actor=actor,
+        target_type="alert",
+        target_id=str(alert.id),
+        metadata={"assigned_to": user.email if user else None},
+    )
+    return alert
+
+
+def escalate_stale_alerts(*, now=None, limit: int = 100) -> int:
+    """Send one escalation notice for unacknowledged alerts past the delay."""
+    now = now or timezone.now()
+    escalated = 0
+    alerts = Alert.objects.filter(
+        is_resolved=False,
+        acknowledged_at__isnull=True,
+        escalated_at__isnull=True,
+    ).select_related("workspace", "workspace__notification_settings")[: max(1, int(limit))]
+    for alert in alerts:
+        try:
+            notification_settings = alert.workspace.notification_settings
+        except WorkspaceNotificationSettings.DoesNotExist:
+            continue
+        minutes = notification_settings.escalation_minutes
+        if minutes <= 0:
+            continue
+        if alert.snoozed_until is not None and alert.snoozed_until > now:
+            continue
+        if alert.created_at > now - timedelta(minutes=minutes):
+            continue
+        Alert.objects.filter(pk=alert.pk, escalated_at__isnull=True).update(
+            escalated_at=now, updated_at=now
+        )
+        alert.escalated_at = now
+        queue_alert_deliveries(alert.pk, AlertDelivery.Event.ESCALATED, now=now)
+        escalated += 1
+    return escalated
+
+
+def record_service_heartbeat(service: str, detail: dict | None = None, *, now=None):
+    if service not in ServiceHeartbeat.Service.values:
+        raise ValidationError({"service": "Unknown service."})
+    now = now or timezone.now()
+    heartbeat, _ = ServiceHeartbeat.objects.update_or_create(
+        service=service,
+        defaults={"last_seen": now, "detail": detail or {}},
+    )
+    return heartbeat
+
+
+def service_health(*, now=None) -> dict:
+    now = now or timezone.now()
+    stale_after = int(getattr(settings, "SERVICE_HEARTBEAT_STALE_SECONDS", 180))
+    services = []
+    for service in ServiceHeartbeat.Service.values:
+        row = ServiceHeartbeat.objects.filter(service=service).first()
+        if row is None:
+            status_value = "error"
+            age = None
+        else:
+            age = max(0, int((now - row.last_seen).total_seconds()))
+            status_value = "ok" if age <= stale_after else "error"
+        services.append(
+            {
+                "service": service,
+                "status": status_value,
+                "last_seen": row.last_seen.isoformat() if row else None,
+                "age_seconds": age,
+                "stale_after_seconds": stale_after,
+                "detail": row.detail if row else {},
+            }
+        )
+    from apps.backtesting.models import BacktestRun
+
+    backlog_cutoff = now - timedelta(minutes=int(getattr(settings, "SERVICE_QUEUE_BACKLOG_MINUTES", 10)))
+    pending_backtests = BacktestRun.objects.filter(
+        status=BacktestRun.Status.PENDING, created_at__lt=backlog_cutoff
+    ).count()
+    due_deliveries = AlertDelivery.objects.filter(
+        status__in=[
+            AlertDelivery.Status.PENDING,
+            AlertDelivery.Status.RETRYING,
+            AlertDelivery.Status.DEFERRED,
+        ],
+        next_attempt_at__lt=backlog_cutoff,
+    ).count()
+    queue_status = "error" if (pending_backtests or due_deliveries) else "ok"
+    status_value = "error" if any(item["status"] != "ok" for item in services) or queue_status != "ok" else "ok"
+    return {
+        "checked_at": now.isoformat(),
+        "status": status_value,
+        "services": services,
+        "queue": {
+            "status": queue_status,
+            "pending_backtests_old": pending_backtests,
+            "due_alert_deliveries_old": due_deliveries,
+        },
+    }
+
+
+def check_service_health(*, now=None) -> int:
+    """Raise or resolve per-workspace alerts for stale services and queues."""
+    now = now or timezone.now()
+    health = service_health(now=now)
+    workspaces = list(Workspace.objects.filter(is_active=True))
+    for service in health["services"]:
+        source_id = f"service:{service['service']}"
+        for workspace in workspaces:
+            if service["status"] == "ok":
+                resolve_alerts(
+                    workspace=workspace,
+                    source_type="service_health",
+                    source_id=source_id,
+                    kind=Alert.Kind.SERVICE_HEALTH,
+                )
+            else:
+                age_text = (
+                    f"last seen {service['age_seconds']} seconds ago"
+                    if service["age_seconds"] is not None
+                    else "no heartbeat recorded"
+                )
+                raise_alert(
+                    workspace=workspace,
+                    kind=Alert.Kind.SERVICE_HEALTH,
+                    summary=f"Service is not reporting: {service['service']}",
+                    detail=f"The {service['service']} heartbeat is stale ({age_text}).",
+                    source_type="service_health",
+                    source_id=source_id,
+                )
+    queue = health["queue"]
+    for workspace in workspaces:
+        if queue["status"] == "ok":
+            resolve_alerts(
+                workspace=workspace,
+                source_type="service_health",
+                source_id="queue:backlog",
+                kind=Alert.Kind.SERVICE_HEALTH,
+            )
+        else:
+            raise_alert(
+                workspace=workspace,
+                kind=Alert.Kind.SERVICE_HEALTH,
+                summary="Background queue has old work",
+                detail=(
+                    f"{queue['pending_backtests_old']} old pending backtests and "
+                    f"{queue['due_alert_deliveries_old']} old alert deliveries need attention."
+                ),
+                source_type="service_health",
+                source_id="queue:backlog",
+            )
+    return sum(1 for item in health["services"] if item["status"] != "ok") + (
+        1 if queue["status"] != "ok" else 0
+    )
+
+
+def _token_hash(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def create_api_token(
+    *, workspace: Workspace, name: str, actor: User | None = None, expires_at=None
+) -> tuple[ApiToken, str]:
+    name = (name or "").strip()
+    if not name:
+        raise ValidationError({"name": "Token name cannot be empty."})
+    if ApiToken.objects.filter(workspace=workspace, name=name, revoked_at__isnull=True).exists():
+        raise ValidationError({"name": "An active token with this name already exists."})
+    raw = f"aeg_{secrets.token_urlsafe(32)}"
+    token = ApiToken.objects.create(
+        workspace=workspace,
+        name=name,
+        prefix=raw[:10],
+        token_hash=_token_hash(raw),
+        created_by=actor,
+        expires_at=expires_at,
+    )
+    record_audit_event(
+        workspace=workspace,
+        action="api_token.created",
+        actor=actor,
+        target_type="api_token",
+        target_id=str(token.id),
+        metadata={"name": token.name, "prefix": token.prefix},
+    )
+    return token, raw
+
+
+def resolve_api_token(raw: str, *, now=None) -> ApiToken | None:
+    now = now or timezone.now()
+    if not raw:
+        return None
+    token = (
+        ApiToken.objects.select_related("workspace", "created_by")
+        .filter(token_hash=_token_hash(raw), revoked_at__isnull=True)
+        .first()
+    )
+    if token is None or (token.expires_at is not None and token.expires_at <= now):
+        return None
+    if token.created_by is None or not token.created_by.is_active:
+        return None
+    ApiToken.objects.filter(pk=token.pk).update(last_used_at=now)
+    return token
+
+
+def revoke_api_token(*, token: ApiToken, actor: User | None = None) -> ApiToken:
+    if token.revoked_at is None:
+        token.revoked_at = timezone.now()
+        token.save(update_fields=["revoked_at", "updated_at"])
+        record_audit_event(
+            workspace=token.workspace,
+            action="api_token.revoked",
+            actor=actor,
+            target_type="api_token",
+            target_id=str(token.id),
+        )
+    return token
 
 
 def clean_portfolio_limits(limits: dict) -> dict:

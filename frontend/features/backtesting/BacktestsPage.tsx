@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
+import BatchBacktests from "./BatchBacktests";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
@@ -607,6 +608,19 @@ export default function BacktestsPage() {
                   )}
                 </section>
               ) : null}
+
+              <BatchBacktests
+                workspaceId={workspaceId}
+                strategyId={strategyId}
+                versionId={versionId}
+                instrumentId={instrumentId}
+                timeframe={timeframe}
+                start={start}
+                end={end}
+                initialCapital={initialCapital}
+                feeRate={feeRate}
+                slippageBps={slippageBps}
+              />
             </>
           ) : null}
         </>
