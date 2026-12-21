@@ -59,7 +59,16 @@ class AlertAdmin(admin.ModelAdmin):
 
 @admin.register(AlertDelivery)
 class AlertDeliveryAdmin(admin.ModelAdmin):
-    list_display = ("created_at", "alert", "channel", "event", "recipient", "status")
+    list_display = (
+        "created_at",
+        "alert",
+        "channel",
+        "event",
+        "recipient",
+        "status",
+        "attempt_count",
+        "next_attempt_at",
+    )
     list_filter = ("channel", "event", "status")
     search_fields = ("recipient", "error")
     list_select_related = ("alert", "alert__workspace")
@@ -68,7 +77,16 @@ class AlertDeliveryAdmin(admin.ModelAdmin):
 
 @admin.register(WorkspaceNotificationSettings)
 class WorkspaceNotificationSettingsAdmin(admin.ModelAdmin):
-    list_display = ("workspace", "email_enabled", "webhook_url", "updated_at")
+    list_display = (
+        "workspace",
+        "email_enabled",
+        "webhook_url",
+        "quiet_hours_start",
+        "quiet_hours_end",
+        "email_min_severity",
+        "webhook_min_severity",
+        "updated_at",
+    )
     list_select_related = ("workspace",)
 
 

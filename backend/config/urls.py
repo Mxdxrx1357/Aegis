@@ -4,11 +4,15 @@ from django.contrib import admin
 from django.urls import include, path
 
 from apps.workspaces.views import (
+    WorkspaceAlertDeliveryListView,
     WorkspaceAlertListView,
     WorkspaceAlertResolveView,
     WorkspaceAuditListView,
     WorkspaceNotificationSettingsView,
+    WorkspaceNotificationTestView,
 )
+
+from apps.strategies.views import RunnerHealthView
 
 from .views import healthz
 
@@ -38,8 +42,23 @@ urlpatterns = [
         name="workspace-notifications",
     ),
     path(
+        "api/v1/workspaces/<uuid:workspace_id>/notifications/deliveries/",
+        WorkspaceAlertDeliveryListView.as_view(),
+        name="workspace-notification-deliveries",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/notifications/test/",
+        WorkspaceNotificationTestView.as_view(),
+        name="workspace-notification-test",
+    ),
+    path(
         "api/v1/workspaces/<uuid:workspace_id>/strategies/",
         include("apps.strategies.urls"),
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/runner-health/",
+        RunnerHealthView.as_view(),
+        name="runner-health",
     ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/backtests/",

@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    PaperAccountControlView,
     PaperAccountDetailView,
     PaperAccountListCreateView,
     PaperControlView,
@@ -20,6 +21,11 @@ urlpatterns = [
     path("portfolio/", PaperPortfolioView.as_view(), name="portfolio"),
     path("accounts/", PaperAccountListCreateView.as_view(), name="account-list-create"),
     path("accounts/<uuid:account_id>/", PaperAccountDetailView.as_view(), name="account-detail"),
+    path(
+        "accounts/<uuid:account_id>/control/",
+        PaperAccountControlView.as_view(),
+        name="account-control",
+    ),
     path(
         "accounts/<uuid:account_id>/equity-history/",
         PaperEquityHistoryView.as_view(),

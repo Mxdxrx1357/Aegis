@@ -65,7 +65,9 @@ process. Aegis separates them:
   resolve action and automatic resolution after the next successful link run.
 - Alert email delivery to workspace owners and admins and optional webhook
   delivery per workspace. Delivery rows deduplicate repeated open notices and
-  send one resolve notice per alert.
+  send one resolve notice per alert. Failed deliveries retry with backoff.
+  Quiet hours defer info and warning alerts, severity routing filters each
+  channel, and owners or admins can send a test alert.
 
 ### Market data
 
@@ -76,7 +78,9 @@ process. Aegis separates them:
 - Real-time Binance kline websocket stream for closed candles used by active
   paper links, with automatic reconnect, subscription refresh and immediate
   reconnect when the active stream list changes.
-- Candle quality checks: gaps, stale data and price jumps.
+- Candle quality monitor: stale candles, gaps, duplicate bars, price
+  outliers and clock drift. A per-market status API and the Operations card
+  show each market. Paper fills are blocked when recent data is not clean.
 - A public `/healthz/` endpoint for deployments.
 
 ### Quantitative research engine
@@ -134,6 +138,9 @@ process. Aegis separates them:
   endpoint compares it side by side with the matching completed backtest.
 - Workspace kill switch that pauses all automatic strategy links at once. On
   resume, links start from the newest stored candle.
+- Per-account kill switch and automatic safety pauses for accounts on daily
+  loss breaches and for links on stale data or repeated sandbox failures.
+- Paper fills are blocked when recent candle quality is not clean.
 - Automatic strategy links: when a closed candle arrives from the real-time
   Binance stream (or catch-up finds missed candles), the linked version runs
   in the sandbox and places a market order.
@@ -152,8 +159,10 @@ process. Aegis separates them:
   - `/` — strategies, immutable versions and sandbox runs
   - `/backtests` — submit and inspect backtests, metrics, equity curve and trades
   - `/paper` — accounts, equity history chart, risk limits, kill switch,
-    orders, fills and strategy links
-  - `/operations` — workspace alerts and recent audit events
+    account safety pause, orders, fills, strategy links, workspace portfolio
+    limits and exposures, and per-link performance with backtest comparison
+  - `/operations` — alert settings, test send, alert deliveries, runner
+    health, market data quality, workspace alerts and recent audit events
   - `/reset-password` — request a reset link and set a new password
 - The Next.js server proxies `/api/v1/*` to Django, so the session cookie works
   without CORS.
@@ -344,6 +353,12 @@ development only.
 | `SANDBOX_RUNNER_MAX_CONCURRENT_RUNS` | `8` | Runner-service sandbox containers across all workspaces. |
 | `SANDBOX_RUNNER_TIMEOUT_SECONDS` | `30` | Worker HTTP timeout for one runner request. |
 | `ALERT_WEBHOOK_TIMEOUT_SECONDS` | `5` | Outbound alert webhook timeout. |
+| `ALERT_DELIVERY_MAX_ATTEMPTS` | `4` | Attempts before an alert delivery is marked failed. |
+| `ALERT_RETRY_BASE_SECONDS` | `60` | First retry delay; later attempts double it. |
+| `ALERT_RETRY_MAX_SECONDS` | `3600` | Maximum retry delay. |
+| `PAPER_DATA_QUALITY_BLOCK_ENABLED` | `true` | Block paper fills when recent candle quality is bad. |
+| `PAPER_QUALITY_RECENT_BARS` | `48` | Newest bars checked before a paper fill. |
+| `PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD` | `3` | Runner failures before a link auto-pauses. |
 | `AEGIS_API_URL` | `http://127.0.0.1:8000` | Backend address for the Next.js proxy. |
 | `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
 
@@ -411,8 +426,10 @@ bun run e2e
 ```
 
 The tests cover signup, workspace and strategy creation, the paper page with
-its kill switch, equity chart and order form, and viewing a completed
-backtest. See ADR 0026.
+its kill switch, equity chart, order form, portfolio limits, link performance
+and account pause, and viewing a completed backtest. They also cover
+operations alert settings, test send, deliveries, runner health and market
+data quality. See ADR 0026 and ADR 0038.
 
 Focused tests for the newer features:
 
@@ -420,6 +437,7 @@ Focused tests for the newer features:
 python manage.py test tests.test_realtime tests.test_operations_api tests.test_password_reset
 python manage.py test tests.test_alert_delivery tests.test_link_performance
 python manage.py test tests.test_sandbox_runner_service tests.test_portfolio_limits
+python manage.py test tests.test_market_quality tests.test_paper_safety_pauses
 ```
 
 The scheduled **Production verification** workflow runs every day at 03:17 UTC
@@ -472,11 +490,15 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/alerts/` | Workspace alerts. Query: `status` (`open`, `resolved`, `all`) |
 | POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/resolve/` | Resolve one alert |
 | GET | `/api/v1/workspaces/{workspace_id}/notifications/` | Read alert delivery settings |
-| PATCH | `/api/v1/workspaces/{workspace_id}/notifications/` | Set alert email and webhook delivery |
+| PATCH | `/api/v1/workspaces/{workspace_id}/notifications/` | Set alert channels, quiet hours and severity routing |
+| GET | `/api/v1/workspaces/{workspace_id}/notifications/deliveries/` | Alert delivery view. Query: `status` (`attention`, `all`, delivery statuses) |
+| POST | `/api/v1/workspaces/{workspace_id}/notifications/test/` | Send a test alert through enabled channels |
 | GET | `/api/v1/instruments/` | List instruments. Filters: `market`, `exchange`, `search` |
+| GET | `/api/v1/instruments/quality/` | Quality status per market and instrument |
 | GET | `/api/v1/instruments/{id}/` | One instrument |
 | GET | `/api/v1/instruments/{id}/candles/` | Candles. Query: `timeframe` (required), `start`, `end`, `limit` |
 | GET | `/api/v1/instruments/{id}/quality/` | Candle quality summary. Query: `timeframe` (required) |
+| GET | `/api/v1/workspaces/{workspace_id}/runner-health/` | Sandbox runner mode, reachability, quotas and recent runs |
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/` | List strategies |
 | POST | `/api/v1/workspaces/{workspace_id}/strategies/` | Create a strategy |
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/` | One strategy |
@@ -492,6 +514,8 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account. Optional `slippage_bps` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One account with positions |
 | PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | Set or clear risk limits |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/control/` | Read account pause state |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/control/` | Set the account kill switch or clear a safety pause |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/` | Daily equity snapshots, oldest first |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/control/` | Read the kill switch |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links |
@@ -583,12 +607,14 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 - [Database design](documentation/database.md)
 - [Development conventions](documentation/conventions.md)
 - [Deployment guide](documentation/deployment.md)
-- [Architecture decision records](documentation/decisions/) — 34 ADRs covering
+- [Architecture decision records](documentation/decisions/) — 38 ADRs covering
   tenancy, market data, sandbox isolation, backtesting, paper trading, risk
   limits, kill switch, reliable automatic trading, CI, paper parity, data
   quality checks, short positions, browser tests, real-time streaming,
   operations alerts, production deployment, scheduled production verification,
-  link performance, the runner service, alert delivery and portfolio limits.
+  link performance, the runner service, alert delivery, portfolio limits,
+  delivery retries and quiet hours, the quality fill gate, safety pauses and
+  dashboard controls.
 - [Frontend guide](frontend/README.md)
 - [Docker assets](infrastructure/docker/README.md)
 - [Contributing](CONTRIBUTING.md)
@@ -614,6 +640,10 @@ Key decisions to read first:
 | [0032](documentation/decisions/0032-dedicated-sandbox-runner-service.md) | Dedicated sandbox runner service |
 | [0033](documentation/decisions/0033-alert-email-and-webhook-delivery.md) | Alert email and webhook delivery |
 | [0034](documentation/decisions/0034-workspace-portfolio-limits.md) | Workspace portfolio limits |
+| [0035](documentation/decisions/0035-alert-delivery-retries-quiet-hours-and-routing.md) | Alert retries, quiet hours and severity routing |
+| [0036](documentation/decisions/0036-market-data-quality-monitor-and-fill-gate.md) | Market data quality monitor and fill gate |
+| [0037](documentation/decisions/0037-paper-safety-pauses-and-kill-switches.md) | Paper safety pauses and kill switches |
+| [0038](documentation/decisions/0038-operations-and-paper-dashboard-controls.md) | Operations and paper dashboard controls |
 
 ## Roadmap
 

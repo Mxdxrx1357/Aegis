@@ -197,6 +197,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.paper_trading.tasks.record_paper_equity_snapshots",
         "schedule": 24 * 60 * 60.0,
     },
+    "process-alert-deliveries": {
+        "task": "apps.workspaces.tasks.process_alert_deliveries",
+        "schedule": 60.0,
+    },
+    "evaluate-paper-safety-pauses": {
+        "task": "apps.paper_trading.tasks.evaluate_paper_safety_pauses",
+        "schedule": 60.0,
+    },
 }
 
 # --- Email and password reset ------------------------------------------------
@@ -257,6 +265,20 @@ SANDBOX_RUNNER_STALE_AFTER_SECONDS = int(
 # --- Alert delivery -----------------------------------------------------------
 # Outbound email and webhook calls use this timeout in seconds.
 ALERT_WEBHOOK_TIMEOUT_SECONDS = float(os.environ.get("ALERT_WEBHOOK_TIMEOUT_SECONDS", "5"))
+ALERT_DELIVERY_MAX_ATTEMPTS = int(os.environ.get("ALERT_DELIVERY_MAX_ATTEMPTS", "4"))
+ALERT_RETRY_BASE_SECONDS = int(os.environ.get("ALERT_RETRY_BASE_SECONDS", "60"))
+ALERT_RETRY_MAX_SECONDS = int(os.environ.get("ALERT_RETRY_MAX_SECONDS", "3600"))
+
+# --- Paper safety and data quality -------------------------------------------
+# Paper fills are blocked when recent candle data is bad. The recent window is
+# the number of newest bars checked for gaps, duplicates and outliers.
+PAPER_DATA_QUALITY_BLOCK_ENABLED = os.environ.get(
+    "PAPER_DATA_QUALITY_BLOCK_ENABLED", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+PAPER_QUALITY_RECENT_BARS = int(os.environ.get("PAPER_QUALITY_RECENT_BARS", "48"))
+PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD = int(
+    os.environ.get("PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD", "3")
+)
 
 # --- Market data sync ---------------------------------------------------------
 # What the scheduled Binance sync fetches on each run: the timeframes to keep
@@ -314,3 +336,7 @@ if "test" in sys.argv or "pytest" in _ARGV0:
     # "test" covers manage.py test. "pytest" in argv[0] covers the pytest
     # executable and `python -m pytest` (argv[0] ends in pytest/__main__.py).
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+    # Older tests use fixed historical candles. They opt in to the quality
+    # gate with override_settings when they test it.
+    if "PAPER_DATA_QUALITY_BLOCK_ENABLED" not in os.environ:
+        PAPER_DATA_QUALITY_BLOCK_ENABLED = False

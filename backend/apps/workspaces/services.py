@@ -7,12 +7,15 @@ membership rules together in one place.
 import json
 import logging
 import urllib.request
+import uuid
+from datetime import datetime, time, timedelta, timezone as dt_timezone
 from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.text import slugify
 
@@ -31,6 +34,8 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 MONEY_QUANT = Decimal("0.0000000001")
+_UNSET = object()
+SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
 
 
 def record_audit_event(
@@ -230,7 +235,47 @@ def _deliver_webhook(delivery: AlertDelivery) -> None:
             raise RuntimeError(f"Webhook returned HTTP {status}.")
 
 
-def _deliver(delivery: AlertDelivery) -> None:
+def _coerce_time(value) -> time | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, time):
+        return value.replace(tzinfo=None)
+    text = str(value).strip()
+    for fmt in ("%H:%M", "%H:%M:%S"):
+        try:
+            return datetime.strptime(text, fmt).time()
+        except ValueError:
+            continue
+    raise ValidationError(
+        {"quiet_hours": "Use HH:MM in UTC for quiet hours."}
+    )
+
+
+def _in_quiet_hours(now, start: time, end: time) -> bool:
+    current = now.astimezone(dt_timezone.utc).time().replace(tzinfo=None)
+    if start < end:
+        return start <= current < end
+    return current >= start or current < end
+
+
+def _quiet_hours_end(now, end: time):
+    current = now.astimezone(dt_timezone.utc)
+    end_at = datetime.combine(current.date(), end, tzinfo=dt_timezone.utc)
+    if end_at <= current:
+        end_at += timedelta(days=1)
+    return end_at
+
+
+def _retry_delay_seconds(attempt: int) -> int:
+    base = max(1, int(settings.ALERT_RETRY_BASE_SECONDS))
+    maximum = max(base, int(settings.ALERT_RETRY_MAX_SECONDS))
+    return min(base * (2 ** max(0, attempt - 1)), maximum)
+
+
+def send_alert_delivery(delivery: AlertDelivery, *, now=None) -> bool:
+    """Send one delivery attempt and schedule a retry on a transient failure."""
+    now = now or timezone.now()
+    attempt = delivery.attempt_count + 1
     try:
         if delivery.channel == AlertDelivery.Channel.EMAIL:
             _deliver_email(delivery)
@@ -240,26 +285,83 @@ def _deliver(delivery: AlertDelivery) -> None:
             raise ValueError("Unknown alert delivery channel.")
     except Exception as exc:  # noqa: BLE001 - one failed channel must not stop others.
         logger.warning("Alert delivery %s failed: %s", delivery.pk, exc)
+        maximum = max(1, int(settings.ALERT_DELIVERY_MAX_ATTEMPTS))
+        if attempt >= maximum:
+            status_value = AlertDelivery.Status.FAILED
+            next_attempt_at = None
+        else:
+            status_value = AlertDelivery.Status.RETRYING
+            next_attempt_at = now + timedelta(
+                seconds=_retry_delay_seconds(attempt)
+            )
         AlertDelivery.objects.filter(pk=delivery.pk).update(
-            status=AlertDelivery.Status.FAILED,
+            status=status_value,
             error=str(exc)[:500],
-            updated_at=timezone.now(),
+            attempt_count=attempt,
+            last_attempt_at=now,
+            next_attempt_at=next_attempt_at,
+            updated_at=now,
         )
-        return
+        return False
     AlertDelivery.objects.filter(pk=delivery.pk).update(
         status=AlertDelivery.Status.SENT,
         error="",
-        sent_at=timezone.now(),
-        updated_at=timezone.now(),
+        attempt_count=attempt,
+        last_attempt_at=now,
+        next_attempt_at=None,
+        sent_at=now,
+        updated_at=now,
     )
+    return True
 
 
-def queue_alert_deliveries(alert_id, event: str) -> int:
-    """Create missing delivery rows for ``event`` and send each one once.
+def _deliver(delivery: AlertDelivery) -> None:
+    send_alert_delivery(delivery)
 
-    The unique constraint on ``(alert, channel, event, recipient)`` makes
-    repeated alert updates and repeated resolve calls safe.
+
+def process_due_alert_deliveries(*, now=None, limit: int = 100) -> int:
+    """Send pending, retrying and deferred deliveries that are due."""
+    now = now or timezone.now()
+    eligible = [
+        AlertDelivery.Status.PENDING,
+        AlertDelivery.Status.RETRYING,
+        AlertDelivery.Status.DEFERRED,
+    ]
+    ids = list(
+        AlertDelivery.objects.filter(status__in=eligible)
+        .filter(Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
+        .order_by("next_attempt_at", "created_at")
+        .values_list("pk", flat=True)[: max(1, int(limit))]
+    )
+    processed = 0
+    for delivery_id in ids:
+        with transaction.atomic():
+            delivery = (
+                AlertDelivery.objects.select_for_update()
+                .select_related("alert", "alert__workspace")
+                .filter(pk=delivery_id, status__in=eligible)
+                .first()
+            )
+            if delivery is None:
+                continue
+            if delivery.next_attempt_at is not None and delivery.next_attempt_at > now:
+                continue
+            send_alert_delivery(delivery, now=now)
+            processed += 1
+    return processed
+
+
+def queue_alert_deliveries(
+    alert_id, event: str, *, force: bool = False, now=None
+) -> int:
+    """Create missing delivery rows for ``event`` and send or schedule each one.
+
+    Severity routing decides which channels get the alert. Quiet hours defer
+    warning and info alerts until the quiet window ends. Critical alerts and
+    test alerts ignore quiet hours. The unique constraint on
+    ``(alert, channel, event, recipient)`` makes repeated calls safe.
     """
+    now = now or timezone.now()
     alert = Alert.objects.select_related("workspace").filter(pk=alert_id).first()
     if alert is None:
         return 0
@@ -268,15 +370,38 @@ def queue_alert_deliveries(alert_id, event: str) -> int:
     notification_settings, _ = WorkspaceNotificationSettings.objects.get_or_create(
         workspace=alert.workspace
     )
+    alert_rank = SEVERITY_RANK.get(alert.severity, 1)
     targets: list[tuple[str, str]] = []
-    if notification_settings.email_enabled:
+    if notification_settings.email_enabled and (
+        force
+        or alert_rank
+        >= SEVERITY_RANK.get(notification_settings.email_min_severity, 0)
+    ):
         targets.extend(
             (AlertDelivery.Channel.EMAIL, email)
             for email in _alert_email_recipients(alert.workspace)
         )
     webhook_url = (notification_settings.webhook_url or "").strip()
-    if webhook_url:
+    if webhook_url and (
+        force
+        or alert_rank
+        >= SEVERITY_RANK.get(notification_settings.webhook_min_severity, 0)
+    ):
         targets.append((AlertDelivery.Channel.WEBHOOK, webhook_url))
+
+    quiet = False
+    quiet_end = None
+    start = notification_settings.quiet_hours_start
+    end = notification_settings.quiet_hours_end
+    if (
+        not force
+        and alert.severity != Alert.Severity.CRITICAL
+        and start is not None
+        and end is not None
+        and _in_quiet_hours(now, start, end)
+    ):
+        quiet = True
+        quiet_end = _quiet_hours_end(now, end)
 
     created = 0
     for channel, recipient in targets:
@@ -289,8 +414,52 @@ def queue_alert_deliveries(alert_id, event: str) -> int:
         if not was_created:
             continue
         created += 1
-        _deliver(delivery)
+        if quiet:
+            AlertDelivery.objects.filter(pk=delivery.pk).update(
+                status=AlertDelivery.Status.DEFERRED,
+                next_attempt_at=quiet_end,
+                updated_at=now,
+            )
+            continue
+        send_alert_delivery(delivery, now=now)
     return created
+
+
+def test_alert_delivery(*, workspace: Workspace, actor: User | None = None) -> list[AlertDelivery]:
+    """Send one test alert through every enabled channel, ignoring quiet hours."""
+    notification_settings, _ = WorkspaceNotificationSettings.objects.get_or_create(
+        workspace=workspace
+    )
+    if not notification_settings.email_enabled and not (
+        notification_settings.webhook_url or ""
+    ).strip():
+        raise ValidationError(
+            {"detail": "Enable email or set a webhook URL before sending a test."}
+        )
+    now = timezone.now()
+    alert = Alert.objects.create(
+        workspace=workspace,
+        kind=Alert.Kind.TEST,
+        summary="Test alert from workspace settings.",
+        detail="This is a test alert. No trading action is needed.",
+        source_type="notification_test",
+        source_id=uuid.uuid4().hex,
+        is_resolved=True,
+        resolved_at=now,
+    )
+    queue_alert_deliveries(
+        alert.pk, AlertDelivery.Event.OPENED, force=True, now=now
+    )
+    record_audit_event(
+        workspace=workspace,
+        action="workspace.notification_test_sent",
+        actor=actor,
+        target_type="workspace",
+        target_id=str(workspace.id),
+    )
+    return list(
+        AlertDelivery.objects.filter(alert=alert).order_by("created_at", "id")
+    )
 
 
 def update_notification_settings(
@@ -298,9 +467,13 @@ def update_notification_settings(
     workspace: Workspace,
     email_enabled=None,
     webhook_url=None,
+    quiet_hours_start=_UNSET,
+    quiet_hours_end=_UNSET,
+    email_min_severity=_UNSET,
+    webhook_min_severity=_UNSET,
     actor: User | None = None,
 ) -> WorkspaceNotificationSettings:
-    """Set workspace alert delivery options."""
+    """Set workspace alert delivery options, quiet hours and severity routing."""
     changes = {}
     if email_enabled is not None:
         changes["email_enabled"] = bool(email_enabled)
@@ -313,6 +486,22 @@ def update_notification_settings(
         if len(url) > 500:
             raise ValidationError({"webhook_url": "Webhook URL is too long."})
         changes["webhook_url"] = url
+    if quiet_hours_start is not _UNSET:
+        changes["quiet_hours_start"] = _coerce_time(quiet_hours_start)
+    if quiet_hours_end is not _UNSET:
+        changes["quiet_hours_end"] = _coerce_time(quiet_hours_end)
+    for field, value in (
+        ("email_min_severity", email_min_severity),
+        ("webhook_min_severity", webhook_min_severity),
+    ):
+        if value is _UNSET:
+            continue
+        severity = str(value or "").strip().lower()
+        if severity not in Alert.Severity.values:
+            raise ValidationError(
+                {field: "Severity must be info, warning or critical."}
+            )
+        changes[field] = severity
     if not changes:
         raise ValidationError({"detail": "Provide at least one notification setting."})
     with transaction.atomic():
@@ -322,6 +511,18 @@ def update_notification_settings(
                 workspace=workspace
             )
         )
+        final_start = changes.get(
+            "quiet_hours_start", notification_settings.quiet_hours_start
+        )
+        final_end = changes.get("quiet_hours_end", notification_settings.quiet_hours_end)
+        if (final_start is None) != (final_end is None):
+            raise ValidationError(
+                {"quiet_hours": "Set both quiet hour times or clear both."}
+            )
+        if final_start is not None and final_start == final_end:
+            raise ValidationError(
+                {"quiet_hours": "Quiet hours start and end must be different."}
+            )
         for field, value in changes.items():
             setattr(notification_settings, field, value)
         notification_settings.updated_by = actor
@@ -337,6 +538,18 @@ def update_notification_settings(
             metadata={
                 "email_enabled": notification_settings.email_enabled,
                 "webhook_configured": bool(notification_settings.webhook_url),
+                "email_min_severity": notification_settings.email_min_severity,
+                "webhook_min_severity": notification_settings.webhook_min_severity,
+                "quiet_hours_start": (
+                    notification_settings.quiet_hours_start.strftime("%H:%M")
+                    if notification_settings.quiet_hours_start
+                    else None
+                ),
+                "quiet_hours_end": (
+                    notification_settings.quiet_hours_end.strftime("%H:%M")
+                    if notification_settings.quiet_hours_end
+                    else None
+                ),
             },
         )
     return notification_settings

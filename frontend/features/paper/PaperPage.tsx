@@ -27,24 +27,62 @@ import {
   deleteStrategyLink,
   getAccount,
   getEquityHistory,
+  getLinkPerformance,
   getPaperControl,
+  getPortfolio,
   listAccounts,
   listOrders,
   listStrategyLinks,
   placeOrder,
+  setAccountControl,
   setPaperControl,
   updateAccountRiskLimits,
+  updatePortfolio,
   updateStrategyLink,
 } from "./api";
 import type {
   EquityHistoryPoint,
+  LinkPerformance,
   PaperAccount,
   PaperAccountDetail,
   PaperOrder,
   PaperStrategyLink,
+  PortfolioSnapshot,
 } from "./types";
 
 const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1mo"];
+
+const PORTFOLIO_FIELDS = [
+  {
+    key: "max_gross_exposure",
+    id: "portfolio-gross",
+    label: "Max gross exposure",
+  },
+  { key: "max_net_exposure", id: "portfolio-net", label: "Max net exposure" },
+  {
+    key: "max_instrument_exposure",
+    id: "portfolio-instrument",
+    label: "Max instrument exposure",
+  },
+  {
+    key: "max_account_exposure",
+    id: "portfolio-account",
+    label: "Max account exposure",
+  },
+  { key: "max_link_exposure", id: "portfolio-link", label: "Max link exposure" },
+  { key: "max_daily_loss", id: "portfolio-loss", label: "Max daily loss" },
+] as const;
+
+type PortfolioKey = (typeof PORTFOLIO_FIELDS)[number]["key"];
+
+const EMPTY_PORTFOLIO_FORM: Record<PortfolioKey, string> = {
+  max_gross_exposure: "",
+  max_net_exposure: "",
+  max_instrument_exposure: "",
+  max_account_exposure: "",
+  max_link_exposure: "",
+  max_daily_loss: "",
+};
 
 function amount(value: string | undefined | null): string {
   if (value === null || value === undefined) return "—";
@@ -56,6 +94,24 @@ function inputAmount(value: string | null | undefined): string {
   if (!value) return "";
   const number = Number(value);
   return Number.isFinite(number) ? String(number) : value;
+}
+
+function percent(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  return `${(value * 100).toFixed(2)}%`;
+}
+
+function portfolioFormFrom(snapshot: PortfolioSnapshot): Record<PortfolioKey, string> {
+  return {
+    max_gross_exposure: inputAmount(snapshot.limits.max_gross_exposure),
+    max_net_exposure: inputAmount(snapshot.limits.max_net_exposure),
+    max_instrument_exposure: inputAmount(snapshot.limits.max_instrument_exposure),
+    max_account_exposure: inputAmount(snapshot.limits.max_account_exposure),
+    max_link_exposure: inputAmount(snapshot.limits.max_link_exposure),
+    max_daily_loss: inputAmount(snapshot.limits.max_daily_loss),
+  };
 }
 
 function signalLabel(value: number | null): string {
@@ -146,6 +202,10 @@ export default function PaperPage() {
   const [maxOrderValue, setMaxOrderValue] = useState("");
   const [maxPositionValue, setMaxPositionValue] = useState("");
   const [dailyLossLimit, setDailyLossLimit] = useState("");
+  const [portfolio, setPortfolio] = useState<PortfolioSnapshot | null>(null);
+  const [portfolioForm, setPortfolioForm] = useState(EMPTY_PORTFOLIO_FORM);
+  const [portfolioMessage, setPortfolioMessage] = useState<string | null>(null);
+  const [performance, setPerformance] = useState<Record<string, LinkPerformance>>({});
 
   const [accountName, setAccountName] = useState("Paper account");
   const [initialCash, setInitialCash] = useState("10000");
@@ -220,6 +280,36 @@ export default function PaperPage() {
     };
   }, [user, workspaceId]);
 
+  async function refreshPerformance(
+    targetWorkspace: string,
+    targetAccount: string,
+    linkList: PaperStrategyLink[],
+  ) {
+    if (linkList.length === 0) {
+      setPerformance({});
+      return;
+    }
+    const entries = await Promise.all(
+      linkList.map(async (link) => {
+        try {
+          const value = await getLinkPerformance(
+            targetWorkspace,
+            targetAccount,
+            link.id,
+          );
+          return [link.id, value] as const;
+        } catch {
+          return [link.id, null] as const;
+        }
+      }),
+    );
+    const next: Record<string, LinkPerformance> = {};
+    for (const [linkId, value] of entries) {
+      if (value) next[linkId] = value;
+    }
+    setPerformance(next);
+  }
+
   async function refreshAccountDetail(targetWorkspace: string, targetAccount: string) {
     const [detail, orderList, linkList, history] = await Promise.all([
       getAccount(targetWorkspace, targetAccount),
@@ -231,6 +321,7 @@ export default function PaperPage() {
     setOrders(orderList);
     setLinks(linkList);
     setEquityHistory(history);
+    await refreshPerformance(targetWorkspace, targetAccount, linkList);
     await refreshAccounts(targetWorkspace, targetAccount);
   }
 
@@ -279,6 +370,26 @@ export default function PaperPage() {
   }, [user, workspaceId, strategyId]);
 
   useEffect(() => {
+    setPortfolio(null);
+    setPortfolioMessage(null);
+    setPortfolioForm(EMPTY_PORTFOLIO_FORM);
+    if (!user || !workspaceId) return;
+    let active = true;
+    getPortfolio(workspaceId)
+      .then((snapshot) => {
+        if (!active) return;
+        setPortfolio(snapshot);
+        setPortfolioForm(portfolioFormFrom(snapshot));
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId]);
+
+  useEffect(() => {
     setControlPaused(false);
     if (!user || !workspaceId) return;
     let active = true;
@@ -308,6 +419,7 @@ export default function PaperPage() {
     setOrders([]);
     setLinks([]);
     setEquityHistory([]);
+    setPerformance({});
     if (!user || !workspaceId || !accountId) return;
     let active = true;
     Promise.all([
@@ -322,6 +434,7 @@ export default function PaperPage() {
         setOrders(orderList);
         setLinks(linkList);
         setEquityHistory(history);
+        void refreshPerformance(workspaceId, accountId, linkList);
       })
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
@@ -425,6 +538,47 @@ export default function PaperPage() {
     }
   }
 
+  async function handleSavePortfolio(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspaceId) return;
+    setBusy("portfolio");
+    setActionError(null);
+    setPortfolioMessage(null);
+    try {
+      const updated = await updatePortfolio(workspaceId, {
+        max_gross_exposure: portfolioForm.max_gross_exposure.trim() || null,
+        max_net_exposure: portfolioForm.max_net_exposure.trim() || null,
+        max_instrument_exposure:
+          portfolioForm.max_instrument_exposure.trim() || null,
+        max_account_exposure: portfolioForm.max_account_exposure.trim() || null,
+        max_link_exposure: portfolioForm.max_link_exposure.trim() || null,
+        max_daily_loss: portfolioForm.max_daily_loss.trim() || null,
+      });
+      setPortfolio(updated);
+      setPortfolioForm(portfolioFormFrom(updated));
+      setPortfolioMessage("Portfolio limits saved.");
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleAccountControl() {
+    if (!workspaceId || !accountId || !account) return;
+    setBusy("account-control");
+    setActionError(null);
+    try {
+      const paused = account.trading_paused || account.auto_paused;
+      await setAccountControl(workspaceId, accountId, !paused);
+      await refreshAccountDetail(workspaceId, accountId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleToggleControl() {
     if (!workspaceId) return;
     setBusy("control");
@@ -455,9 +609,10 @@ export default function PaperPage() {
   }
 
   function handleToggleLink(link: PaperStrategyLink) {
+    const nextActive = !link.is_active || link.auto_paused;
     void runLinkAction(`link-${link.id}`, () =>
       updateStrategyLink(workspaceId, accountId, link.id, {
-        is_active: !link.is_active,
+        is_active: nextActive,
       }),
     );
   }
@@ -521,6 +676,131 @@ export default function PaperPage() {
                   {actionError}
                 </p>
               ) : null}
+
+              <section className="card">
+                <h2>Portfolio limits and exposures</h2>
+                <p className="muted">
+                  Workspace limits apply to every paper account and strategy
+                  link. Leave a field empty for no limit. Orders that reduce
+                  risk still pass.
+                </p>
+                {portfolioMessage ? (
+                  <p className="muted" role="status">
+                    {portfolioMessage}
+                  </p>
+                ) : null}
+                <form onSubmit={handleSavePortfolio}>
+                  <div className="grid">
+                    {PORTFOLIO_FIELDS.map((field) => (
+                      <div className="field" key={field.key}>
+                        <label htmlFor={field.id}>{field.label}</label>
+                        <input
+                          id={field.id}
+                          value={portfolioForm[field.key]}
+                          onChange={(event) =>
+                            setPortfolioForm((current) => ({
+                              ...current,
+                              [field.key]: event.target.value,
+                            }))
+                          }
+                          placeholder="No limit"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <button type="submit" disabled={busy === "portfolio"}>
+                    {busy === "portfolio"
+                      ? "Saving…"
+                      : "Save portfolio limits"}
+                  </button>
+                </form>
+                {portfolio ? (
+                  <>
+                    <h3>Current exposures</h3>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Gross exposure</span>
+                        <strong>{amount(portfolio.exposure.gross)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Net exposure</span>
+                        <strong>{amount(portfolio.exposure.net)}</strong>
+                      </div>
+                    </div>
+                    {portfolio.exposure.instruments.length > 0 ? (
+                      <>
+                        <h3>Instrument exposure</h3>
+                        <div className="table-wrap">
+                          <table className="table">
+                            <thead>
+                              <tr>
+                                <th>Instrument</th>
+                                <th>Exposure</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {portfolio.exposure.instruments.map((item) => (
+                                <tr key={item.instrument_id}>
+                                  <td>{item.symbol || item.instrument_id}</td>
+                                  <td>{amount(item.exposure)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    ) : null}
+                    {portfolio.exposure.accounts.length > 0 ? (
+                      <>
+                        <h3>Account exposure</h3>
+                        <div className="table-wrap">
+                          <table className="table">
+                            <thead>
+                              <tr>
+                                <th>Account</th>
+                                <th>Exposure</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {portfolio.exposure.accounts.map((item) => (
+                                <tr key={item.account_id}>
+                                  <td>{item.name || item.account_id}</td>
+                                  <td>{amount(item.exposure)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    ) : null}
+                    {portfolio.exposure.links.length > 0 ? (
+                      <>
+                        <h3>Link exposure</h3>
+                        <div className="table-wrap">
+                          <table className="table">
+                            <thead>
+                              <tr>
+                                <th>Link</th>
+                                <th>Instrument</th>
+                                <th>Exposure</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {portfolio.exposure.links.map((item) => (
+                                <tr key={item.link_id}>
+                                  <td>{item.strategy_name || item.link_id}</td>
+                                  <td>{item.instrument_symbol || "—"}</td>
+                                  <td>{amount(item.exposure)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    ) : null}
+                  </>
+                ) : null}
+              </section>
 
               <section className="card">
                 <h2>Automatic trading</h2>
@@ -611,6 +891,37 @@ export default function PaperPage() {
                 <>
                   <section className="card">
                     <h2>{account.name}</h2>
+                    {account.auto_paused ? (
+                      <p className="error" role="alert">
+                        Safety pause: {account.auto_pause_reason || "Safety rule triggered."}
+                      </p>
+                    ) : null}
+                    {account.trading_paused ? (
+                      <p className="error" role="alert">
+                        Account kill switch is on. New risk is blocked until you resume the account.
+                      </p>
+                    ) : null}
+                    <p className="muted">
+                      {account.trading_paused || account.auto_paused
+                        ? "This account is paused. Risk-reducing orders can still close positions."
+                        : "This account is active. Use the kill switch to pause new risk."}
+                    </p>
+                    <button
+                      type="button"
+                      className={
+                        account.trading_paused || account.auto_paused
+                          ? undefined
+                          : "secondary"
+                      }
+                      onClick={handleAccountControl}
+                      disabled={busy === "account-control"}
+                    >
+                      {busy === "account-control"
+                        ? "Updating…"
+                        : account.trading_paused || account.auto_paused
+                          ? "Resume account"
+                          : "Pause account"}
+                    </button>
                     <div className="metrics">
                       <div className="metric">
                         <span className="muted">Cash</span>
@@ -826,7 +1137,13 @@ export default function PaperPage() {
                                 </td>
                                 <td>{link.timeframe}</td>
                                 <td>{link.quantity}</td>
-                                <td>{link.is_active ? "Active" : "Paused"}</td>
+                                <td>
+                                  {link.auto_paused
+                                    ? `Auto-paused: ${link.auto_pause_reason || "Safety rule triggered."}`
+                                    : link.is_active
+                                      ? "Active"
+                                      : "Paused"}
+                                </td>
                                 <td>
                                   {link.last_candle_at
                                     ? new Date(link.last_candle_at).toLocaleString()
@@ -841,7 +1158,11 @@ export default function PaperPage() {
                                     onClick={() => handleToggleLink(link)}
                                     disabled={busy === `link-${link.id}`}
                                   >
-                                    {link.is_active ? "Pause" : "Activate"}
+                                    {link.auto_paused
+                                      ? "Resume"
+                                      : link.is_active
+                                        ? "Pause"
+                                        : "Activate"}
                                   </button>{" "}
                                   <button
                                     type="button"
@@ -949,6 +1270,131 @@ export default function PaperPage() {
                           {busy === "link" ? "Linking…" : "Link strategy version"}
                         </button>
                       </form>
+                    )}
+                  </section>
+
+                  <section className="card">
+                    <h2>Link performance</h2>
+                    <p className="muted">
+                      Paper results use only fills from each link. The matching
+                      backtest uses the same strategy version, instrument,
+                      timeframe, parameters, fees and slippage.
+                    </p>
+                    {links.length === 0 ? (
+                      <p className="muted">
+                        No strategy links to show performance for yet.
+                      </p>
+                    ) : (
+                      links.map((link) => {
+                        const result = performance[link.id];
+                        if (!result) {
+                          return (
+                            <p key={link.id} className="muted">
+                              Loading performance for {link.strategy_name}…
+                            </p>
+                          );
+                        }
+                        const paper = result.paper;
+                        const backtest = result.backtest;
+                        const differences = result.comparison.differences;
+                        return (
+                          <div key={link.id} className="version-card">
+                            <h3>
+                              {link.strategy_name} v{link.version_number} —{" "}
+                              {link.instrument_exchange}:{link.instrument_symbol}{" "}
+                              ({link.timeframe})
+                            </h3>
+                            <div className="metrics">
+                              <div className="metric">
+                                <span className="muted">Fees</span>
+                                <strong>{amount(paper.fees)}</strong>
+                              </div>
+                              <div className="metric">
+                                <span className="muted">Slippage cost</span>
+                                <strong>{amount(paper.slippage_cost)}</strong>
+                              </div>
+                              <div className="metric">
+                                <span className="muted">Max drawdown</span>
+                                <strong>{percent(paper.max_drawdown)}</strong>
+                              </div>
+                              <div className="metric">
+                                <span className="muted">Total return</span>
+                                <strong>{percent(paper.total_return)}</strong>
+                              </div>
+                              <div className="metric">
+                                <span className="muted">Final P&amp;L</span>
+                                <strong>{amount(paper.final_pnl)}</strong>
+                              </div>
+                              <div className="metric">
+                                <span className="muted">Trades</span>
+                                <strong>{paper.trade_count}</strong>
+                              </div>
+                            </div>
+                            {result.comparison.matched &&
+                            backtest &&
+                            differences ? (
+                              <div className="table-wrap">
+                                <table className="table">
+                                  <thead>
+                                    <tr>
+                                      <th>Metric</th>
+                                      <th>Paper</th>
+                                      <th>Backtest</th>
+                                      <th>Difference</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    <tr>
+                                      <td>Total return</td>
+                                      <td>{percent(paper.total_return)}</td>
+                                      <td>
+                                        {percent(backtest.metrics.total_return)}
+                                      </td>
+                                      <td>{percent(differences.total_return)}</td>
+                                    </tr>
+                                    <tr>
+                                      <td>Max drawdown</td>
+                                      <td>{percent(paper.max_drawdown)}</td>
+                                      <td>
+                                        {percent(backtest.metrics.max_drawdown)}
+                                      </td>
+                                      <td>{percent(differences.max_drawdown)}</td>
+                                    </tr>
+                                    <tr>
+                                      <td>Fees</td>
+                                      <td>{amount(paper.fees)}</td>
+                                      <td>{amount(backtest.metrics.fees)}</td>
+                                      <td>{amount(differences.fees)}</td>
+                                    </tr>
+                                    <tr>
+                                      <td>Slippage cost</td>
+                                      <td>{amount(paper.slippage_cost)}</td>
+                                      <td>
+                                        {amount(backtest.metrics.slippage_cost)}
+                                      </td>
+                                      <td>
+                                        {amount(differences.slippage_cost)}
+                                      </td>
+                                    </tr>
+                                    <tr>
+                                      <td>Trades</td>
+                                      <td>{paper.trade_count}</td>
+                                      <td>{backtest.metrics.trade_count}</td>
+                                      <td>{differences.trade_count}</td>
+                                    </tr>
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : (
+                              <p className="muted">
+                                No matching backtest yet. Run a completed backtest
+                                with the same version, instrument, timeframe,
+                                parameters, fees and slippage.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })
                     )}
                   </section>
 

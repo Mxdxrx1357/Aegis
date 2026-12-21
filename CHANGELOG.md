@@ -7,6 +7,19 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Alert delivery retries with exponential backoff, failed-delivery view,
+  test-send action, UTC quiet hours, severity routing and a scheduled
+  delivery worker.
+- Market data quality monitor for stale candles, gaps, duplicate bars,
+  outliers and clock drift, with a per-market API, an Operations card and a
+  paper fill gate.
+- Automatic paper safety pauses on daily loss breaches, stale data and
+  repeated sandbox failures, plus an account kill switch and resume controls.
+- Frontend controls for alert settings, alert deliveries, runner health,
+  market data quality, portfolio limits and exposures, link performance and
+  matching backtest comparison, and account pause/resume.
+- Playwright browser tests and backend tests for the new operations and paper
+  controls.
 - Scheduled Production verification workflow that runs the live Binance stream
   test and the production Compose worker-to-sandbox paper link check, plus the
   `verify_compose_paper_link` management command.

@@ -1,6 +1,15 @@
 import { apiFetch } from "@/lib/api";
 
-import type { AlertStatusFilter, AuditEvent, WorkspaceAlert } from "./types";
+import type {
+  AlertDelivery,
+  AlertStatusFilter,
+  AuditEvent,
+  MarketQuality,
+  NotificationSettings,
+  RunnerHealth,
+  Severity,
+  WorkspaceAlert,
+} from "./types";
 
 export function listAlerts(
   workspaceId: string,
@@ -28,4 +37,59 @@ export function listAuditEvents(
   return apiFetch<AuditEvent[]>(
     `/workspaces/${workspaceId}/audit/?limit=${limit}`,
   );
+}
+
+export function getNotificationSettings(
+  workspaceId: string,
+): Promise<NotificationSettings> {
+  return apiFetch<NotificationSettings>(
+    `/workspaces/${workspaceId}/notifications/`,
+  );
+}
+
+export type NotificationSettingsInput = {
+  email_enabled: boolean;
+  webhook_url: string;
+  quiet_hours_start: string | null;
+  quiet_hours_end: string | null;
+  email_min_severity: Severity;
+  webhook_min_severity: Severity;
+};
+
+export function updateNotificationSettings(
+  workspaceId: string,
+  input: NotificationSettingsInput,
+): Promise<NotificationSettings> {
+  return apiFetch<NotificationSettings>(
+    `/workspaces/${workspaceId}/notifications/`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function sendTestAlert(workspaceId: string): Promise<{
+  deliveries: AlertDelivery[];
+}> {
+  return apiFetch<{ deliveries: AlertDelivery[] }>(
+    `/workspaces/${workspaceId}/notifications/test/`,
+    { method: "POST" },
+  );
+}
+
+export function listAlertDeliveries(
+  workspaceId: string,
+  status = "attention",
+): Promise<AlertDelivery[]> {
+  return apiFetch<AlertDelivery[]>(
+    `/workspaces/${workspaceId}/notifications/deliveries/?status=${encodeURIComponent(status)}`,
+  );
+}
+
+export function getRunnerHealth(workspaceId: string): Promise<RunnerHealth> {
+  return apiFetch<RunnerHealth>(
+    `/workspaces/${workspaceId}/runner-health/`,
+  );
+}
+
+export function getMarketQuality(): Promise<MarketQuality> {
+  return apiFetch<MarketQuality>("/instruments/quality/");
 }

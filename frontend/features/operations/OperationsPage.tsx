@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
 import SignInCard from "@/components/SignInCard";
@@ -9,13 +10,44 @@ import { errorMessage } from "@/lib/api";
 import { listWorkspaces } from "@/features/strategies/api";
 import type { Workspace } from "@/features/strategies/types";
 
-import { listAlerts, listAuditEvents, resolveAlert } from "./api";
-import type { AlertStatusFilter, AuditEvent, WorkspaceAlert } from "./types";
+import {
+  getMarketQuality,
+  getNotificationSettings,
+  getRunnerHealth,
+  listAlertDeliveries,
+  listAlerts,
+  listAuditEvents,
+  resolveAlert,
+  sendTestAlert,
+  updateNotificationSettings,
+} from "./api";
+import type {
+  AlertDelivery,
+  AlertStatusFilter,
+  AuditEvent,
+  MarketQuality,
+  NotificationSettings,
+  RunnerHealth,
+  Severity,
+  WorkspaceAlert,
+} from "./types";
 
 function kindLabel(kind: string): string {
   if (kind === "risk_limit") return "Risk limit";
   if (kind === "link_failure") return "Link failure";
+  if (kind === "data_quality") return "Data quality";
+  if (kind === "safety_pause") return "Safety pause";
+  if (kind === "test") return "Test alert";
   return kind;
+}
+
+const SEVERITIES: Severity[] = ["info", "warning", "critical"];
+
+function severityLabel(value: string): string {
+  if (value === "info") return "Info";
+  if (value === "warning") return "Warning";
+  if (value === "critical") return "Critical";
+  return value;
 }
 
 export default function OperationsPage() {
@@ -26,6 +58,20 @@ export default function OperationsPage() {
   const [alerts, setAlerts] = useState<WorkspaceAlert[]>([]);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [alertFilter, setAlertFilter] = useState<AlertStatusFilter>("open");
+  const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
+  const [deliveryFilter, setDeliveryFilter] = useState("attention");
+  const [runnerHealth, setRunnerHealth] = useState<RunnerHealth | null>(null);
+  const [marketQuality, setMarketQuality] = useState<MarketQuality | null>(
+    null,
+  );
+  const [settings, setSettings] = useState<NotificationSettings | null>(null);
+  const [emailEnabled, setEmailEnabled] = useState(true);
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [quietStart, setQuietStart] = useState("");
+  const [quietEnd, setQuietEnd] = useState("");
+  const [emailSeverity, setEmailSeverity] = useState<Severity>("info");
+  const [webhookSeverity, setWebhookSeverity] = useState<Severity>("info");
+  const [settingsMessage, setSettingsMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -48,6 +94,13 @@ export default function OperationsPage() {
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
       });
+    getMarketQuality()
+      .then((quality) => {
+        if (active) setMarketQuality(quality);
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
     return () => {
       active = false;
     };
@@ -56,14 +109,32 @@ export default function OperationsPage() {
   useEffect(() => {
     setAlerts([]);
     setEvents([]);
+    setDeliveries([]);
+    setRunnerHealth(null);
+    setSettings(null);
     if (!user || !workspaceId) return;
     let active = true;
     setLoadError(null);
-    Promise.all([listAlerts(workspaceId, alertFilter), listAuditEvents(workspaceId)])
-      .then(([alertList, eventList]) => {
+    Promise.all([
+      listAlerts(workspaceId, alertFilter),
+      listAuditEvents(workspaceId),
+      listAlertDeliveries(workspaceId, deliveryFilter),
+      getRunnerHealth(workspaceId),
+      getNotificationSettings(workspaceId),
+    ])
+      .then(([alertList, eventList, deliveryList, health, notification]) => {
         if (!active) return;
         setAlerts(alertList);
         setEvents(eventList);
+        setDeliveries(deliveryList);
+        setRunnerHealth(health);
+        setSettings(notification);
+        setEmailEnabled(notification.email_enabled);
+        setWebhookUrl(notification.webhook_url);
+        setQuietStart(notification.quiet_hours_start ?? "");
+        setQuietEnd(notification.quiet_hours_end ?? "");
+        setEmailSeverity(notification.email_min_severity);
+        setWebhookSeverity(notification.webhook_min_severity);
       })
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
@@ -71,7 +142,17 @@ export default function OperationsPage() {
     return () => {
       active = false;
     };
-  }, [user, workspaceId, alertFilter]);
+  }, [user, workspaceId, alertFilter, deliveryFilter]);
+
+  async function refreshDeliveriesAndEvents() {
+    if (!workspaceId) return;
+    const [deliveryList, eventList] = await Promise.all([
+      listAlertDeliveries(workspaceId, deliveryFilter),
+      listAuditEvents(workspaceId),
+    ]);
+    setDeliveries(deliveryList);
+    setEvents(eventList);
+  }
 
   async function handleResolve(alertId: string) {
     if (!workspaceId) return;
@@ -79,12 +160,54 @@ export default function OperationsPage() {
     setActionError(null);
     try {
       await resolveAlert(workspaceId, alertId);
-      const [alertList, eventList] = await Promise.all([
+      const [alertList] = await Promise.all([
         listAlerts(workspaceId, alertFilter),
-        listAuditEvents(workspaceId),
+        refreshDeliveriesAndEvents(),
       ]);
       setAlerts(alertList);
-      setEvents(eventList);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspaceId) return;
+    setBusy("settings");
+    setActionError(null);
+    setSettingsMessage(null);
+    try {
+      const updated = await updateNotificationSettings(workspaceId, {
+        email_enabled: emailEnabled,
+        webhook_url: webhookUrl.trim(),
+        quiet_hours_start: quietStart || null,
+        quiet_hours_end: quietEnd || null,
+        email_min_severity: emailSeverity,
+        webhook_min_severity: webhookSeverity,
+      });
+      setSettings(updated);
+      setQuietStart(updated.quiet_hours_start ?? "");
+      setQuietEnd(updated.quiet_hours_end ?? "");
+      setSettingsMessage("Alert settings saved.");
+      await refreshDeliveriesAndEvents();
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleTestSend() {
+    if (!workspaceId) return;
+    setBusy("test");
+    setActionError(null);
+    setSettingsMessage(null);
+    try {
+      await sendTestAlert(workspaceId);
+      setSettingsMessage("Test alert sent.");
+      await refreshDeliveriesAndEvents();
     } catch (error) {
       setActionError(errorMessage(error));
     } finally {
@@ -160,10 +283,325 @@ export default function OperationsPage() {
           {workspaceId ? (
             <>
               <section className="card">
+                <h2>Alert settings</h2>
+                <p className="muted">
+                  Email goes to workspace owners and admins. Quiet hours use UTC
+                  and defer info and warning alerts until the end time. Critical
+                  alerts still send. Severity routing filters each channel.
+                </p>
+                {settingsMessage ? (
+                  <p className="muted" role="status">
+                    {settingsMessage}
+                  </p>
+                ) : null}
+                <form onSubmit={handleSaveSettings}>
+                  <div className="grid">
+                    <div className="field">
+                      <label htmlFor="notify-email">Email alerts enabled</label>
+                      <input
+                        id="notify-email"
+                        type="checkbox"
+                        checked={emailEnabled}
+                        onChange={(event) =>
+                          setEmailEnabled(event.target.checked)
+                        }
+                        style={{ width: 20, height: 20 }}
+                      />
+                    </div>
+                    <div className="field grow">
+                      <label htmlFor="notify-webhook">Webhook URL</label>
+                      <input
+                        id="notify-webhook"
+                        value={webhookUrl}
+                        onChange={(event) => setWebhookUrl(event.target.value)}
+                        placeholder="https://hooks.example.test/aegis"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="notify-quiet-start">
+                        Quiet hours start (UTC)
+                      </label>
+                      <input
+                        id="notify-quiet-start"
+                        type="time"
+                        value={quietStart}
+                        onChange={(event) => setQuietStart(event.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="notify-quiet-end">
+                        Quiet hours end (UTC)
+                      </label>
+                      <input
+                        id="notify-quiet-end"
+                        type="time"
+                        value={quietEnd}
+                        onChange={(event) => setQuietEnd(event.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="notify-email-severity">
+                        Email minimum severity
+                      </label>
+                      <select
+                        id="notify-email-severity"
+                        value={emailSeverity}
+                        onChange={(event) =>
+                          setEmailSeverity(event.target.value as Severity)
+                        }
+                      >
+                        {SEVERITIES.map((item) => (
+                          <option key={item} value={item}>
+                            {severityLabel(item)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="notify-webhook-severity">
+                        Webhook minimum severity
+                      </label>
+                      <select
+                        id="notify-webhook-severity"
+                        value={webhookSeverity}
+                        onChange={(event) =>
+                          setWebhookSeverity(event.target.value as Severity)
+                        }
+                      >
+                        {SEVERITIES.map((item) => (
+                          <option key={item} value={item}>
+                            {severityLabel(item)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="row">
+                    <button type="submit" disabled={busy === "settings"}>
+                      {busy === "settings" ? "Saving…" : "Save alert settings"}
+                    </button>{" "}
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={handleTestSend}
+                      disabled={busy === "test"}
+                    >
+                      {busy === "test" ? "Sending…" : "Send test alert"}
+                    </button>
+                  </div>
+                </form>
+                {settings ? (
+                  <p className="muted">
+                    Last updated {new Date(settings.updated_at).toLocaleString()}.
+                  </p>
+                ) : null}
+              </section>
+
+              <section className="card">
+                <h2>Alert deliveries</h2>
+                <div className="row">
+                  <div className="field">
+                    <label htmlFor="delivery-filter">Delivery filter</label>
+                    <select
+                      id="delivery-filter"
+                      value={deliveryFilter}
+                      onChange={(event) => setDeliveryFilter(event.target.value)}
+                    >
+                      <option value="attention">Failed, retrying or deferred</option>
+                      <option value="failed">Failed</option>
+                      <option value="retrying">Retrying</option>
+                      <option value="deferred">Deferred</option>
+                      <option value="sent">Sent</option>
+                      <option value="all">All</option>
+                    </select>
+                  </div>
+                </div>
+                <p className="muted">
+                  Failed deliveries retry with backoff. Deferred deliveries wait
+                  for quiet hours to end.
+                </p>
+                {deliveries.length === 0 ? (
+                  <p className="muted">No alert deliveries match this filter.</p>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Time</th>
+                          <th>Alert</th>
+                          <th>Event</th>
+                          <th>Channel</th>
+                          <th>Recipient</th>
+                          <th>Status</th>
+                          <th>Attempts</th>
+                          <th>Next attempt</th>
+                          <th>Error</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {deliveries.map((delivery) => (
+                          <tr key={delivery.id}>
+                            <td>{new Date(delivery.created_at).toLocaleString()}</td>
+                            <td>
+                              {delivery.alert_summary} ({severityLabel(delivery.alert_severity)})
+                            </td>
+                            <td>{delivery.event}</td>
+                            <td>{delivery.channel}</td>
+                            <td>{delivery.recipient}</td>
+                            <td>{delivery.status}</td>
+                            <td>{delivery.attempt_count}</td>
+                            <td>
+                              {delivery.next_attempt_at
+                                ? new Date(delivery.next_attempt_at).toLocaleString()
+                                : "—"}
+                            </td>
+                            <td>{delivery.error || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="card">
+                <h2>Runner health</h2>
+                {runnerHealth ? (
+                  <>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Status</span>
+                        <strong>{runnerHealth.status}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Mode</span>
+                        <strong>
+                          {runnerHealth.mode === "service"
+                            ? "Runner service"
+                            : "Direct Docker runner"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Service reachable</span>
+                        <strong>
+                          {runnerHealth.service_reachable === null
+                            ? "Not used"
+                            : runnerHealth.service_reachable
+                              ? "Yes"
+                              : "No"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Runs last 24h</span>
+                        <strong>
+                          {runnerHealth.last_24_hours.succeeded} ok,{" "}
+                          {runnerHealth.last_24_hours.failed} failed
+                        </strong>
+                      </div>
+                    </div>
+                    <p className="muted">
+                      Quotas: {runnerHealth.limits.max_concurrent_runs_per_workspace}{" "}
+                      concurrent per workspace,{" "}
+                      {runnerHealth.limits.max_runs_per_minute} per minute,{" "}
+                      {runnerHealth.limits.max_concurrent_runs} total.
+                    </p>
+                    {runnerHealth.recent_runs.length === 0 ? (
+                      <p className="muted">No sandbox runs yet.</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Started</th>
+                              <th>Status</th>
+                              <th>Error</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {runnerHealth.recent_runs.slice(0, 5).map((run) => (
+                              <tr key={run.id}>
+                                <td>{new Date(run.started_at).toLocaleString()}</td>
+                                <td>{run.status}</td>
+                                <td>{run.error || "—"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="muted">Loading runner health…</p>
+                )}
+              </section>
+
+              <section className="card">
+                <h2>Market data quality</h2>
+                {marketQuality ? (
+                  <>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Overall</span>
+                        <strong>{marketQuality.status}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Checked</span>
+                        <strong>
+                          {new Date(marketQuality.checked_at).toLocaleString()}
+                        </strong>
+                      </div>
+                    </div>
+                    {marketQuality.markets.length === 0 ? (
+                      <p className="muted">No active instruments yet.</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Market</th>
+                              <th>Status</th>
+                              <th>Instruments</th>
+                              <th>Warnings</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {marketQuality.markets.map((market) => (
+                              <tr key={market.market}>
+                                <td>{market.market}</td>
+                                <td>{market.status}</td>
+                                <td>
+                                  {market.instrument_count} total, {market.ok_count} ok,{" "}
+                                  {market.warning_count} warning,{" "}
+                                  {market.error_count} error
+                                </td>
+                                <td>
+                                  {market.instruments
+                                    .map((instrument) => {
+                                      const detail = instrument.warnings[0];
+                                      return detail
+                                        ? `${instrument.symbol}: ${detail}`
+                                        : `${instrument.symbol}: ${instrument.status}`;
+                                    })
+                                    .join(" | ")}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="muted">Loading market data quality…</p>
+                )}
+              </section>
+
+              <section className="card">
                 <h2>Alerts</h2>
                 <p className="muted">
-                  Risk limit blocks and strategy link failures create alerts.
-                  A later successful run resolves the alert for that link.
+                  Risk limit blocks, data quality blocks, safety pauses and
+                  strategy link failures create alerts. A later successful run
+                  resolves the alert for that link.
                 </p>
                 {alerts.length === 0 ? (
                   <p className="muted">No alerts match this filter.</p>

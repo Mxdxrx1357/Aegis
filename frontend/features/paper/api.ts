@@ -2,11 +2,15 @@ import { apiFetch } from "@/lib/api";
 
 import type {
   EquityHistoryPoint,
+  LinkPerformance,
   PaperAccount,
+  PaperAccountControl,
   PaperAccountDetail,
   PaperOrder,
   PaperStrategyLink,
   PaperTradingControl,
+  PortfolioLimits,
+  PortfolioSnapshot,
 } from "./types";
 
 export type CreateAccountInput = {
@@ -43,6 +47,15 @@ export type UpdateRiskLimitsInput = {
   max_order_value?: string | null;
   max_position_value?: string | null;
   daily_loss_limit?: string | null;
+};
+
+export type UpdatePortfolioLimitsInput = {
+  max_gross_exposure?: string | null;
+  max_net_exposure?: string | null;
+  max_instrument_exposure?: string | null;
+  max_account_exposure?: string | null;
+  max_link_exposure?: string | null;
+  max_daily_loss?: string | null;
 };
 
 export function listAccounts(workspaceId: string): Promise<PaperAccount[]> {
@@ -94,6 +107,46 @@ export function updateAccountRiskLimits(
 export function getPaperControl(workspaceId: string): Promise<PaperTradingControl> {
   return apiFetch<PaperTradingControl>(
     `/workspaces/${workspaceId}/paper/control/`,
+  );
+}
+
+export function setAccountControl(
+  workspaceId: string,
+  accountId: string,
+  tradingPaused: boolean,
+): Promise<PaperAccountControl> {
+  return apiFetch<PaperAccountControl>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/control/`,
+    {
+      method: "POST",
+      body: JSON.stringify({ trading_paused: tradingPaused }),
+    },
+  );
+}
+
+export function getPortfolio(workspaceId: string): Promise<PortfolioSnapshot> {
+  return apiFetch<PortfolioSnapshot>(
+    `/workspaces/${workspaceId}/paper/portfolio/`,
+  );
+}
+
+export function updatePortfolio(
+  workspaceId: string,
+  input: UpdatePortfolioLimitsInput,
+): Promise<PortfolioSnapshot> {
+  return apiFetch<PortfolioSnapshot>(
+    `/workspaces/${workspaceId}/paper/portfolio/`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function getLinkPerformance(
+  workspaceId: string,
+  accountId: string,
+  linkId: string,
+): Promise<LinkPerformance> {
+  return apiFetch<LinkPerformance>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/strategies/${linkId}/performance/`,
   );
 }
 

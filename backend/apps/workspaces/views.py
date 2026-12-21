@@ -7,8 +7,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .access import get_membership_or_404, require_write_role
-from .models import Alert, AuditLog, Membership, Workspace, WorkspaceNotificationSettings
+from .models import (
+    Alert,
+    AlertDelivery,
+    AuditLog,
+    Membership,
+    Workspace,
+    WorkspaceNotificationSettings,
+)
 from .serializers import (
+    AlertDeliverySerializer,
     AlertSerializer,
     AuditLogSerializer,
     NotificationSettingsSerializer,
@@ -19,6 +27,7 @@ from .serializers import (
 from .services import (
     create_workspace,
     resolve_alert,
+    test_alert_delivery,
     update_notification_settings,
 )
 
@@ -137,15 +146,79 @@ class WorkspaceNotificationSettingsView(APIView):
         serializer = NotificationSettingsUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        allowed = {
+            "email_enabled",
+            "webhook_url",
+            "quiet_hours_start",
+            "quiet_hours_end",
+            "email_min_severity",
+            "webhook_min_severity",
+        }
+        changes = {key: value for key, value in data.items() if key in allowed}
         try:
             notification_settings = update_notification_settings(
                 workspace=membership.workspace,
-                email_enabled=data.get("email_enabled"),
-                webhook_url=data.get("webhook_url"),
                 actor=request.user,
+                **changes,
             )
         except DjangoValidationError as exc:
             if hasattr(exc, "message_dict"):
                 raise DRFValidationError(exc.message_dict) from exc
             raise DRFValidationError({"detail": exc.messages}) from exc
         return Response(NotificationSettingsSerializer(notification_settings).data)
+
+
+class WorkspaceAlertDeliveryListView(APIView):
+    """List alert delivery attempts. Use ``?status=attention|failed|...|all``."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        queryset = AlertDelivery.objects.filter(
+            alert__workspace=membership.workspace
+        ).select_related("alert")
+        status_filter = (request.query_params.get("status") or "attention").lower()
+        if status_filter == "attention":
+            queryset = queryset.filter(
+                status__in=[
+                    AlertDelivery.Status.FAILED,
+                    AlertDelivery.Status.RETRYING,
+                    AlertDelivery.Status.DEFERRED,
+                ]
+            )
+        elif status_filter == "all":
+            pass
+        elif status_filter in AlertDelivery.Status.values:
+            queryset = queryset.filter(status=status_filter)
+        else:
+            raise DRFValidationError(
+                {
+                    "status": "Status must be attention, all, pending, sent, retrying, deferred or failed."
+                }
+            )
+        return Response(
+            AlertDeliverySerializer(queryset[:200], many=True).data
+        )
+
+
+class WorkspaceNotificationTestView(APIView):
+    """Send a test alert through every enabled alert channel."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        try:
+            deliveries = test_alert_delivery(
+                workspace=membership.workspace, actor=request.user
+            )
+        except DjangoValidationError as exc:
+            if hasattr(exc, "message_dict"):
+                raise DRFValidationError(exc.message_dict) from exc
+            raise DRFValidationError({"detail": exc.messages}) from exc
+        return Response(
+            {"deliveries": AlertDeliverySerializer(deliveries, many=True).data},
+            status=status.HTTP_200_OK,
+        )

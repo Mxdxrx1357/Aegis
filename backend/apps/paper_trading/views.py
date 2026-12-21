@@ -20,6 +20,7 @@ from apps.workspaces.services import update_portfolio_limits
 from .models import PaperAccount, PaperOrder, PaperStrategyLink, PaperTradingControl
 from .performance import link_performance
 from .serializers import (
+    PaperAccountControlSerializer,
     PaperAccountCreateSerializer,
     PaperAccountRiskLimitsSerializer,
     PaperAccountSerializer,
@@ -39,6 +40,7 @@ from .services import (
     delete_strategy_link,
     place_order,
     portfolio_snapshot,
+    set_account_trading_paused,
     set_auto_trading_paused,
     update_account_risk_limits,
     update_strategy_link,
@@ -163,6 +165,41 @@ class PaperAccountDetailView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(_account_detail_payload(account))
+
+
+class PaperAccountControlView(APIView):
+    """Read or set the kill switch and safety pause for one paper account."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _payload(self, account: PaperAccount) -> dict:
+        return {
+            "trading_paused": account.trading_paused,
+            "paused_at": account.paused_at.isoformat() if account.paused_at else None,
+            "auto_paused": account.auto_paused,
+            "auto_pause_reason": account.auto_pause_reason,
+            "auto_paused_at": (
+                account.auto_paused_at.isoformat() if account.auto_paused_at else None
+            ),
+        }
+
+    def get(self, request, workspace_id, account_id):
+        get_membership_or_404(request.user, workspace_id)
+        account = _get_account_or_404(workspace_id, account_id)
+        return Response(self._payload(account))
+
+    def post(self, request, workspace_id, account_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        account = _get_account_or_404(workspace_id, account_id)
+        serializer = PaperAccountControlSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        account = set_account_trading_paused(
+            account=account,
+            paused=serializer.validated_data["trading_paused"],
+            actor=request.user,
+        )
+        return Response(self._payload(account))
 
 
 class PaperEquityHistoryView(APIView):

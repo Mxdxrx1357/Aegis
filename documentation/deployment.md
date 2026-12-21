@@ -153,6 +153,8 @@ Celery Beat schedules:
   healer.
 - Pending paper limit order processing every minute.
 - Automatic strategy link catch-up every minute.
+- Safety pause evaluation every minute for daily loss and bad market data.
+- Due alert delivery retries and quiet-hour deferred deliveries every minute.
 - Daily equity snapshots.
 
 The `realtime` service runs `python manage.py run_realtime_paper_stream`. It
@@ -177,14 +179,26 @@ Watch the `/healthz/` endpoint from your monitor. Watch the Operations page
 (`/operations`) for open alerts and recent audit events. Open alerts cover
 strategy link failures, risk limit blocks and rejected limit orders.
 
-Alert delivery is configured per workspace on the
+Alert delivery is configured per workspace on `/operations` or the
 `/api/v1/workspaces/{workspace_id}/notifications/` endpoint. Email goes to
 workspace owners and admins when email delivery is enabled. A workspace can
 also set one webhook URL; each event posts JSON with the event type (`opened`
 or `resolved`) and alert fields. Delivery records deduplicate repeated open
-updates and send one resolve notice per alert. Failed webhook calls are
-recorded and do not stop email delivery. Use `ALERT_WEBHOOK_TIMEOUT_SECONDS`
-to change the outbound timeout.
+updates and send one resolve notice per alert. Failed deliveries retry with
+exponential backoff controlled by `ALERT_RETRY_BASE_SECONDS`,
+`ALERT_RETRY_MAX_SECONDS` and `ALERT_DELIVERY_MAX_ATTEMPTS`. Quiet hours use
+UTC and defer info and warning alerts; critical safety pauses still send.
+`email_min_severity` and `webhook_min_severity` route each channel. The
+Operations page has a test-send action and a failed-delivery view. Use
+`ALERT_WEBHOOK_TIMEOUT_SECONDS` to change the outbound timeout.
+
+Paper fills are blocked when recent candles fail data quality checks. Watch
+the per-market status on `/operations`. Set `PAPER_DATA_QUALITY_BLOCK_ENABLED`
+to `false` only for a controlled migration, and use
+`PAPER_QUALITY_RECENT_BARS` to change the recent window. Automatic safety
+pauses stop accounts on daily loss breaches and stop links on stale data or
+repeated runner failures. The reason appears on `/paper` and in a
+`safety_pause` alert.
 
 A scheduled GitHub Actions workflow named **Production verification** runs the
 live Binance stream test and this production Compose worker-to-sandbox check

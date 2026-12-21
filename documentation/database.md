@@ -82,11 +82,14 @@ The model blocks impossible bars. `apps.markets.ingestion` also handles:
 - duplicate timestamps inside one batch (implemented: last row wins),
 - bad rows are reported with a reason and are not written (implemented).
 
+The read-only quality monitor in `apps.markets.quality` now checks stale
+candles, missing bars, duplicate bars, price outliers and clock drift. Paper
+fills are blocked when the recent window is not clean. The monitor endpoint is
+`GET /api/v1/instruments/quality/`. See ADR 0036.
+
 The following items still need work in provider adapters and scheduled jobs:
 
-- gaps and missing bars (the scheduled sync refetches the recent window and
-  heals short gaps; older gaps and gap detection still need work),
-- stale or out-of-order feeds,
+- older gaps beyond the scheduled sync lookback,
 - corporate actions for equities,
 - exchange sessions and holidays.
 
@@ -136,11 +139,19 @@ The following items still need work in provider adapters and scheduled jobs:
 ### `AlertDelivery` and `WorkspaceNotificationSettings` (`workspaces`)
 
 - `WorkspaceNotificationSettings` stores one row per workspace with
-  `email_enabled` and an optional `webhook_url`.
+  `email_enabled`, an optional `webhook_url`, optional UTC
+  `quiet_hours_start` and `quiet_hours_end`, and `email_min_severity` and
+  `webhook_min_severity` (`info`, `warning`, `critical`).
 - `AlertDelivery` stores one outbound email or webhook attempt per alert,
   event (`opened`, `resolved`) and recipient. A unique constraint on those
   fields deduplicates repeated alert updates and resolve calls. Status is
-  `pending`, `sent` or `failed`. See ADR 0033.
+  `pending`, `sent`, `retrying`, `deferred` or `failed`. It also records
+  `attempt_count`, `last_attempt_at` and `next_attempt_at`. Retries use
+  exponential backoff and quiet-hour rows become due when quiet hours end.
+  See ADR 0033 and ADR 0035.
+- Alert kinds are `risk_limit`, `link_failure`, `data_quality`, `safety_pause`
+  and `test`. The severity follows the kind: safety pauses are critical,
+  data-quality and risk alerts are warnings, test alerts are info.
 
 ### `WorkspacePortfolioLimits` (`workspaces`)
 
@@ -237,6 +248,9 @@ The following items still need work in provider adapters and scheduled jobs:
 - Primary key UUID. `workspace` FK (`CASCADE`), `name` (unique per
   workspace), `base_currency`, `initial_cash`, `cash`, `fee_rate`,
   `is_active`, `created_by` (`SET_NULL`), timestamps.
+- Pause fields: `trading_paused`, `paused_at`, `paused_by` for the manual
+  kill switch, and `auto_paused`, `auto_pause_reason`, `auto_paused_at` for a
+  safety pause. See ADR 0037.
 - Check constraints: non-empty name, positive initial cash, non-negative cash
   and `0 <= fee_rate < 1`.
 
@@ -262,9 +276,9 @@ The following items still need work in provider adapters and scheduled jobs:
 
 - Primary key UUID. `account` FK (`CASCADE`), `strategy_version` FK
   (`CASCADE`), `instrument` FK (`PROTECT`), `timeframe`, positive `quantity`
-  `Decimal(36,12)`, `parameters` JSON object, `is_active`, `last_signal`
-  (-1, 0, 1 or null), `last_candle_at` (UTC), `last_error`, `created_by`
-  (`SET_NULL`), timestamps.
+  `Decimal(36,12)`, `parameters` JSON object, `is_active`, `auto_paused`,
+  `auto_pause_reason`, `auto_paused_at`, `last_signal` (-1, 0, 1 or null),
+  `last_candle_at` (UTC), `last_error`, `created_by` (`SET_NULL`), timestamps.
 - `UNIQUE (account, strategy_version, instrument, timeframe)` named
   `paper_strategy_link_unique`.
 - Check constraints: positive quantity and valid last signal.

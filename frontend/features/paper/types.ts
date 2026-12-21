@@ -48,6 +48,11 @@ export type PaperAccount = {
   max_position_value: string | null;
   daily_loss_limit: string | null;
   is_active: boolean;
+  trading_paused: boolean;
+  paused_at: string | null;
+  auto_paused: boolean;
+  auto_pause_reason: string;
+  auto_paused_at: string | null;
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
@@ -60,6 +65,14 @@ export type PaperAccountDetail = PaperAccount & {
   positions_value: string;
   equity: string;
   positions: PaperPosition[];
+};
+
+export type PaperAccountControl = {
+  trading_paused: boolean;
+  paused_at: string | null;
+  auto_paused: boolean;
+  auto_pause_reason: string;
+  auto_paused_at: string | null;
 };
 
 export type EquityHistoryPoint = {
@@ -88,10 +101,96 @@ export type PaperStrategyLink = {
   quantity: string;
   parameters: Record<string, unknown>;
   is_active: boolean;
+  auto_paused: boolean;
+  auto_pause_reason: string;
+  auto_paused_at: string | null;
   last_signal: number | null;
   last_candle_at: string | null;
   last_error: string;
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
+};
+
+export type PortfolioLimits = {
+  max_gross_exposure: string | null;
+  max_net_exposure: string | null;
+  max_instrument_exposure: string | null;
+  max_account_exposure: string | null;
+  max_link_exposure: string | null;
+  max_daily_loss: string | null;
+};
+
+export type PortfolioSnapshot = {
+  limits: PortfolioLimits;
+  exposure: {
+    gross: string;
+    net: string;
+    instruments: {
+      instrument_id: string;
+      symbol: string;
+      exposure: string;
+    }[];
+    accounts: {
+      account_id: string;
+      name: string;
+      exposure: string;
+    }[];
+    links: {
+      link_id: string;
+      strategy_name: string;
+      instrument_symbol: string;
+      exposure: string;
+    }[];
+  };
+};
+
+export type LinkPerformancePaper = {
+  link_id: string;
+  account_id: string;
+  strategy_name: string;
+  version_number: number;
+  instrument_symbol: string;
+  timeframe: string;
+  start: string | null;
+  end: string | null;
+  capital_base: string;
+  final_pnl: string;
+  final_equity: string;
+  total_return: number;
+  max_drawdown: number;
+  fees: string;
+  slippage_cost: string;
+  trade_count: number;
+  turnover: number;
+};
+
+export type LinkPerformanceSummary = {
+  total_return: number | null;
+  max_drawdown: number | null;
+  fees: string;
+  slippage_cost: string;
+  trade_count: number;
+};
+
+export type LinkPerformance = {
+  paper: LinkPerformancePaper;
+  backtest: {
+    backtest_id: string;
+    start: string | null;
+    end: string | null;
+    metrics: LinkPerformanceSummary;
+  } | null;
+  comparison: {
+    matched: boolean;
+    backtest_id: string | null;
+    metrics: LinkPerformanceSummary | null;
+    differences: {
+      total_return: number | null;
+      max_drawdown: number | null;
+      fees: string;
+      slippage_cost: string;
+      trade_count: number;
+    } | null;
+  };
 };

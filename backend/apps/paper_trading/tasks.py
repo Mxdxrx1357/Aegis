@@ -10,6 +10,7 @@ from apps.markets.models import Instrument
 from .models import PaperAccount
 from .services import (
     catch_up_strategy_links,
+    evaluate_paper_safety_pauses as evaluate_paper_safety_pauses_service,
     process_new_candles,
     process_pending_orders,
     record_all_equity_snapshots,
@@ -29,6 +30,12 @@ def process_paper_pending_orders() -> int:
 def catch_up_paper_strategy_links() -> int:
     """Catch up missed candles and retry failed bars for active links."""
     return catch_up_strategy_links()
+
+
+@shared_task
+def evaluate_paper_safety_pauses() -> int:
+    """Scheduled task: auto-pause accounts and links on safety breaches."""
+    return evaluate_paper_safety_pauses_service()
 
 
 @shared_task

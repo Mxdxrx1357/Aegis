@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Alert, AuditLog, Workspace, WorkspaceNotificationSettings
+from .models import Alert, AlertDelivery, AuditLog, Workspace, WorkspaceNotificationSettings
 
 
 class WorkspaceSerializer(serializers.ModelSerializer):
@@ -53,16 +53,71 @@ class WorkspaceCreateSerializer(serializers.Serializer):
     slug = serializers.SlugField(max_length=63, required=False, allow_blank=True)
 
 
+class AlertDeliverySerializer(serializers.ModelSerializer):
+    alert_summary = serializers.CharField(source="alert.summary", read_only=True)
+    alert_kind = serializers.CharField(source="alert.kind", read_only=True)
+    alert_severity = serializers.CharField(source="alert.severity", read_only=True)
+
+    class Meta:
+        model = AlertDelivery
+        fields = [
+            "id",
+            "alert_id",
+            "alert_summary",
+            "alert_kind",
+            "alert_severity",
+            "channel",
+            "event",
+            "recipient",
+            "status",
+            "error",
+            "attempt_count",
+            "last_attempt_at",
+            "next_attempt_at",
+            "sent_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
 class NotificationSettingsSerializer(serializers.ModelSerializer):
+    quiet_hours_start = serializers.TimeField(
+        format="%H:%M", allow_null=True, required=False
+    )
+    quiet_hours_end = serializers.TimeField(
+        format="%H:%M", allow_null=True, required=False
+    )
+
     class Meta:
         model = WorkspaceNotificationSettings
-        fields = ["email_enabled", "webhook_url", "updated_at"]
+        fields = [
+            "email_enabled",
+            "webhook_url",
+            "quiet_hours_start",
+            "quiet_hours_end",
+            "email_min_severity",
+            "webhook_min_severity",
+            "updated_at",
+        ]
         read_only_fields = ["updated_at"]
 
 
 class NotificationSettingsUpdateSerializer(serializers.Serializer):
     email_enabled = serializers.BooleanField(required=False)
     webhook_url = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    quiet_hours_start = serializers.TimeField(
+        format="%H:%M", required=False, allow_null=True
+    )
+    quiet_hours_end = serializers.TimeField(
+        format="%H:%M", required=False, allow_null=True
+    )
+    email_min_severity = serializers.ChoiceField(
+        choices=Alert.Severity.choices, required=False
+    )
+    webhook_min_severity = serializers.ChoiceField(
+        choices=Alert.Severity.choices, required=False
+    )
 
     def validate(self, attrs):
         if not attrs:

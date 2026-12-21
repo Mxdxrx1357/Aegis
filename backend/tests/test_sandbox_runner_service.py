@@ -9,7 +9,9 @@ from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from apps.accounts.models import User
 from apps.strategies.models import SandboxRunRecord
@@ -312,3 +314,77 @@ class RunnerServiceHttpTests(SimpleTestCase):
         with self.assertRaises(StrategySandboxError) as ctx:
             bad_client.run(request)
         self.assertIn("authentication failed", str(ctx.exception))
+
+
+class FakeHealthResponse:
+    def __init__(self, status=200):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class RunnerHealthTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(email="owner@example.com")
+        self.workspace = create_workspace(name="Desk", owner=self.owner)
+        self.outsider = User.objects.create_user(email="outsider@example.com")
+        self.url = reverse(
+            "runner-health", kwargs={"workspace_id": self.workspace.id}
+        )
+        self.client = APIClient()
+
+    @override_settings(SANDBOX_RUNNER_URL="")
+    def test_direct_mode_health_counts_recent_runs(self):
+        SandboxRunRecord.objects.create(
+            workspace=self.workspace,
+            status=SandboxRunRecord.Status.SUCCEEDED,
+            finished_at=timezone.now(),
+        )
+        SandboxRunRecord.objects.create(
+            workspace=self.workspace,
+            status=SandboxRunRecord.Status.FAILED,
+            error="The strategy sandbox failed.",
+            finished_at=timezone.now(),
+        )
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["mode"], "direct")
+        self.assertEqual(response.data["status"], "warning")
+        self.assertIsNone(response.data["service_reachable"])
+        self.assertEqual(response.data["last_24_hours"]["succeeded"], 1)
+        self.assertEqual(response.data["last_24_hours"]["failed"], 1)
+        self.assertEqual(len(response.data["recent_runs"]), 2)
+        self.assertEqual(response.data["limits"]["max_runs_per_minute"], 60)
+        self.client.force_authenticate(user=self.outsider)
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    @override_settings(
+        SANDBOX_RUNNER_URL="http://runner:8081",
+        SANDBOX_RUNNER_TOKEN="secret-token",
+    )
+    def test_service_mode_checks_healthz(self):
+        self.client.force_authenticate(user=self.owner)
+        with patch(
+            "apps.strategies.runner_service.urllib.request.urlopen",
+            return_value=FakeHealthResponse(200),
+        ) as urlopen:
+            response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["mode"], "service")
+        self.assertTrue(response.data["service_reachable"])
+        self.assertEqual(response.data["status"], "ok")
+        self.assertEqual(response.data["service_url"], "http://runner:8081")
+        self.assertEqual(urlopen.call_count, 1)
+
+        with patch(
+            "apps.strategies.runner_service.urllib.request.urlopen",
+            side_effect=OSError("down"),
+        ):
+            down = self.client.get(self.url)
+        self.assertEqual(down.data["status"], "error")
+        self.assertFalse(down.data["service_reachable"])

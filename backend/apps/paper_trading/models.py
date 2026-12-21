@@ -85,6 +85,18 @@ class PaperAccount(models.Model):
         help_text="Largest equity loss from UTC day start before new risk is blocked. Empty means no limit.",
     )
     is_active = models.BooleanField(default=True)
+    trading_paused = models.BooleanField(default=False)
+    paused_at = models.DateTimeField(null=True, blank=True)
+    paused_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="paused_paper_accounts",
+    )
+    auto_paused = models.BooleanField(default=False)
+    auto_pause_reason = models.CharField(max_length=200, blank=True)
+    auto_paused_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -317,6 +329,9 @@ class PaperStrategyLink(models.Model):
         help_text="Caller parameter overrides for this link.",
     )
     is_active = models.BooleanField(default=True)
+    auto_paused = models.BooleanField(default=False)
+    auto_pause_reason = models.CharField(max_length=200, blank=True)
+    auto_paused_at = models.DateTimeField(null=True, blank=True)
     last_signal = models.SmallIntegerField(null=True, blank=True)
     last_candle_at = models.DateTimeField(null=True, blank=True)
     processing_candle_at = models.DateTimeField(null=True, blank=True)

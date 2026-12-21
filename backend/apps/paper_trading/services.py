@@ -10,6 +10,7 @@ import logging
 from datetime import timedelta, timezone as dt_timezone
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Sum
@@ -17,6 +18,7 @@ from django.utils import timezone
 
 from apps.backtesting.engine import MAX_BACKTEST_CANDLES
 from apps.markets.models import Candle, Instrument
+from apps.markets.quality import paper_data_quality_error
 from apps.strategies.models import StrategyVersion
 from apps.strategies.runner import (
     StrategyConcurrencyError,
@@ -246,6 +248,82 @@ def set_auto_trading_paused(*, workspace: Workspace, paused: bool, actor=None):
     return control
 
 
+def set_account_trading_paused(*, account: PaperAccount, paused: bool, actor=None) -> PaperAccount:
+    """Set the manual kill switch for one paper account.
+
+    Resuming clears both the manual pause and an automatic safety pause, and
+    moves active links to the newest candle so the pause window is not traded.
+    """
+    paused = bool(paused)
+    now = timezone.now()
+    with transaction.atomic():
+        locked = PaperAccount.objects.select_for_update().get(pk=account.pk)
+        if paused:
+            locked.trading_paused = True
+            locked.paused_at = now
+            locked.paused_by = actor
+            update_fields = ["trading_paused", "paused_at", "paused_by", "updated_at"]
+        else:
+            locked.trading_paused = False
+            locked.paused_at = None
+            locked.paused_by = None
+            locked.auto_paused = False
+            locked.auto_pause_reason = ""
+            locked.auto_paused_at = None
+            update_fields = [
+                "trading_paused",
+                "paused_at",
+                "paused_by",
+                "auto_paused",
+                "auto_pause_reason",
+                "auto_paused_at",
+                "updated_at",
+            ]
+            links = PaperStrategyLink.objects.select_for_update().filter(
+                account=locked, is_active=True
+            )
+            for link in links:
+                link.last_candle_at = _latest_candle_time(link.instrument, link.timeframe)
+                link.processing_candle_at = None
+                link.processing_started_at = None
+                link.retry_count = 0
+                link.last_error = ""
+                link.save(
+                    update_fields=[
+                        "last_candle_at",
+                        "processing_candle_at",
+                        "processing_started_at",
+                        "retry_count",
+                        "last_error",
+                        "updated_at",
+                    ]
+                )
+        locked.save(update_fields=update_fields)
+        record_audit_event(
+            workspace=locked.workspace,
+            action="paper_account.paused" if paused else "paper_account.resumed",
+            actor=actor,
+            target_type="paper_account",
+            target_id=str(locked.id),
+            metadata={"trading_paused": paused},
+        )
+        if not paused:
+            resolve_alerts(
+                workspace=locked.workspace,
+                source_type="paper_account",
+                source_id=str(locked.pk),
+            )
+    return locked
+
+
+def _account_pause_reason(account: PaperAccount) -> str:
+    if account.trading_paused:
+        return "This paper account is paused by the account kill switch."
+    if account.auto_paused:
+        return account.auto_pause_reason or "This paper account is paused by a safety rule."
+    return ""
+
+
 def _auto_trading_paused(workspace_id) -> bool:
     return PaperTradingControl.objects.filter(
         workspace_id=workspace_id, auto_trading_paused=True
@@ -307,6 +385,162 @@ def _daily_loss(account: PaperAccount, now=None) -> Decimal:
     current_equity = account_snapshot(account)["equity"]
     loss = start_equity - current_equity
     return loss if loss > 0 else Decimal("0")
+
+
+def _mark_account_auto_paused(account: PaperAccount, reason: str, now) -> PaperAccount:
+    with transaction.atomic():
+        locked = PaperAccount.objects.select_for_update().select_related("workspace").get(
+            pk=account.pk
+        )
+        if locked.auto_paused or locked.trading_paused:
+            return locked
+        locked.auto_paused = True
+        locked.auto_pause_reason = reason[:200]
+        locked.auto_paused_at = now
+        locked.save(update_fields=["auto_paused", "auto_pause_reason", "auto_paused_at", "updated_at"])
+        record_audit_event(
+            workspace=locked.workspace,
+            action="paper_account.auto_paused",
+            actor=None,
+            target_type="paper_account",
+            target_id=str(locked.id),
+            metadata={"reason": reason[:200]},
+        )
+        raise_alert(
+            workspace=locked.workspace,
+            kind=Alert.Kind.SAFETY_PAUSE,
+            summary=f"Paper account paused: {reason}"[:200],
+            detail=reason,
+            source_type="paper_account",
+            source_id=str(locked.pk),
+        )
+    return locked
+
+
+def _mark_link_auto_paused(link: PaperStrategyLink, reason: str, now) -> PaperStrategyLink:
+    with transaction.atomic():
+        locked = PaperStrategyLink.objects.select_for_update().select_related(
+            "account", "account__workspace"
+        ).get(pk=link.pk)
+        if locked.auto_paused:
+            return locked
+        locked.auto_paused = True
+        locked.auto_pause_reason = reason[:200]
+        locked.auto_paused_at = now
+        locked.processing_candle_at = None
+        locked.processing_started_at = None
+        locked.retry_count = 0
+        locked.last_error = reason[:200]
+        locked.save(
+            update_fields=[
+                "auto_paused",
+                "auto_pause_reason",
+                "auto_paused_at",
+                "processing_candle_at",
+                "processing_started_at",
+                "retry_count",
+                "last_error",
+                "updated_at",
+            ]
+        )
+        record_audit_event(
+            workspace=locked.account.workspace,
+            action="paper_strategy_link.auto_paused",
+            actor=None,
+            target_type="paper_strategy_link",
+            target_id=str(locked.id),
+            metadata={"reason": reason[:200]},
+        )
+        raise_alert(
+            workspace=locked.account.workspace,
+            kind=Alert.Kind.SAFETY_PAUSE,
+            summary=f"Paper link paused: {reason}"[:200],
+            detail=reason,
+            source_type="paper_strategy_link",
+            source_id=str(locked.pk),
+        )
+    return locked
+
+
+def evaluate_paper_safety_pauses(*, workspace=None, now=None) -> int:
+    """Auto-pause accounts on daily loss and links on stale market data."""
+    now = now or timezone.now()
+    accounts = PaperAccount.objects.filter(is_active=True).select_related("workspace")
+    if workspace is not None:
+        accounts = accounts.filter(workspace=workspace)
+    paused_count = 0
+    checked_accounts = list(accounts)
+    workspace_losses: dict = {}
+    for account in checked_accounts:
+        if account.auto_paused or account.trading_paused:
+            continue
+        reason = ""
+        limits = WorkspacePortfolioLimits.objects.filter(
+            workspace_id=account.workspace_id
+        ).first()
+        if limits is not None and limits.max_daily_loss is not None:
+            loss = workspace_losses.get(account.workspace_id)
+            if loss is None:
+                loss = sum(
+                    (
+                        _daily_loss(item, now)
+                        for item in checked_accounts
+                        if item.workspace_id == account.workspace_id
+                    ),
+                    Decimal("0"),
+                )
+                workspace_losses[account.workspace_id] = loss
+            if loss >= limits.max_daily_loss:
+                reason = "Workspace daily loss limit reached."
+        elif account.daily_loss_limit is not None:
+            if _daily_loss(account, now) >= account.daily_loss_limit:
+                reason = "Account daily loss limit reached."
+        if reason:
+            _mark_account_auto_paused(account, reason, now)
+            paused_count += 1
+
+    links = (
+        PaperStrategyLink.objects.filter(
+            is_active=True,
+            auto_paused=False,
+            account__is_active=True,
+        )
+        .select_related("account", "instrument")
+    )
+    if workspace is not None:
+        links = links.filter(account__workspace=workspace)
+    paused_workspaces = _paused_workspace_ids()
+    for link in links:
+        account = link.account
+        if (
+            account.auto_paused
+            or account.trading_paused
+            or account.workspace_id in paused_workspaces
+        ):
+            continue
+        quality_error = paper_data_quality_error(
+            link.instrument, link.timeframe, now=now
+        )
+        if quality_error:
+            _mark_link_auto_paused(
+                link, f"Paused by data quality: {quality_error}"[:200], now
+            )
+            paused_count += 1
+    return paused_count
+
+
+def _fill_order_timeframe(order: PaperOrder) -> str:
+    if order.source_link_id:
+        return order.source_link.timeframe
+    queryset = Candle.objects.filter(instrument=order.instrument)
+    if order.source_candle_at is not None:
+        queryset = queryset.filter(timestamp=order.source_candle_at)
+    timeframe = (
+        queryset.order_by("-timestamp")
+        .values_list("timeframe", flat=True)
+        .first()
+    )
+    return timeframe or Candle.Timeframe.H1
 
 
 def _check_risk_limits(
@@ -666,6 +900,17 @@ def _fill_order(order: PaperOrder, price: Decimal) -> PaperFill:
     """Fill ``order`` at ``price`` and update account cash. Call inside a transaction."""
     account = order.account
     now = timezone.now()
+    pause_reason = _account_pause_reason(account)
+    if pause_reason:
+        current = held_quantity(account, order.instrument)
+        delta = order.quantity if order.side == PaperOrder.Side.BUY else -order.quantity
+        if abs(current + delta) > abs(current):
+            raise ValidationError({"account": pause_reason})
+    quality_error = paper_data_quality_error(
+        order.instrument, _fill_order_timeframe(order)
+    )
+    if quality_error:
+        raise ValidationError({"data_quality": quality_error})
     _check_risk_limits(account, order.instrument, order.side, order.quantity, price)
     _check_portfolio_limits(
         account,
@@ -729,6 +974,12 @@ def place_order(
     )
     # Reload so risk limits changed after the caller loaded the account apply.
     account = PaperAccount.objects.get(pk=account.pk)
+    pause_reason = _account_pause_reason(account)
+    if pause_reason:
+        current = held_quantity(account, instrument)
+        delta = quantity if side == PaperOrder.Side.BUY else -quantity
+        if abs(current + delta) > abs(current):
+            raise ValidationError({"account": pause_reason})
     market_price = latest_price(instrument)
     if market_price is None:
         raise ValidationError(
@@ -995,17 +1246,23 @@ def update_strategy_link(
         changes["parameters"] = _clean_parameters(parameters)
     with transaction.atomic():
         locked = PaperStrategyLink.objects.select_for_update().get(pk=link.pk)
-        reactivated = changes.get("is_active") is True and not locked.is_active
+        was_auto_paused = locked.auto_paused
+        resuming = changes.get("is_active") is True and (
+            not locked.is_active or locked.auto_paused
+        )
         for field, value in changes.items():
             setattr(locked, field, value)
         update_fields = [*changes, "updated_at"]
-        if reactivated:
+        if resuming:
             # Start again from the newest stored candle; do not trade while paused.
             locked.last_candle_at = _latest_candle_time(locked.instrument, locked.timeframe)
             locked.processing_candle_at = None
             locked.processing_started_at = None
             locked.retry_count = 0
             locked.last_error = ""
+            locked.auto_paused = False
+            locked.auto_pause_reason = ""
+            locked.auto_paused_at = None
             update_fields.extend(
                 [
                     "last_candle_at",
@@ -1013,6 +1270,9 @@ def update_strategy_link(
                     "processing_started_at",
                     "retry_count",
                     "last_error",
+                    "auto_paused",
+                    "auto_pause_reason",
+                    "auto_paused_at",
                 ]
             )
         if changes:
@@ -1025,6 +1285,12 @@ def update_strategy_link(
                 target_id=str(locked.id),
                 metadata={"is_active": locked.is_active},
             )
+            if was_auto_paused and resuming:
+                resolve_alerts(
+                    workspace=locked.account.workspace,
+                    source_type="paper_strategy_link",
+                    source_id=str(locked.pk),
+                )
     return locked
 
 
@@ -1056,6 +1322,10 @@ def _first_error_message(exc: ValidationError) -> str:
 
 def _alert_kind_for_message(message: str) -> str:
     text = (message or "").lower()
+    if "data quality" in text:
+        return Alert.Kind.DATA_QUALITY
+    if "safety" in text or "paused" in text:
+        return Alert.Kind.SAFETY_PAUSE
     if any(
         token in text
         for token in ("limit", "insufficient cash", "exceeds", "maximum")
@@ -1146,11 +1416,13 @@ def _release_link_error(link_id, candle_timestamp, message: str, mode: str) -> N
         locked.last_error = message[:200]
         locked.processing_candle_at = None
         locked.processing_started_at = None
+        paused = False
         if mode == "attempt":
             attempts = locked.retry_count + 1
             if attempts >= MAX_CANDLE_ATTEMPTS:
                 locked.last_candle_at = candle_timestamp
                 locked.retry_count = 0
+                paused = True
             else:
                 locked.retry_count = attempts
             update_fields.append("last_candle_at")
@@ -1159,7 +1431,14 @@ def _release_link_error(link_id, candle_timestamp, message: str, mode: str) -> N
             locked.retry_count = 0
             update_fields.append("last_candle_at")
         locked.save(update_fields=update_fields)
-        _raise_link_alert(locked, message)
+        if paused:
+            _mark_link_auto_paused(
+                locked,
+                "Paused after repeated sandbox failures.",
+                timezone.now(),
+            )
+        else:
+            _raise_link_alert(locked, message)
 
 
 def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> bool:
@@ -1172,7 +1451,13 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
             .filter(pk=link.pk)
             .first()
         )
-        if locked is None or not locked.is_active or not locked.account.is_active:
+        if (
+            locked is None
+            or not locked.is_active
+            or locked.auto_paused
+            or not locked.account.is_active
+            or _account_pause_reason(locked.account)
+        ):
             return False
         if _auto_trading_paused(locked.account.workspace_id):
             return False
@@ -1288,14 +1573,15 @@ def _process_link_candles(
             fields=[
                 "last_candle_at",
                 "is_active",
+                "auto_paused",
                 "processing_candle_at",
                 "processing_started_at",
                 "retry_count",
                 "last_error",
             ]
         )
-        # Stop at the first bar that is still pending or retryable.
-        if not link.is_active or (
+        # Stop at the first bar that is still pending, paused or retryable.
+        if not link.is_active or link.auto_paused or (
             link.last_candle_at is None or link.last_candle_at < timestamp
         ):
             break
@@ -1319,12 +1605,26 @@ def process_new_candles(
     timestamps = sorted({timestamp for timestamp in timestamps if timestamp is not None})
     if not timestamps:
         return 0
+    workspace_ids = set(
+        PaperStrategyLink.objects.filter(
+            instrument=instrument,
+            timeframe=timeframe,
+            is_active=True,
+        ).values_list("account__workspace_id", flat=True)
+    )
+    for workspace_id in workspace_ids:
+        workspace = Workspace.objects.filter(pk=workspace_id).first()
+        if workspace is not None:
+            evaluate_paper_safety_pauses(workspace=workspace)
     links = list(
         PaperStrategyLink.objects.filter(
             instrument=instrument,
             timeframe=timeframe,
             is_active=True,
+            auto_paused=False,
             account__is_active=True,
+            account__auto_paused=False,
+            account__trading_paused=False,
         ).select_related("account", "instrument", "strategy_version")
     )
     paused = _paused_workspace_ids()
@@ -1342,9 +1642,15 @@ def process_new_candles(
 
 def catch_up_strategy_links(*, runner: StrategyRunner | None = None) -> int:
     """Process candles missed while workers were down or a bar failed."""
+    for workspace in Workspace.objects.all():
+        evaluate_paper_safety_pauses(workspace=workspace)
     links = list(
         PaperStrategyLink.objects.filter(
-            is_active=True, account__is_active=True
+            is_active=True,
+            auto_paused=False,
+            account__is_active=True,
+            account__auto_paused=False,
+            account__trading_paused=False,
         ).select_related("account", "instrument", "strategy_version")
     )
     paused = _paused_workspace_ids()

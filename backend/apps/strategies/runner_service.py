@@ -20,6 +20,7 @@ import urllib.error
 import urllib.request
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -385,6 +386,76 @@ class SandboxRunnerRequestHandler(BaseHTTPRequestHandler):
             )
             return
         self._send_json(200, {"signals": result.signals})
+
+
+def _safe_runner_url(url: str) -> str:
+    parts = urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return url
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def runner_health(workspace, *, now=None) -> dict:
+    """Return runner mode, reachability and recent run counts for a workspace."""
+    now = now or timezone.now()
+    service_url = (settings.SANDBOX_RUNNER_URL or "").rstrip("/")
+    mode = "service" if service_url else "direct"
+    reachable = None
+    if service_url:
+        try:
+            with urllib.request.urlopen(
+                f"{service_url}/healthz", timeout=2
+            ) as response:
+                status = getattr(response, "status", 200)
+                reachable = status < 400
+        except Exception:  # noqa: BLE001 - health check must not fail the page.
+            reachable = False
+    since = now - timedelta(hours=24)
+    records = SandboxRunRecord.objects.filter(workspace=workspace)
+    recent = records.filter(started_at__gte=since)
+    counts = {
+        status_value: recent.filter(status=status_value).count()
+        for status_value in SandboxRunRecord.Status.values
+    }
+    latest_runs = [
+        {
+            "id": str(record.id),
+            "status": record.status,
+            "error": record.error,
+            "started_at": record.started_at.isoformat(),
+            "finished_at": record.finished_at.isoformat() if record.finished_at else None,
+        }
+        for record in records.order_by("-started_at", "-id")[:10]
+    ]
+    if mode == "service" and not reachable:
+        health = "error"
+    elif counts.get(SandboxRunRecord.Status.FAILED, 0) or counts.get(
+        SandboxRunRecord.Status.DENIED, 0
+    ):
+        health = "warning"
+    else:
+        health = "ok"
+    return {
+        "checked_at": now.isoformat(),
+        "status": health,
+        "mode": mode,
+        "service_configured": bool(service_url),
+        "service_url": _safe_runner_url(service_url) if service_url else "",
+        "service_reachable": reachable,
+        "recent_counts": counts,
+        "last_24_hours": {
+            "succeeded": counts.get(SandboxRunRecord.Status.SUCCEEDED, 0),
+            "failed": counts.get(SandboxRunRecord.Status.FAILED, 0),
+            "denied": counts.get(SandboxRunRecord.Status.DENIED, 0),
+            "running": counts.get(SandboxRunRecord.Status.RUNNING, 0),
+        },
+        "recent_runs": latest_runs,
+        "limits": {
+            "max_concurrent_runs_per_workspace": settings.SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE,
+            "max_runs_per_minute": settings.SANDBOX_RUNNER_MAX_RUNS_PER_MINUTE,
+            "max_concurrent_runs": settings.SANDBOX_RUNNER_MAX_CONCURRENT_RUNS,
+        },
+    }
 
 
 def make_handler(*, token: str, runner_factory=None, max_request_bytes: int):

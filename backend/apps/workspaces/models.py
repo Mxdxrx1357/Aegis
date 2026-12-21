@@ -166,6 +166,22 @@ class Alert(models.Model):
     class Kind(models.TextChoices):
         RISK_LIMIT = "risk_limit", "Risk limit"
         LINK_FAILURE = "link_failure", "Strategy link failure"
+        DATA_QUALITY = "data_quality", "Data quality"
+        SAFETY_PAUSE = "safety_pause", "Safety pause"
+        TEST = "test", "Test alert"
+
+    class Severity(models.TextChoices):
+        INFO = "info", "Info"
+        WARNING = "warning", "Warning"
+        CRITICAL = "critical", "Critical"
+
+    SEVERITY_BY_KIND = {
+        "test": Severity.INFO,
+        "link_failure": Severity.WARNING,
+        "risk_limit": Severity.WARNING,
+        "data_quality": Severity.WARNING,
+        "safety_pause": Severity.CRITICAL,
+    }
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(
@@ -187,7 +203,15 @@ class Alert(models.Model):
         ordering = ["-created_at", "-id"]
         constraints = [
             models.CheckConstraint(
-                condition=Q(kind__in=["risk_limit", "link_failure"]),
+                condition=Q(
+                    kind__in=[
+                        "risk_limit",
+                        "link_failure",
+                        "data_quality",
+                        "safety_pause",
+                        "test",
+                    ]
+                ),
                 name="alert_valid_kind",
             ),
             models.UniqueConstraint(
@@ -202,6 +226,10 @@ class Alert(models.Model):
                 name="alert_workspace_open_idx",
             ),
         ]
+
+    @property
+    def severity(self) -> str:
+        return self.SEVERITY_BY_KIND.get(self.kind, self.Severity.WARNING)
 
     def __str__(self) -> str:
         return f"{self.kind}: {self.summary}"
@@ -225,6 +253,8 @@ class AlertDelivery(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         SENT = "sent", "Sent"
+        RETRYING = "retrying", "Retrying"
+        DEFERRED = "deferred", "Deferred"
         FAILED = "failed", "Failed"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -240,6 +270,9 @@ class AlertDelivery(models.Model):
         max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
     )
     error = models.CharField(max_length=500, blank=True)
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -260,7 +293,9 @@ class AlertDelivery(models.Model):
                 name="alert_delivery_valid_event",
             ),
             models.CheckConstraint(
-                condition=Q(status__in=["pending", "sent", "failed"]),
+                condition=Q(
+                    status__in=["pending", "sent", "retrying", "deferred", "failed"]
+                ),
                 name="alert_delivery_valid_status",
             ),
         ]
@@ -280,6 +315,14 @@ class WorkspaceNotificationSettings(models.Model):
     )
     email_enabled = models.BooleanField(default=True)
     webhook_url = models.CharField(max_length=500, blank=True)
+    quiet_hours_start = models.TimeField(null=True, blank=True)
+    quiet_hours_end = models.TimeField(null=True, blank=True)
+    email_min_severity = models.CharField(
+        max_length=10, choices=Alert.Severity.choices, default=Alert.Severity.INFO
+    )
+    webhook_min_severity = models.CharField(
+        max_length=10, choices=Alert.Severity.choices, default=Alert.Severity.INFO
+    )
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -297,6 +340,17 @@ class WorkspaceNotificationSettings(models.Model):
         if url and not (url.startswith("http://") or url.startswith("https://")):
             raise ValidationError(
                 {"webhook_url": "Webhook URL must start with http:// or https://."}
+            )
+        if (self.quiet_hours_start is None) != (self.quiet_hours_end is None):
+            raise ValidationError(
+                {"quiet_hours": "Set both quiet hour times or clear both."}
+            )
+        if (
+            self.quiet_hours_start is not None
+            and self.quiet_hours_start == self.quiet_hours_end
+        ):
+            raise ValidationError(
+                {"quiet_hours": "Quiet hours start and end must be different."}
             )
 
     def __str__(self) -> str:

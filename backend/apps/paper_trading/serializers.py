@@ -60,6 +60,11 @@ class PaperAccountSerializer(serializers.ModelSerializer):
             "max_position_value",
             "daily_loss_limit",
             "is_active",
+            "trading_paused",
+            "paused_at",
+            "auto_paused",
+            "auto_pause_reason",
+            "auto_paused_at",
             "created_by_id",
             "created_at",
             "updated_at",
@@ -94,6 +99,9 @@ class PaperStrategyLinkSerializer(serializers.ModelSerializer):
             "quantity",
             "parameters",
             "is_active",
+            "auto_paused",
+            "auto_pause_reason",
+            "auto_paused_at",
             "last_signal",
             "last_candle_at",
             "last_error",
@@ -177,6 +185,10 @@ class PaperAccountRiskLimitsSerializer(serializers.Serializer):
 
 class PaperControlSerializer(serializers.Serializer):
     auto_trading_paused = serializers.BooleanField()
+
+
+class PaperAccountControlSerializer(serializers.Serializer):
+    trading_paused = serializers.BooleanField()
 
 
 class PaperOrderCreateSerializer(serializers.Serializer):

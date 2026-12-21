@@ -538,9 +538,18 @@ class PaperReliabilityTests(PaperRiskTestCase):
         link.refresh_from_db()
         self.assertEqual(link.last_candle_at, timestamp)
         self.assertEqual(link.retry_count, 0)
-        self.assertEqual(link.last_error, "The strategy sandbox failed.")
+        self.assertTrue(link.auto_paused)
+        self.assertIn("repeated sandbox failures", link.auto_pause_reason)
 
+        # The link stays paused until the user resumes it.
         add_candle(self.instrument, 110, hour=4)
+        processed = catch_up_strategy_links(runner=SequenceRunner([1]))
+        self.assertEqual(processed, 0)
+        self.assertEqual(PaperOrder.objects.count(), 0)
+
+        link = update_strategy_link(link=link, is_active=True)
+        self.assertFalse(link.auto_paused)
+        add_candle(self.instrument, 111, hour=5)
         processed = catch_up_strategy_links(runner=SequenceRunner([1]))
         self.assertEqual(processed, 1)
         self.assertEqual(PaperOrder.objects.count(), 1)

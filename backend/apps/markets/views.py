@@ -8,7 +8,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .models import Candle, Instrument
-from .quality import check_candle_quality
+from .quality import check_candle_quality, market_quality_status
 from .selectors import DEFAULT_CANDLE_LIMIT, MAX_CANDLE_LIMIT, get_candles, list_instruments
 from .serializers import CandleSerializer, InstrumentSerializer
 
@@ -115,6 +115,15 @@ class CandleListView(APIView):
         if limit < 1:
             raise DRFValidationError({"limit": "Limit must be at least 1."})
         return min(limit, MAX_CANDLE_LIMIT)
+
+
+class MarketQualityView(APIView):
+    """Return quality status for every active market and instrument."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(market_quality_status())
 
 
 class CandleQualityView(APIView):
