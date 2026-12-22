@@ -1,5 +1,9 @@
+import csv
+import json
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import F
+from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -103,6 +107,36 @@ class WorkspaceAuditListView(APIView):
             limit = 100
         limit = max(1, min(limit, 200))
         return Response(AuditLogSerializer(queryset[:limit], many=True).data)
+
+
+class WorkspaceAuditExportView(APIView):
+    """Download workspace audit events as CSV."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        queryset = AuditLog.objects.filter(workspace=membership.workspace).select_related("actor")
+        action = (request.query_params.get("action") or "").strip()
+        if action:
+            queryset = queryset.filter(action=action)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = f'attachment; filename="audit-{workspace_id}.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["created_at", "action", "actor", "target_type", "target_id", "metadata"])
+        for entry in queryset:
+            writer.writerow(
+                [
+                    entry.created_at.isoformat(),
+                    entry.action,
+                    entry.actor.email if entry.actor_id else "",
+                    entry.target_type,
+                    entry.target_id,
+                    json.dumps(entry.metadata or {}),
+                ]
+            )
+        return response
 
 
 class WorkspaceAlertListView(APIView):
