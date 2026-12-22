@@ -22,9 +22,7 @@ size at the open, which overstates capacity in thin bars.
 3. **Market impact.** `simulate` accepts `market_impact_bps` (alias
    `market_impact`). When set, execution price moves by that many basis
    points per full unit of volume traded.
-4. **Partial fills.** `partial_fills` controls whether an oversized order
-   fills up to the capacity or is skipped. It defaults to `True`.
-5. **Defaults.** The limit defaults to `None`, so existing runs keep full
+4. **Defaults.** The limit defaults to `None`, so existing runs keep full
    fills. Market defaults to crypto for backward compatibility.
 
 ## Consequences

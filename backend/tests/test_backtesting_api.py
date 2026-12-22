@@ -194,7 +194,6 @@ class BacktestCreateApiTests(BacktestingTestCase):
             payload=self.payload(
                 max_participation_rate="0.5",
                 market_impact_bps="100",
-                partial_fills=False,
             ),
         )
 
@@ -202,10 +201,8 @@ class BacktestCreateApiTests(BacktestingTestCase):
         run = BacktestRun.objects.get()
         self.assertEqual(run.max_participation_rate, Decimal("0.5"))
         self.assertEqual(run.market_impact_bps, Decimal("100"))
-        self.assertFalse(run.partial_fills)
         self.assertEqual(response.data["max_participation_rate"], "0.50000000")
         self.assertEqual(response.data["market_impact_bps"], "100.0000")
-        self.assertFalse(response.data["partial_fills"])
 
     def test_flat_signal_stores_metrics_and_empty_trades(self):
         fake = FakeStrategyRunner(signals=[0, 0, 0, 0])

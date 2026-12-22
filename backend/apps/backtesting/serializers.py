@@ -38,7 +38,6 @@ class BacktestRunListSerializer(serializers.ModelSerializer):
             "slippage_bps",
             "max_participation_rate",
             "market_impact_bps",
-            "partial_fills",
             "parameters",
             "status",
             "error_message",
@@ -80,7 +79,6 @@ class BacktestCreateSerializer(serializers.Serializer):
     market_impact_bps = serializers.DecimalField(
         max_digits=10, decimal_places=4, required=False, default=Decimal("0")
     )
-    partial_fills = serializers.BooleanField(required=False, default=True)
     parameters = serializers.DictField(required=False)
 
     def to_internal_value(self, data):

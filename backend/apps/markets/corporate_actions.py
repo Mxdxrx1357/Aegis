@@ -122,13 +122,3 @@ def apply_corporate_actions(
     return result
 
 
-# Backwards/alternative names that callers and tests may use.
-apply_corporate_action = apply_corporate_actions
-adjust_candles = apply_corporate_actions
-adjust_candles_for_corporate_actions = apply_corporate_actions
-adjust_for_corporate_actions = apply_corporate_actions
-adjust_records = apply_corporate_actions
-
-
-def apply_to_candles(records, actions):
-    return apply_corporate_actions(records, actions)

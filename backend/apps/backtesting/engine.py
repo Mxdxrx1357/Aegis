@@ -100,7 +100,6 @@ def simulate(
     market: str = "crypto",
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal | None = None,
-    partial_fills: bool = True,
 ) -> BacktestResult:
     """Run one simulation on ordered candles and validated signals."""
     bars = list(candles)
@@ -191,10 +190,7 @@ def simulate(
                     if bar_volume > 0:
                         max_delta = bar_volume * max_participation_rate
                         if abs(delta) > max_delta:
-                            if partial_fills:
-                                delta = max_delta if delta > 0 else -max_delta
-                            else:
-                                delta = Decimal("0")
+                            delta = max_delta if delta > 0 else -max_delta
                     else:
                         delta = Decimal("0")
                 if delta != 0:

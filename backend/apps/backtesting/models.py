@@ -86,10 +86,6 @@ class BacktestRun(models.Model):
         default="0",
         help_text="Market impact in basis points per unit of volume traded.",
     )
-    partial_fills = models.BooleanField(
-        default=True,
-        help_text="Whether oversized orders fill up to the capacity limit.",
-    )
     parameters = models.JSONField(
         default=dict,
         blank=True,
