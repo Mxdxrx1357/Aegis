@@ -547,6 +547,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/instruments/quality/incidents/` | Market quality incidents. Query: `status` (`open`, `resolved`, `all`) |
 | GET | `/api/v1/instruments/{id}/` | One instrument |
 | GET | `/api/v1/instruments/{id}/candles/` | Candles. Query: `timeframe` (required), `start`, `end`, `limit` |
+| GET | `/api/v1/instruments/{id}/corporate-actions/` | Corporate actions for one instrument |
 | GET | `/api/v1/instruments/{id}/quality/` | Candle quality summary. Query: `timeframe` (required) |
 | GET | `/api/v1/workspaces/{workspace_id}/runner-health/` | Sandbox runner mode, reachability, quotas and recent runs |
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/` | List strategies |

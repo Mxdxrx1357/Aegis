@@ -4,6 +4,7 @@ import type {
   BacktestBatch,
   BacktestRun,
   BacktestRunSummary,
+  CorporateAction,
   CreateBacktestInput,
   Instrument,
   PortfolioBacktest,
@@ -14,6 +15,10 @@ type Paginated<T> = {
   next: string | null;
   results: T[];
 };
+
+export function listCorporateActions(instrumentId: string): Promise<CorporateAction[]> {
+  return apiFetch<CorporateAction[]>(`/instruments/${instrumentId}/corporate-actions/`);
+}
 
 export async function listAllInstruments(): Promise<Instrument[]> {
   const instruments: Instrument[] = [];

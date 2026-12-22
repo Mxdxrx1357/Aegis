@@ -9,6 +9,22 @@ export type Instrument = {
   is_active: boolean;
 };
 
+export type CorporateAction = {
+  id: string;
+  instrument_id: string;
+  action_type: string;
+  status: string;
+  ex_date: string;
+  record_date: string | null;
+  pay_date: string | null;
+  amount: string | null;
+  ratio: string | null;
+  currency: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+};
+
 export type BacktestMetrics = {
   periods_per_year: number;
   initial_capital: string;

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Candle, Instrument
+from .models import Candle, CorporateAction, Instrument
 
 
 class InstrumentSerializer(serializers.ModelSerializer):
@@ -19,6 +19,29 @@ class InstrumentSerializer(serializers.ModelSerializer):
             "contract_size",
             "timezone",
             "is_active",
+            "metadata",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class CorporateActionSerializer(serializers.ModelSerializer):
+    instrument_id = serializers.UUIDField(read_only=True)
+
+    class Meta:
+        model = CorporateAction
+        fields = [
+            "id",
+            "instrument_id",
+            "action_type",
+            "status",
+            "ex_date",
+            "record_date",
+            "pay_date",
+            "amount",
+            "ratio",
+            "currency",
             "metadata",
             "created_at",
             "updated_at",

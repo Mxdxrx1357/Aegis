@@ -7,10 +7,10 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from .models import Candle, Instrument, MarketQualityIncident
+from .models import Candle, CorporateAction, Instrument, MarketQualityIncident
 from .quality import check_candle_quality, market_quality_status
 from .selectors import DEFAULT_CANDLE_LIMIT, MAX_CANDLE_LIMIT, get_candles, list_instruments
-from .serializers import CandleSerializer, InstrumentSerializer
+from .serializers import CandleSerializer, CorporateActionSerializer, InstrumentSerializer
 
 
 class InstrumentListView(ListAPIView):
@@ -115,6 +115,19 @@ class CandleListView(APIView):
         if limit < 1:
             raise DRFValidationError({"limit": "Limit must be at least 1."})
         return min(limit, MAX_CANDLE_LIMIT)
+
+
+class CorporateActionListView(ListAPIView):
+    """List corporate actions for one instrument, oldest ex-date first."""
+
+    serializer_class = CorporateActionSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        from django.shortcuts import get_object_or_404
+
+        instrument = get_object_or_404(Instrument, pk=self.kwargs["pk"])
+        return CorporateAction.objects.filter(instrument=instrument).order_by("ex_date", "id")
 
 
 class MarketQualityView(APIView):

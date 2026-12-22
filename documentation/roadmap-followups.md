@@ -6,7 +6,7 @@ is a multi-step feature. Status values: `not started`, `in progress`,
 
 | # | Idea | Value | Status |
 | - | ---- | ----- | ------ |
-| 1 | Multi-asset market data (equities, forex, ETFs) plus corporate actions | Highest | in progress |
+| 1 | Multi-asset market data (equities, forex, ETFs) plus corporate actions | Highest | done |
 | 2 | Intraday and multi-timeframe backtesting with realistic execution | High | not started |
 | 3 | Portfolio-level risk and optimization (VaR, stress tests, rebalancing) | High | not started |
 | 4 | Strategy templates, version diff and sharing | High | not started |
@@ -30,9 +30,10 @@ split, merger, spin-off, rights issue) with validation, uniqueness and
 protected delete; added a `MarketDataAdapter` protocol so new providers follow
 one contract.
 
-Phase 2 (next): add an equities provider adapter (for example a public
-end-of-day API), wire corporate actions into ingestion and candle adjustment,
-and expose them in the API and dashboard.
+Phase 2 (done): added the Stooq end-of-day adapter for equities, ETFs and
+indices; wired CorporateAction adjustment into ingestion (auto-applied to
+stored candles); exposed corporate actions at
+`GET /api/v1/instruments/{id}/corporate-actions/` and in the frontend API.
 
 ## Notes
 

@@ -175,6 +175,7 @@ def ingest_candles(
     instrument: Instrument,
     timeframe: str,
     records: Iterable[CandleRecord],
+    corporate_actions=None,
 ) -> IngestionResult:
     """Validate and upsert candles for one instrument and timeframe.
 
@@ -188,6 +189,20 @@ def ingest_candles(
     """
     if timeframe not in Candle.Timeframe.values:
         raise ValueError(f"Unknown timeframe: {timeframe!r}")
+
+    records = list(records)
+
+    # Corporate actions change the meaning of prices recorded before the
+    # ex-date. Apply them before validation so adjusted rows are stored.
+    if corporate_actions is None:
+        try:
+            corporate_actions = list(instrument.corporate_actions.all())
+        except Exception:  # pragma: no cover - defensive for non-model objects
+            corporate_actions = []
+    if corporate_actions:
+        from .corporate_actions import apply_corporate_actions
+
+        records = apply_corporate_actions(records, corporate_actions)
 
     result = IngestionResult()
     unique: dict[datetime, CandleRecord] = {}
@@ -265,6 +280,7 @@ def ingest_from_adapter(
     timeframe: str,
     start: datetime,
     end: datetime,
+    corporate_actions=None,
 ) -> IngestionResult:
     """Fetch candles from ``adapter`` and ingest them."""
     records = adapter.fetch_candles(
@@ -273,7 +289,12 @@ def ingest_from_adapter(
         start=start,
         end=end,
     )
-    return ingest_candles(instrument=instrument, timeframe=timeframe, records=records)
+    return ingest_candles(
+        instrument=instrument,
+        timeframe=timeframe,
+        records=records,
+        corporate_actions=corporate_actions,
+    )
 
 
 class CandleCSVAdapter:

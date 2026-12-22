@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     CandleListView,
     CandleQualityView,
+    CorporateActionListView,
     InstrumentDetailView,
     InstrumentListView,
     MarketQualityIncidentListView,
@@ -21,5 +22,10 @@ urlpatterns = [
     ),
     path("<uuid:pk>/", InstrumentDetailView.as_view(), name="instrument-detail"),
     path("<uuid:pk>/candles/", CandleListView.as_view(), name="candle-list"),
+    path(
+        "<uuid:pk>/corporate-actions/",
+        CorporateActionListView.as_view(),
+        name="corporate-action-list",
+    ),
     path("<uuid:pk>/quality/", CandleQualityView.as_view(), name="candle-quality"),
 ]
