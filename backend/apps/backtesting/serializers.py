@@ -36,6 +36,9 @@ class BacktestRunListSerializer(serializers.ModelSerializer):
             "initial_capital",
             "fee_rate",
             "slippage_bps",
+            "max_participation_rate",
+            "market_impact_bps",
+            "partial_fills",
             "parameters",
             "status",
             "error_message",
@@ -71,6 +74,13 @@ class BacktestCreateSerializer(serializers.Serializer):
     slippage_bps = serializers.DecimalField(
         max_digits=10, decimal_places=4, required=False, default=Decimal("0")
     )
+    max_participation_rate = serializers.DecimalField(
+        max_digits=10, decimal_places=8, required=False, allow_null=True, default=None
+    )
+    market_impact_bps = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False, default=Decimal("0")
+    )
+    partial_fills = serializers.BooleanField(required=False, default=True)
     parameters = serializers.DictField(required=False)
 
     def to_internal_value(self, data):
@@ -103,6 +113,14 @@ class BacktestCreateSerializer(serializers.Serializer):
         if attrs["slippage_bps"] < 0:
             raise serializers.ValidationError(
                 {"slippage_bps": "Slippage cannot be negative."}
+            )
+        if attrs.get("max_participation_rate") is not None and attrs["max_participation_rate"] < 0:
+            raise serializers.ValidationError(
+                {"max_participation_rate": "Participation rate cannot be negative."}
+            )
+        if attrs["market_impact_bps"] < 0:
+            raise serializers.ValidationError(
+                {"market_impact_bps": "Market impact cannot be negative."}
             )
         return attrs
 

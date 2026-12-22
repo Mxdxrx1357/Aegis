@@ -7,6 +7,7 @@ failed and the API returns 503.
 """
 
 import csv
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import HttpResponse
@@ -104,6 +105,9 @@ class BacktestListCreateView(APIView):
                 initial_capital=data["initial_capital"],
                 fee_rate=data["fee_rate"],
                 slippage_bps=data["slippage_bps"],
+                max_participation_rate=data.get("max_participation_rate"),
+                market_impact_bps=data.get("market_impact_bps", Decimal("0")),
+                partial_fills=data.get("partial_fills", True),
                 parameters=data.get("parameters") or {},
                 created_by=request.user,
             )

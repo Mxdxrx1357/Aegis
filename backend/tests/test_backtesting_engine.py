@@ -187,35 +187,6 @@ class SessionAndParticipationTests(SimpleTestCase):
         # Without the cap the buy would be 10 units; with the cap it is 2.5.
         self.assertEqual(result.trades[0].quantity, Decimal("2.5"))
 
-    def test_participation_rate_alias_is_accepted(self):
-        candle_bars = [
-            Bar(
-                timestamp=utc(1),
-                open=Decimal("100"),
-                high=Decimal("100"),
-                low=Decimal("100"),
-                close=Decimal("100"),
-                volume=Decimal("5"),
-            ),
-            Bar(
-                timestamp=utc(2),
-                open=Decimal("100"),
-                high=Decimal("100"),
-                low=Decimal("100"),
-                close=Decimal("100"),
-                volume=Decimal("5"),
-            ),
-        ]
-        result = simulate(
-            candles=candle_bars,
-            signals=[1, 1],
-            initial_capital=Decimal("1000"),
-            fee_rate=Decimal("0"),
-            slippage_bps=Decimal("0"),
-            timeframe="1d",
-            participation_rate=Decimal("0.5"),
-        )
-        self.assertEqual(result.trades[0].quantity, Decimal("2.5"))
 
 
 class MarketImpactAndPartialFillTests(SimpleTestCase):

@@ -186,6 +186,27 @@ class BacktestCreateApiTests(BacktestingTestCase):
         self.assertEqual(fake.calls[0].parameters, {"window": 10})
         self.assertEqual(response.data["parameters"], {"window": 10})
 
+    def test_realism_fields_are_stored_and_used(self):
+        fake = FakeStrategyRunner(signals=[1, 1, 1, 1])
+
+        response = self.submit(
+            fake,
+            payload=self.payload(
+                max_participation_rate="0.5",
+                market_impact_bps="100",
+                partial_fills=False,
+            ),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        run = BacktestRun.objects.get()
+        self.assertEqual(run.max_participation_rate, Decimal("0.5"))
+        self.assertEqual(run.market_impact_bps, Decimal("100"))
+        self.assertFalse(run.partial_fills)
+        self.assertEqual(response.data["max_participation_rate"], "0.50000000")
+        self.assertEqual(response.data["market_impact_bps"], "100.0000")
+        self.assertFalse(response.data["partial_fills"])
+
     def test_flat_signal_stores_metrics_and_empty_trades(self):
         fake = FakeStrategyRunner(signals=[0, 0, 0, 0])
 

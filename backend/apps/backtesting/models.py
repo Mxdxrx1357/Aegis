@@ -73,6 +73,23 @@ class BacktestRun(models.Model):
         default="0",
         help_text="Slippage in basis points applied against the trade direction.",
     )
+    max_participation_rate = models.DecimalField(
+        max_digits=RATE_MAX_DIGITS,
+        decimal_places=RATE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Maximum fraction of a bar's volume that one fill may use.",
+    )
+    market_impact_bps = models.DecimalField(
+        max_digits=SLIPPAGE_MAX_DIGITS,
+        decimal_places=SLIPPAGE_DECIMAL_PLACES,
+        default="0",
+        help_text="Market impact in basis points per unit of volume traded.",
+    )
+    partial_fills = models.BooleanField(
+        default=True,
+        help_text="Whether oversized orders fill up to the capacity limit.",
+    )
     parameters = models.JSONField(
         default=dict,
         blank=True,

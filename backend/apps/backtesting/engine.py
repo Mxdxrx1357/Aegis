@@ -99,9 +99,7 @@ def simulate(
     timeframe: str = "1d",
     market: str = "crypto",
     max_participation_rate: Decimal | None = None,
-    participation_rate: Decimal | None = None,
     market_impact_bps: Decimal | None = None,
-    market_impact: Decimal | None = None,
     partial_fills: bool = True,
 ) -> BacktestResult:
     """Run one simulation on ordered candles and validated signals."""
@@ -117,12 +115,8 @@ def simulate(
     initial_capital = Decimal(initial_capital)
     fee_rate = Decimal(fee_rate)
     slippage_bps = Decimal(slippage_bps)
-    if max_participation_rate is None:
-        max_participation_rate = participation_rate
     if max_participation_rate is not None:
         max_participation_rate = Decimal(max_participation_rate)
-    if market_impact_bps is None:
-        market_impact_bps = market_impact
     if market_impact_bps is not None:
         market_impact_bps = Decimal(market_impact_bps)
     if initial_capital <= 0:

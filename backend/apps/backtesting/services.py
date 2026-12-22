@@ -85,6 +85,9 @@ def _validate_inputs(
     initial_capital: Decimal,
     fee_rate: Decimal,
     slippage_bps: Decimal,
+    max_participation_rate: Decimal | None = None,
+    market_impact_bps: Decimal = Decimal("0"),
+    partial_fills: bool = True,
     parameters,
 ) -> dict:
     if strategy_version.strategy.workspace_id != workspace.id:
@@ -103,6 +106,12 @@ def _validate_inputs(
         raise ValidationError({"fee_rate": "Fee rate must be at least 0 and less than 1."})
     if slippage_bps < 0:
         raise ValidationError({"slippage_bps": "Slippage cannot be negative."})
+    if max_participation_rate is not None and max_participation_rate < 0:
+        raise ValidationError({"max_participation_rate": "Participation rate cannot be negative."})
+    if max_participation_rate is not None and max_participation_rate > 1:
+        raise ValidationError({"max_participation_rate": "Participation rate cannot exceed 1."})
+    if market_impact_bps < 0:
+        raise ValidationError({"market_impact_bps": "Market impact cannot be negative."})
     market = "equity" if instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX} else "crypto"
     try:
         periods_per_year_for(timeframe, market)
@@ -196,6 +205,9 @@ def create_backtest_run(
     initial_capital: Decimal = Decimal("10000"),
     fee_rate: Decimal = Decimal("0.001"),
     slippage_bps: Decimal = Decimal("0"),
+    max_participation_rate: Decimal | None = None,
+    market_impact_bps: Decimal = Decimal("0"),
+    partial_fills: bool = True,
     parameters: dict | None = None,
     created_by=None,
     status: str = BacktestRun.Status.PENDING,
@@ -216,6 +228,9 @@ def create_backtest_run(
         initial_capital=initial_capital,
         fee_rate=fee_rate,
         slippage_bps=slippage_bps,
+        max_participation_rate=max_participation_rate,
+        market_impact_bps=market_impact_bps,
+        partial_fills=partial_fills,
         parameters=parameters,
     )
     return BacktestRun.objects.create(
@@ -228,6 +243,9 @@ def create_backtest_run(
         initial_capital=initial_capital,
         fee_rate=fee_rate,
         slippage_bps=slippage_bps,
+        max_participation_rate=max_participation_rate,
+        market_impact_bps=market_impact_bps,
+        partial_fills=partial_fills,
         parameters=parameters,
         status=status,
         created_by=created_by,
@@ -273,6 +291,9 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
             slippage_bps=run.slippage_bps,
             timeframe=run.timeframe,
             market=market,
+            max_participation_rate=run.max_participation_rate,
+            market_impact_bps=run.market_impact_bps,
+            partial_fills=run.partial_fills,
         )
     except BacktestInputError as exc:
         _fail_run(run, str(exc))
@@ -330,6 +351,9 @@ def execute_backtest(
     initial_capital: Decimal = Decimal("10000"),
     fee_rate: Decimal = Decimal("0.001"),
     slippage_bps: Decimal = Decimal("0"),
+    max_participation_rate: Decimal | None = None,
+    market_impact_bps: Decimal = Decimal("0"),
+    partial_fills: bool = True,
     parameters: dict | None = None,
     created_by=None,
     run: BacktestRun | None = None,
@@ -352,6 +376,9 @@ def execute_backtest(
             initial_capital=initial_capital,
             fee_rate=fee_rate,
             slippage_bps=slippage_bps,
+            max_participation_rate=max_participation_rate,
+            market_impact_bps=market_impact_bps,
+            partial_fills=partial_fills,
             parameters=parameters,
             created_by=created_by,
             status=BacktestRun.Status.RUNNING,
