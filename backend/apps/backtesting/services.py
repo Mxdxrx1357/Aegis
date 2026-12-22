@@ -26,7 +26,10 @@ from apps.strategies.runner import (
     run_strategy_version,
 )
 from apps.workspaces.models import Workspace
-from apps.workspaces.services import record_audit_event
+from apps.workspaces.services import (
+    increment_workspace_usage,
+    record_audit_event,
+)
 
 from .engine import (
     MAX_BACKTEST_CANDLES,
@@ -230,6 +233,7 @@ def create_backtest_run(
         market_impact_bps=market_impact_bps,
         parameters=parameters,
     )
+    increment_workspace_usage(workspace=workspace, metric="backtests", amount=1)
     return BacktestRun.objects.create(
         workspace=workspace,
         strategy_version=strategy_version,

@@ -20,7 +20,7 @@ from apps.paper_trading.services import (
     place_order,
     process_pending_orders,
 )
-from apps.workspaces.models import AuditLog, Membership
+from apps.workspaces.models import AuditLog, Membership, WorkspaceUsage
 from apps.workspaces.services import add_member, create_workspace
 
 
@@ -431,6 +431,25 @@ class PaperTradingApiTests(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("name", response.data)
+
+    def test_quota_exceeded_returns_400(self):
+        WorkspaceUsage.objects.create(workspace=self.workspace, paper_orders_limit=0)
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.post(
+            self.orders_url(),
+            {
+                "instrument_id": str(self.instrument.id),
+                "side": "buy",
+                "order_type": "market",
+                "quantity": "1",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("quota", response.data)
+        self.assertEqual(PaperOrder.objects.count(), 0)
 
     def test_place_market_order_and_view_detail(self):
         self.client.force_authenticate(user=self.member)

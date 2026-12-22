@@ -35,7 +35,13 @@ from apps.workspaces.models import (
     Workspace,
     WorkspacePortfolioLimits,
 )
-from apps.workspaces.services import raise_alert, record_audit_event, resolve_alerts
+from apps.workspaces.services import (
+    check_workspace_quota,
+    increment_workspace_usage,
+    raise_alert,
+    record_audit_event,
+    resolve_alerts,
+)
 
 from .models import (
     PaperAccount,
@@ -1114,6 +1120,7 @@ def place_order(
         check_price,
         source_link=source_link,
     )
+    check_workspace_quota(workspace=account.workspace, metric="paper_orders", amount=1)
 
     failure: ValidationError | None = None
     now = timezone.now()
@@ -1213,6 +1220,7 @@ def place_order(
         )
     if failure is not None:
         raise failure
+    increment_workspace_usage(workspace=account.workspace, metric="paper_orders", amount=1)
     order.refresh_from_db()
     return order
 

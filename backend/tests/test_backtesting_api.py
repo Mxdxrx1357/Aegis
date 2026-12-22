@@ -26,6 +26,7 @@ from apps.strategies.runner import (
 )
 from apps.strategies.services import add_strategy_version, create_strategy
 from apps.workspaces.models import AuditLog, Membership
+from apps.workspaces.models import WorkspaceUsage
 from apps.workspaces.services import add_member, create_workspace
 
 
@@ -144,6 +145,17 @@ class BacktestCreateApiTests(BacktestingTestCase):
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(fake.calls, [])
         self.assertEqual(BacktestRun.objects.count(), 0)
+
+    def test_quota_exceeded_returns_400(self):
+        WorkspaceUsage.objects.create(workspace=self.workspace, backtests_limit=0)
+        fake = FakeStrategyRunner()
+
+        response = self.submit(fake)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("quota", response.data)
+        self.assertEqual(BacktestRun.objects.count(), 0)
+        self.assertEqual(fake.calls, [])
 
     def test_member_submits_backtest_and_gets_completed_result(self):
         fake = FakeStrategyRunner(signals=[1, 1, 1, 1])

@@ -580,7 +580,7 @@ def update_notification_settings(
     if webhook_format is not _UNSET:
         format_value = str(webhook_format or "").strip().lower()
         if format_value not in ("auto", "generic", "slack", "discord", "teams", "telegram"):
-            raise ValidationError({"webhook_format": "Webhook format must be auto, generic, slack or discord."})
+            raise ValidationError({"webhook_format": "Webhook format must be auto, generic, slack, discord, teams or telegram."})
         changes["webhook_format"] = format_value
     if not changes:
         raise ValidationError({"detail": "Provide at least one notification setting."})
