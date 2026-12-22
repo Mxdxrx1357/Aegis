@@ -9,10 +9,13 @@ from apps.analytics.risk import (
     annualized_return,
     annualized_volatility,
     calmar_ratio,
+    conditional_value_at_risk,
     drawdown_series,
     max_drawdown,
     sharpe_ratio,
     sortino_ratio,
+    stress_equity,
+    value_at_risk,
 )
 
 
@@ -100,3 +103,29 @@ class AnnualizedMetricTests(unittest.TestCase):
             annualized_volatility([0.01], periods_per_year=12)
         with self.assertRaises(ValueError):
             sortino_ratio([], periods_per_year=12)
+
+
+class PortfolioRiskTests(unittest.TestCase):
+    def test_value_at_risk_returns_positive_loss(self):
+        returns = [-0.05, -0.02, 0.01, 0.03, 0.04]
+        var = value_at_risk(returns, confidence=0.95)
+
+        self.assertGreater(var, 0)
+
+    def test_conditional_value_at_risk_is_at_least_var(self):
+        returns = [-0.10, -0.05, -0.02, 0.01, 0.03]
+        var = value_at_risk(returns, confidence=0.95)
+        cvar = conditional_value_at_risk(returns, confidence=0.95)
+
+        self.assertGreaterEqual(cvar, var)
+
+    def test_stress_equity_applies_shock(self):
+        result = stress_equity([100.0, 200.0], shock=-0.2)
+
+        np.testing.assert_allclose(result, [80.0, 160.0])
+
+    def test_invalid_confidence_raises(self):
+        with self.assertRaises(ValueError):
+            value_at_risk([0.01, 0.02], confidence=1.0)
+        with self.assertRaises(ValueError):
+            conditional_value_at_risk([0.01, 0.02], confidence=0.0)

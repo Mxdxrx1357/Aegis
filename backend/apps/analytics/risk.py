@@ -104,6 +104,42 @@ def calmar_ratio(returns, *, periods_per_year: int) -> float:
     return annualized / drawdown
 
 
+def value_at_risk(returns, *, confidence: float = 0.95) -> float:
+    """Historical Value at Risk for a return series.
+
+    Returns a positive loss fraction at the requested confidence level.
+    """
+    if not np.isfinite(confidence) or confidence <= 0 or confidence >= 1:
+        raise ValueError("confidence must be between 0 and 1.")
+    returns = as_float_array(returns, name="returns", min_size=1)
+    return float(-np.quantile(returns, 1.0 - confidence))
+
+
+def conditional_value_at_risk(returns, *, confidence: float = 0.95) -> float:
+    """Average loss in the tail beyond Value at Risk."""
+    if not np.isfinite(confidence) or confidence <= 0 or confidence >= 1:
+        raise ValueError("confidence must be between 0 and 1.")
+    returns = as_float_array(returns, name="returns", min_size=1)
+    var = value_at_risk(returns, confidence=confidence)
+    tail = returns[returns <= -var]
+    if tail.size == 0:
+        return var
+    return float(-np.mean(tail))
+
+
+def stress_equity(equity, *, shock: float) -> np.ndarray:
+    """Apply a one-off shock to an equity series.
+
+    A shock of -0.20 reduces every equity value by 20 percent.
+    """
+    if not np.isfinite(shock):
+        raise ValueError("shock must be finite.")
+    equity = as_float_array(equity, name="equity", min_size=1)
+    if np.any(equity <= 0):
+        raise ValueError("equity values must be greater than zero.")
+    return equity * (1.0 + shock)
+
+
 def _excess_returns(
     returns: np.ndarray, risk_free_rate: float, periods_per_year: int
 ) -> np.ndarray:
