@@ -266,6 +266,7 @@ class WorkspaceNotificationSettingsView(APIView):
         allowed = {
             "email_enabled",
             "webhook_url",
+            "telegram_chat_id",
             "quiet_hours_start",
             "quiet_hours_end",
             "email_min_severity",

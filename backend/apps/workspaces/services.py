@@ -229,6 +229,8 @@ def _webhook_format(delivery: AlertDelivery) -> str:
         return "slack"
     if host.endswith("discord.com") or host.endswith("discordapp.com"):
         return "discord"
+    if host == "api.telegram.org":
+        return "telegram"
     return "generic"
 
 
@@ -252,7 +254,7 @@ def _deliver_webhook(delivery: AlertDelivery) -> None:
         "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
     }
     format_name = _webhook_format(delivery)
-    if format_name in ("slack", "discord"):
+    if format_name in ("slack", "discord", "telegram"):
         text = (
             f"[Aegis] {delivery.event.upper()}: {alert.summary}\n"
             f"Workspace: {alert.workspace.name}\n"
@@ -260,7 +262,16 @@ def _deliver_webhook(delivery: AlertDelivery) -> None:
             f"Detail: {alert.detail or 'None'}\n"
             f"Operations: {settings.FRONTEND_URL}/operations"
         )
-        body = {"text": text} if format_name == "slack" else {"content": text}
+        if format_name == "slack":
+            body = {"text": text}
+        elif format_name == "discord":
+            body = {"content": text}
+        else:
+            try:
+                chat_id = delivery.alert.workspace.notification_settings.telegram_chat_id
+            except Exception:  # noqa: BLE001
+                chat_id = ""
+            body = {"chat_id": chat_id, "text": text}
     else:
         body = payload
     request = urllib.request.Request(
@@ -509,6 +520,7 @@ def update_notification_settings(
     workspace: Workspace,
     email_enabled=None,
     webhook_url=None,
+    telegram_chat_id=_UNSET,
     quiet_hours_start=_UNSET,
     quiet_hours_end=_UNSET,
     email_min_severity=_UNSET,
@@ -530,6 +542,8 @@ def update_notification_settings(
         if len(url) > 500:
             raise ValidationError({"webhook_url": "Webhook URL is too long."})
         changes["webhook_url"] = url
+    if telegram_chat_id is not _UNSET:
+        changes["telegram_chat_id"] = str(telegram_chat_id or "").strip()
     if quiet_hours_start is not _UNSET:
         changes["quiet_hours_start"] = _coerce_time(quiet_hours_start)
     if quiet_hours_end is not _UNSET:
@@ -556,7 +570,7 @@ def update_notification_settings(
         changes["escalation_minutes"] = minutes
     if webhook_format is not _UNSET:
         format_value = str(webhook_format or "").strip().lower()
-        if format_value not in ("auto", "generic", "slack", "discord"):
+        if format_value not in ("auto", "generic", "slack", "discord", "telegram"):
             raise ValidationError({"webhook_format": "Webhook format must be auto, generic, slack or discord."})
         changes["webhook_format"] = format_value
     if not changes:

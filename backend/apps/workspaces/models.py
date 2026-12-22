@@ -339,6 +339,7 @@ class WorkspaceNotificationSettings(models.Model):
     )
     email_enabled = models.BooleanField(default=True)
     webhook_url = models.CharField(max_length=500, blank=True)
+    telegram_chat_id = models.CharField(max_length=120, blank=True)
     quiet_hours_start = models.TimeField(null=True, blank=True)
     quiet_hours_end = models.TimeField(null=True, blank=True)
     email_min_severity = models.CharField(
@@ -350,7 +351,13 @@ class WorkspaceNotificationSettings(models.Model):
     escalation_minutes = models.PositiveSmallIntegerField(default=15)
     webhook_format = models.CharField(
         max_length=10,
-        choices=[("auto", "Auto"), ("generic", "Generic"), ("slack", "Slack"), ("discord", "Discord")],
+        choices=[
+            ("auto", "Auto"),
+            ("generic", "Generic"),
+            ("slack", "Slack"),
+            ("discord", "Discord"),
+            ("telegram", "Telegram"),
+        ],
         default="auto",
     )
     updated_by = models.ForeignKey(

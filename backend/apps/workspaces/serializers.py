@@ -117,6 +117,7 @@ class NotificationSettingsSerializer(serializers.ModelSerializer):
         fields = [
             "email_enabled",
             "webhook_url",
+            "telegram_chat_id",
             "quiet_hours_start",
             "quiet_hours_end",
             "email_min_severity",
@@ -147,7 +148,10 @@ class NotificationSettingsUpdateSerializer(serializers.Serializer):
         required=False, min_value=0, max_value=1440
     )
     webhook_format = serializers.ChoiceField(
-        choices=["auto", "generic", "slack", "discord"], required=False
+        choices=["auto", "generic", "slack", "discord", "telegram"], required=False
+    )
+    telegram_chat_id = serializers.CharField(
+        max_length=120, required=False, allow_blank=True
     )
 
     def validate(self, attrs):
