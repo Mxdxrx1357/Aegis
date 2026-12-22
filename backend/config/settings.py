@@ -169,8 +169,8 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 50,
     # Rates for views that set throttle_classes. Used by the auth endpoints.
     "DEFAULT_THROTTLE_RATES": {
-        "auth_login_ip": "10/min",
-        "auth_login_email": "5/min",
+        "auth_login_ip": os.environ.get("AUTH_LOGIN_IP_RATE", "10/min"),
+        "auth_login_email": os.environ.get("AUTH_LOGIN_EMAIL_RATE", "5/min"),
         "auth_signup": "10/hour",
         "auth_password_reset": "5/hour",
         "candle_read": "60/min",

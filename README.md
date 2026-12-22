@@ -161,9 +161,12 @@ process. Aegis separates them:
   - `/paper` — accounts, equity history chart, risk limits, kill switch,
     account safety pause, orders, fills, strategy links, workspace portfolio
     limits and exposures, and per-link performance with backtest comparison
-  - `/operations` — alert settings, test send, alert deliveries, runner
-    health, market data quality, workspace alerts and recent audit events
+  - `/operations` — account security (2FA setup and disable), alert settings,
+    test send, alert deliveries, runner health, market data quality, service
+    health, alert actions, market data incidents, API tokens, scheduled
+    reports, workspace alerts and recent audit events
   - `/reset-password` — request a reset link and set a new password
+  - `/verify-email` — verify an email address from a link
 - The Next.js server proxies `/api/v1/*` to Django, so the session cookie works
   without CORS.
 
@@ -359,6 +362,23 @@ development only.
 | `PAPER_DATA_QUALITY_BLOCK_ENABLED` | `true` | Block paper fills when recent candle quality is bad. |
 | `PAPER_QUALITY_RECENT_BARS` | `48` | Newest bars checked before a paper fill. |
 | `PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD` | `3` | Runner failures before a link auto-pauses. |
+| `MARKET_DATA_FALLBACK_ENABLED` | `true` | Use Kraken when the Binance adapter fails. |
+| `MARKET_DATA_REPAIR_ENABLED` | `true` | Repair gaps and bad candles on schedule. |
+| `MARKET_DATA_CROSS_CHECK_ENABLED` | `true` | Compare Binance and Kraken closes on schedule. |
+| `MARKET_DATA_CROSS_CHECK_TOLERANCE` | `0.02` | Relative close difference that opens a quality incident. |
+| `KRAKEN_API_BASE_URL` | `https://api.kraken.com` | Kraken public API base URL. |
+| `SERVICE_HEARTBEAT_STALE_SECONDS` | `600` | Heartbeat age before a service is stale. |
+| `SERVICE_QUEUE_BACKLOG_MINUTES` | `30` | Age before queue work counts as backlog. |
+| `HOSTNAME_FOR_HEARTBEATS` | empty | Host label stored with service heartbeats. |
+| `PAPER_DRIFT_MAX_RETURN_GAP` | `0.10` | Return gap that records backtest drift. |
+| `PAPER_DRIFT_MAX_DRAWDOWN_GAP` | `0.10` | Drawdown gap that records backtest drift. |
+| `PAPER_DRIFT_MIN_TRADES` | `5` | Minimum paper trades before drift checks run. |
+| `PAPER_DRIFT_AUTO_PAUSE_ENABLED` | `false` | Auto-pause links when drift is detected. |
+| `REPORTING_MAX_ROWS` | `10000` | Maximum rows in one CSV report. |
+| `REQUIRE_EMAIL_VERIFICATION` | `false` | Require a verified email before login. |
+| `EMAIL_VERIFICATION_TTL_HOURS` | `24` | Verification link lifetime in hours. |
+| `TWO_FACTOR_ISSUER` | `Aegis` | Issuer name in the authenticator URI. |
+| `TWO_FACTOR_CHALLENGE_TTL_SECONDS` | `300` | Lifetime of a 2FA login challenge. |
 | `AEGIS_API_URL` | `http://127.0.0.1:8000` | Backend address for the Next.js proxy. |
 | `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
 
@@ -429,8 +449,13 @@ The tests cover signup, workspace and strategy creation, the paper page with
 its kill switch, equity chart, order form, portfolio limits, link performance
 and account pause, and viewing a completed backtest. They also cover
 operations alert settings, test send, deliveries, runner health and market
-data quality. Set `AEGIS_FAST_PASSWORD_HASHER=1` on the backend to use the fast
-MD5 hasher for test accounts. See ADR 0026, ADR 0038 and ADR 0039.
+data quality, account security and 2FA, service health, alert actions, API
+tokens, scheduled reports, paper account controls, and sweep, walk-forward
+and portfolio backtests. Set `AEGIS_FAST_PASSWORD_HASHER=1` on the backend to
+use the fast MD5 hasher for test accounts, set `CELERY_BROKER_URL=memory://` so
+queued studies do not need Redis, and set `AUTH_LOGIN_EMAIL_RATE=100/min` so
+repeated demo logins do not hit the login rate limit. See ADR 0026, ADR 0038
+and ADR 0039.
 
 Focused tests for the newer features:
 
@@ -481,22 +506,43 @@ rate limited per IP. Candle reads are rate limited per user.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/api/v1/auth/signup/` | Create an account and start a session |
-| POST | `/api/v1/auth/login/` | Start a session with email and password |
+| POST | `/api/v1/auth/login/` | Start a session. Returns a 2FA challenge when 2FA is enabled |
 | POST | `/api/v1/auth/logout/` | End the session |
 | GET | `/api/v1/auth/me/` | Current user |
 | POST | `/api/v1/auth/password-reset/` | Email a password reset link |
 | POST | `/api/v1/auth/password-reset/confirm/` | Set a new password from a reset link |
+| POST | `/api/v1/auth/verify-email/` | Verify an email address from the emailed token |
+| POST | `/api/v1/auth/verify-email/resend/` | Send a new verification email |
+| POST | `/api/v1/auth/2fa/login/` | Complete a 2FA login with a code or recovery code (`challenge`, `code`) |
+| POST | `/api/v1/auth/2fa/setup/` | Start 2FA setup and return `secret` and `otpauth_uri` |
+| POST | `/api/v1/auth/2fa/enable/` | Confirm a code and return recovery codes |
+| POST | `/api/v1/auth/2fa/disable/` | Disable 2FA after checking `password` |
 | GET | `/api/v1/workspaces/` | Workspaces of the current user |
 | POST | `/api/v1/workspaces/` | Create a workspace (caller becomes owner) |
 | GET | `/api/v1/workspaces/{workspace_id}/audit/` | Workspace audit events. Query: `action`, `limit` |
 | GET | `/api/v1/workspaces/{workspace_id}/alerts/` | Workspace alerts. Query: `status` (`open`, `resolved`, `all`) |
 | POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/resolve/` | Resolve one alert |
+| POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/acknowledge/` | Acknowledge one alert and stop escalation |
+| POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/snooze/` | Snooze one alert (`snoozed_until`) |
+| POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/assign/` | Assign an alert (`assigned_to`) or clear it |
+| GET | `/api/v1/workspaces/{workspace_id}/system-health/` | Service heartbeats and queue backlog health |
+| GET | `/api/v1/workspaces/{workspace_id}/api-tokens/` | List read-only workspace API tokens |
+| POST | `/api/v1/workspaces/{workspace_id}/api-tokens/` | Create a read-only API token. The raw token shows once |
+| POST | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/` | Revoke an API token |
+| GET | `/api/v1/workspaces/{workspace_id}/reports/` | List scheduled CSV reports |
+| POST | `/api/v1/workspaces/{workspace_id}/reports/` | Create a daily or weekly CSV report |
+| GET | `/api/v1/workspaces/{workspace_id}/reports/{report_id}/` | One scheduled report |
+| PATCH | `/api/v1/workspaces/{workspace_id}/reports/{report_id}/` | Change a scheduled report |
+| DELETE | `/api/v1/workspaces/{workspace_id}/reports/{report_id}/` | Delete a scheduled report |
+| POST | `/api/v1/workspaces/{workspace_id}/reports/{report_id}/run/` | Send a scheduled report now |
+| GET | `/api/v1/workspaces/{workspace_id}/reports/export/{section}/` | Export CSV: `performance`, `trades` or `alerts` |
 | GET | `/api/v1/workspaces/{workspace_id}/notifications/` | Read alert delivery settings |
-| PATCH | `/api/v1/workspaces/{workspace_id}/notifications/` | Set alert channels, quiet hours and severity routing |
+| PATCH | `/api/v1/workspaces/{workspace_id}/notifications/` | Set channels, quiet hours, severity routing, escalation minutes and webhook format |
 | GET | `/api/v1/workspaces/{workspace_id}/notifications/deliveries/` | Alert delivery view. Query: `status` (`attention`, `all`, delivery statuses) |
 | POST | `/api/v1/workspaces/{workspace_id}/notifications/test/` | Send a test alert through enabled channels |
 | GET | `/api/v1/instruments/` | List instruments. Filters: `market`, `exchange`, `search` |
 | GET | `/api/v1/instruments/quality/` | Quality status per market and instrument |
+| GET | `/api/v1/instruments/quality/incidents/` | Market quality incidents. Query: `status` (`open`, `resolved`, `all`) |
 | GET | `/api/v1/instruments/{id}/` | One instrument |
 | GET | `/api/v1/instruments/{id}/candles/` | Candles. Query: `timeframe` (required), `start`, `end`, `limit` |
 | GET | `/api/v1/instruments/{id}/quality/` | Candle quality summary. Query: `timeframe` (required) |
@@ -510,14 +556,26 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/run/` | Run a version in the sandbox |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/` | List backtest runs |
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/` | Queue a backtest and return a pending run |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/sweeps/` | List parameter sweep and walk-forward batches |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/sweeps/` | Queue a parameter sweep (`parameter_grid`) or walk-forward (`kind`, `train_bars`, `test_bars`) |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/sweeps/{batch_id}/` | One batch with runs and ranking |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/portfolio/` | List portfolio backtests |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/portfolio/` | Queue a multi-leg portfolio backtest |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/portfolio/{portfolio_id}/` | One portfolio backtest with legs and combined equity |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/` | One run with metrics, equity curve and trades |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/trades.csv/` | Download trades as CSV |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts |
-| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account. Optional `slippage_bps` |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account. Optional `slippage_bps`, `spread_bps`, `fill_delay_seconds`, `volume_limit_pct` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One account with positions |
 | PATCH | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | Set or clear risk limits |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/control/` | Read account pause state |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/control/` | Set the account kill switch or clear a safety pause |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/reset/` | Clear trades and restore starting cash |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/clone/` | Clone account settings into a new empty account |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/archive/` | Archive or restore an account (`archived`) |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/cash-adjustment/` | Add or remove cash (`amount`, `reason`) |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/bulk-control/` | Pause or resume many accounts or links (`action`, `scope`) |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/incidents/` | Paper incident timeline. Query: `account_id`, `link_id` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/` | Daily equity snapshots, oldest first |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/control/` | Read the kill switch |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links |

@@ -1,7 +1,50 @@
+import crypto from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 const DEMO_EMAIL = "demo@aegis.test";
 const DEMO_PASSWORD = "Vault-9-River-2026!";
+
+function base32Decode(secret: string): Buffer {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const normalized = secret.trim().toUpperCase().replace(/=+$/, "");
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const char of normalized) {
+    const index = alphabet.indexOf(char);
+    if (index === -1) continue;
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function totpCode(secret: string): string {
+  const counter = Math.floor(Date.now() / 1000 / 30);
+  const counterBuffer = Buffer.alloc(8);
+  counterBuffer.writeBigUInt64BE(BigInt(counter));
+  const digest = crypto
+    .createHmac("sha1", base32Decode(secret))
+    .update(counterBuffer)
+    .digest();
+  const offset = digest[digest.length - 1] & 0x0f;
+  const code =
+    ((digest[offset] & 0x7f) << 24) |
+    (digest[offset + 1] << 16) |
+    (digest[offset + 2] << 8) |
+    digest[offset + 3];
+  return String(code % 1000000).padStart(6, "0");
+}
+
+function localDateTimeInput(ms: number): string {
+  const date = new Date(ms);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 test.describe.configure({ mode: "serial" });
 
@@ -74,7 +117,10 @@ test("paper order, kill switch and equity history on the paper page", async ({ p
   // Place a small order on the demo account and see it in the orders table.
   await page.locator("#order-quantity").fill("0.001");
   await page.getByRole("button", { name: "Place order" }).click();
-  await expect(page.locator("table").last().getByText("filled").first()).toBeVisible({
+  const ordersSection = page.locator("section.card", {
+    has: page.getByRole("heading", { name: "Orders" }),
+  });
+  await expect(ordersSection.getByText("filled").first()).toBeVisible({
     timeout: 10000,
   });
 });
@@ -83,7 +129,9 @@ test("viewing a completed backtest and its analysis metrics", async ({ page }) =
   await signInDemo(page);
   await page.goto("/backtests");
 
-  const runItem = page.getByRole("button", { name: /Momentum v\d+ on BTCUSDT/ }).first();
+  const runItem = page
+    .getByRole("button", { name: /Momentum v\d+ on BTCUSDT.*completed/ })
+    .first();
   await expect(runItem).toBeVisible({ timeout: 10000 });
   await runItem.click();
 
@@ -163,4 +211,171 @@ test("paper portfolio limits, exposures, link performance and account pause", as
   await expect(page.getByRole("button", { name: "Pause account" })).toBeVisible({
     timeout: 10000,
   });
+});
+
+test("account security: enable 2FA, sign in with a code and disable 2FA", async ({
+  page,
+}) => {
+  const { email, password } = await signUpNewUser(page);
+  await page.goto("/operations");
+  await expect(page.getByRole("heading", { name: "Account security" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Start 2FA setup" }).click();
+  const secret = (await page.getByTestId("totp-secret").textContent())?.trim() ?? "";
+  expect(secret.length).toBeGreaterThan(0);
+  await expect(page.getByTestId("totp-uri")).toContainText("otpauth://totp/");
+
+  await page.getByLabel("Authentication code").fill(totpCode(secret));
+  await page.getByRole("button", { name: "Confirm and enable 2FA" }).click();
+  await expect(
+    page.getByText("Two-factor login is enabled. Save your recovery codes now."),
+  ).toBeVisible({ timeout: 10000 });
+  const recoveryCodes = page.getByTestId("recovery-codes").locator("code");
+  await expect(recoveryCodes).toHaveCount(8);
+  const recoveryCode = (await recoveryCodes.first().textContent())?.trim() ?? "";
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Two-factor login" })).toBeVisible();
+  await page.getByLabel("Authentication code").fill(recoveryCode);
+  await page.getByRole("button", { name: "Verify and sign in" }).click();
+  await expect(page.getByText(email)).toBeVisible({ timeout: 20000 });
+
+  await page.goto("/operations");
+  await expect(page.getByRole("heading", { name: "Account security" })).toBeVisible();
+  await page.getByLabel("Current password").fill(password);
+  await page.getByRole("button", { name: "Disable 2FA" }).click();
+  await expect(page.getByText("Two-factor login is disabled.")).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(page.getByRole("button", { name: "Start 2FA setup" })).toBeVisible();
+});
+
+test("operations service health, alert actions, incidents, tokens and reports", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await signInDemo(page);
+  await page.goto("/operations");
+
+  await expect(page.getByRole("heading", { name: "Service health" })).toBeVisible();
+  await expect(page.getByText("Overall status:")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole("heading", { name: "Alert actions" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Market data incidents" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "API tokens" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Scheduled reports" })).toBeVisible();
+
+  const tokenName = `E2E Token ${Date.now()}`;
+  await page.getByLabel("Token name").fill(tokenName);
+  await page.getByRole("button", { name: "Create token" }).click();
+  await expect(page.getByText(/Copy this token now/)).toBeVisible({ timeout: 10000 });
+  const tokenRow = page.locator("tr", { hasText: tokenName });
+  await expect(tokenRow.getByText("Active")).toBeVisible();
+  await tokenRow.getByRole("button", { name: "Revoke" }).click();
+  await expect(tokenRow.getByText("Revoked")).toBeVisible({ timeout: 10000 });
+
+  const reportName = `E2E Report ${Date.now()}`;
+  await page.getByLabel("Report name").fill(reportName);
+  await page.getByLabel("Report frequency").selectOption("daily");
+  await page.getByLabel("Report recipients (comma separated)").fill(DEMO_EMAIL);
+  await page.getByRole("button", { name: "Add scheduled report" }).click();
+  await expect(page.getByText("Scheduled report saved.")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator("tr", { hasText: reportName })).toBeVisible();
+});
+
+test("paper account controls: execution, cash, clone, archive, reset and bulk", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await signInDemo(page);
+  await page.goto("/paper");
+  await page.getByRole("button", { name: /Paper Desk/ }).click();
+
+  await expect(page.getByRole("heading", { name: "Account controls" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Backtest drift" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Incident timeline" })).toBeVisible();
+
+  await page.getByLabel("Spread (bps)").fill("2");
+  await page.getByLabel("Fill delay (seconds)").fill("0");
+  await page.getByLabel("Volume limit (% of candle)").fill("100");
+  await page.getByRole("button", { name: "Save execution settings" }).click();
+  await expect(page.getByText("Execution settings saved.")).toBeVisible({ timeout: 10000 });
+
+  await page.getByLabel("Cash amount").fill("50");
+  await page.getByLabel("Cash reason").fill("E2E top up");
+  await page.getByRole("button", { name: "Adjust cash" }).click();
+  await expect(page.getByText("Cash adjusted.")).toBeVisible({ timeout: 10000 });
+
+  const cloneName = `E2E Clone ${Date.now()}`;
+  await page.getByLabel("Clone account name (optional)").fill(cloneName);
+  await page.getByRole("button", { name: "Clone account" }).click();
+  await expect(page.getByText("Account cloned.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole("button", { name: new RegExp(cloneName) })).toBeVisible();
+
+  await page.getByRole("button", { name: "Archive account" }).click();
+  await expect(page.getByText("Account archived.")).toBeVisible({ timeout: 10000 });
+  await page.getByRole("button", { name: "Restore account" }).click();
+  await expect(page.getByText("Account restored.")).toBeVisible({ timeout: 10000 });
+  await page.getByRole("button", { name: "Reset account" }).click();
+  await expect(page.getByText("Account reset.")).toBeVisible({ timeout: 10000 });
+
+  await page.getByRole("button", { name: "Pause all accounts and links" }).click();
+  await expect(page.getByText("All accounts and links paused.")).toBeVisible({ timeout: 10000 });
+  await page.getByRole("button", { name: "Resume all accounts and links" }).click();
+  await expect(page.getByText("All accounts and links resumed.")).toBeVisible({ timeout: 10000 });
+});
+
+test("parameter sweep, walk-forward and portfolio backtests", async ({ page }) => {
+  test.setTimeout(60000);
+  await signInDemo(page);
+  await page.goto("/backtests");
+
+  await expect(page.getByRole("heading", { name: "Sweeps and walk-forward" })).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(page.getByRole("heading", { name: "Portfolio backtest" })).toBeVisible();
+
+  // Use the seeded completed run's IDs and dates so candles always exist.
+  const workspaces = await (await page.request.get("/api/v1/workspaces/")).json();
+  const runs = await (
+    await page.request.get(`/api/v1/workspaces/${workspaces[0].id}/backtests/`)
+  ).json();
+  const seedRun = runs.find((item: { status: string }) => item.status === "completed");
+  expect(seedRun).toBeTruthy();
+  await page.locator("#bt-strategy").selectOption(seedRun.strategy_id);
+  await page.locator("#bt-version").selectOption(seedRun.version_id);
+  await page.locator("#bt-instrument").selectOption(seedRun.instrument_id);
+  await page.locator("#bt-timeframe").selectOption(seedRun.timeframe);
+  await page.locator("#bt-start").fill(localDateTimeInput(Date.parse(seedRun.start)));
+  await page.locator("#bt-end").fill(localDateTimeInput(Date.parse(seedRun.end)));
+  await page.locator("#parameter-grid").fill('{"fast": [5, 10]}');
+  await page.locator("#train-bars").fill("10");
+  await page.locator("#test-bars").fill("10");
+
+  await page.getByRole("button", { name: "Run parameter sweep" }).click();
+  await expect(page.getByText("Parameter sweep queued.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole("cell", { name: "sweep" }).last()).toBeVisible();
+
+  await page.getByRole("button", { name: "Run walk-forward" }).click();
+  await expect(page.getByText("Walk-forward study queued.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole("cell", { name: "walkforward" }).last()).toBeVisible();
+
+  const versionId = seedRun.version_id;
+  const instrumentId = seedRun.instrument_id;
+  const now = Date.now();
+  const portfolioName = `E2E Portfolio ${now}`;
+  await page.getByLabel("Portfolio name").fill(portfolioName);
+  await page
+    .getByLabel("Portfolio legs (JSON array)")
+    .fill(
+      JSON.stringify([
+        { version_id: versionId, instrument_id: instrumentId, weight: "1" },
+        { version_id: versionId, instrument_id: instrumentId, weight: "1" },
+      ]),
+    );
+  await page.getByRole("button", { name: "Run portfolio backtest" }).click();
+  await expect(page.getByText("Portfolio backtest queued.")).toBeVisible({ timeout: 10000 });
+  await expect(page.locator("tr", { hasText: portfolioName })).toBeVisible();
 });

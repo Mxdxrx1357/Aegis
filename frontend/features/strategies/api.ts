@@ -54,6 +54,13 @@ export function enableTwoFactor(code: string): Promise<{ recovery_codes: string[
   });
 }
 
+export function disableTwoFactor(password: string): Promise<{ two_factor_enabled: boolean }> {
+  return apiFetch<{ two_factor_enabled: boolean }>("/auth/2fa/disable/", {
+    method: "POST",
+    body: JSON.stringify({ password }),
+  });
+}
+
 export function signup(
   email: string,
   password: string,

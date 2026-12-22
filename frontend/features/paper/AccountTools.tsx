@@ -118,6 +118,38 @@ export default function AccountTools({ workspaceId, account, links, onChanged }:
     setMessage("Account cloned.");
   }
 
+  async function handleArchive() {
+    if (!accountId || !account) return;
+    const archived = !account.archived_at;
+    await run("archive", () =>
+      apiFetch(`/workspaces/${workspaceId}/paper/accounts/${accountId}/archive/`, {
+        method: "POST",
+        body: JSON.stringify({ archived }),
+      }),
+    );
+    setMessage(archived ? "Account archived." : "Account restored.");
+  }
+
+  async function handleReset() {
+    if (!accountId) return;
+    await run("reset", () =>
+      apiFetch(`/workspaces/${workspaceId}/paper/accounts/${accountId}/reset/`, {
+        method: "POST",
+      }),
+    );
+    setMessage("Account reset.");
+  }
+
+  async function handleBulk(action: "pause" | "resume") {
+    await run(`bulk-${action}`, () =>
+      apiFetch(`/workspaces/${workspaceId}/paper/bulk-control/`, {
+        method: "POST",
+        body: JSON.stringify({ action, scope: "all" }),
+      }),
+    );
+    setMessage(action === "pause" ? "All accounts and links paused." : "All accounts and links resumed.");
+  }
+
   return (
     <>
       {error ? <p className="error" role="alert">{error}</p> : null}
@@ -172,14 +204,7 @@ export default function AccountTools({ workspaceId, account, links, onChanged }:
                 type="button"
                 className="secondary"
                 disabled={busy === "archive"}
-                onClick={() =>
-                  void run("archive", () =>
-                    apiFetch(`/workspaces/${workspaceId}/paper/accounts/${accountId}/archive/`, {
-                      method: "POST",
-                      body: JSON.stringify({ archived: !account.archived_at }),
-                    }),
-                  )
-                }
+                onClick={() => void handleArchive()}
               >
                 {account.archived_at ? "Restore account" : "Archive account"}
               </button>{" "}
@@ -187,13 +212,7 @@ export default function AccountTools({ workspaceId, account, links, onChanged }:
                 type="button"
                 className="secondary"
                 disabled={busy === "reset"}
-                onClick={() =>
-                  void run("reset", () =>
-                    apiFetch(`/workspaces/${workspaceId}/paper/accounts/${accountId}/reset/`, {
-                      method: "POST",
-                    }),
-                  )
-                }
+                onClick={() => void handleReset()}
               >
                 Reset account
               </button>
@@ -207,14 +226,7 @@ export default function AccountTools({ workspaceId, account, links, onChanged }:
             type="button"
             className="secondary"
             disabled={busy === "bulk-pause"}
-            onClick={() =>
-              void run("bulk-pause", () =>
-                apiFetch(`/workspaces/${workspaceId}/paper/bulk-control/`, {
-                  method: "POST",
-                  body: JSON.stringify({ action: "pause", scope: "all" }),
-                }),
-              )
-            }
+            onClick={() => void handleBulk("pause")}
           >
             Pause all accounts and links
           </button>{" "}
@@ -222,14 +234,7 @@ export default function AccountTools({ workspaceId, account, links, onChanged }:
             type="button"
             className="secondary"
             disabled={busy === "bulk-resume"}
-            onClick={() =>
-              void run("bulk-resume", () =>
-                apiFetch(`/workspaces/${workspaceId}/paper/bulk-control/`, {
-                  method: "POST",
-                  body: JSON.stringify({ action: "resume", scope: "all" }),
-                }),
-              )
-            }
+            onClick={() => void handleBulk("resume")}
           >
             Resume all accounts and links
           </button>

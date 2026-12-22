@@ -53,6 +53,20 @@ Edit `.env` and set at least:
   active stream list changes.
 - `AEGIS_FRONTEND_PORT` if the dashboard must listen on a different host port.
   The default is 3000.
+- Account security: `REQUIRE_EMAIL_VERIFICATION` (default `false`),
+  `EMAIL_VERIFICATION_TTL_HOURS` (default `24`), `TWO_FACTOR_ISSUER`
+  (default `Aegis`) and `TWO_FACTOR_CHALLENGE_TTL_SECONDS` (default `300`).
+- Market data fallback, repair and cross-check: `MARKET_DATA_FALLBACK_ENABLED`,
+  `MARKET_DATA_REPAIR_ENABLED`, `MARKET_DATA_CROSS_CHECK_ENABLED`,
+  `MARKET_DATA_CROSS_CHECK_TOLERANCE` (default `0.02`) and
+  `KRAKEN_API_BASE_URL` (default `https://api.kraken.com`).
+- Service health, drift and reports: `SERVICE_HEARTBEAT_STALE_SECONDS`,
+  `SERVICE_QUEUE_BACKLOG_MINUTES`, `HOSTNAME_FOR_HEARTBEATS`,
+  `PAPER_DRIFT_MAX_RETURN_GAP`, `PAPER_DRIFT_MAX_DRAWDOWN_GAP`,
+  `PAPER_DRIFT_MIN_TRADES`, `PAPER_DRIFT_AUTO_PAUSE_ENABLED` and
+  `REPORTING_MAX_ROWS`.
+
+All of these keys are listed with defaults in `.env.production.example`.
 
 `POSTGRES_HOST`, `POSTGRES_PORT`, `CELERY_BROKER_URL` and `AEGIS_API_URL` are
 set by `docker-compose.prod.yml` to internal service names. Never commit
@@ -156,6 +170,11 @@ Celery Beat schedules:
 - Safety pause evaluation every minute for daily loss and bad market data.
 - Due alert delivery retries and quiet-hour deferred deliveries every minute.
 - Daily equity snapshots.
+- Paper drift evaluation every 15 minutes.
+- Market data quality repair every 30 minutes and Kraken cross-check hourly.
+- Celery heartbeat recording and service health checks every minute.
+- Unacknowledged alert escalation every minute.
+- Scheduled CSV report delivery every 15 minutes.
 
 The `realtime` service runs `python manage.py run_realtime_paper_stream`. It
 subscribes to Binance kline streams for active paper links, stores closed
@@ -177,7 +196,82 @@ log request bodies, passwords or secret settings.
 
 Watch the `/healthz/` endpoint from your monitor. Watch the Operations page
 (`/operations`) for open alerts and recent audit events. Open alerts cover
-strategy link failures, risk limit blocks and rejected limit orders.
+strategy link failures, risk limit blocks, rejected limit orders, data quality
+incidents, safety pauses, service health and backtest drift.
+
+### Service health and alert workflow
+
+The Operations page shows the **Service health** card with the Celery worker
+and real-time stream heartbeats plus queue backlog. Beat records the Celery
+heartbeat every minute; the real-time stream records its own heartbeat. A
+stale heartbeat or old queue work opens a `service_health` alert per workspace.
+Use `SERVICE_HEARTBEAT_STALE_SECONDS` and `SERVICE_QUEUE_BACKLOG_MINUTES` to
+change the limits.
+
+Open alerts support acknowledge, snooze and assignment from the **Alert
+actions** panel or these endpoints under
+`/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/`: `acknowledge/`,
+`snooze/` and `assign/`. Each alert can name one owner. Unacknowledged alerts
+escalate after the workspace `escalation_minutes` setting (default 15) and post
+an `escalated` delivery. Set `webhook_format` to `auto`, `generic`, `slack` or
+`discord` on the notification settings. Slack webhooks receive `text`;
+Discord webhooks receive `content`.
+
+### API tokens
+
+Create read-only workspace API tokens on `/operations` or with
+`POST /api/v1/workspaces/{workspace_id}/api-tokens/`. The raw token appears
+once. Send it as `Authorization: Bearer <token>`. Tokens can read one
+workspace and cannot change data; unsafe methods return 403 and paths outside
+the token workspace return 404. Revoke a token with
+`POST .../api-tokens/{token_id}/revoke/`.
+
+### Data quality incidents and second provider
+
+`GET /api/v1/instruments/quality/incidents/` lists market quality incidents.
+The Operations page shows open incidents in **Market data incidents**. The
+scheduled repair task fixes gaps and bad bars. The cross-check task compares
+Binance and Kraken closes and opens an incident when the difference exceeds
+`MARKET_DATA_CROSS_CHECK_TOLERANCE`. Set `MARKET_DATA_REPAIR_ENABLED` or
+`MARKET_DATA_CROSS_CHECK_ENABLED` to `false` to turn those tasks off, and
+`MARKET_DATA_FALLBACK_ENABLED=false` to stop using Kraken as fallback.
+
+### Scheduled CSV reports
+
+The **Scheduled reports** panel creates daily or weekly CSV reports with
+sections for performance, trades and alerts. Reports email CSV attachments to
+their recipients. Use `POST .../reports/{report_id}/run/` to send one now, or
+download `GET .../reports/export/{section}/` with `section` set to
+`performance`, `trades` or `alerts`. `REPORTING_MAX_ROWS` limits each export.
+
+### Sweep, walk-forward and portfolio backtests
+
+The `/backtests` page can queue parameter sweeps, walk-forward studies and
+multi-leg portfolio backtests. The API paths are `POST .../backtests/sweeps/`
+(with `kind=walkforward`, `train_bars` and `test_bars` for walk-forward) and
+`POST .../backtests/portfolio/`. Batches and portfolios run on the Celery
+worker and need the sandbox runner service.
+
+### Paper account controls
+
+The `/paper` page has **Account controls** for each account: execution
+settings (`spread_bps`, `fill_delay_seconds`, `volume_limit_pct`), cash
+adjustments with a reason, clone, archive or restore, reset to starting cash,
+bulk pause or resume, and an incident timeline. The **Backtest drift** card
+shows the last drift check per strategy link. Drift alerts use kind
+`backtest_drift`; set `PAPER_DRIFT_AUTO_PAUSE_ENABLED=true` to auto-pause on
+drift. Set `PAPER_DRIFT_MAX_RETURN_GAP`, `PAPER_DRIFT_MAX_DRAWDOWN_GAP` and
+`PAPER_DRIFT_MIN_TRADES` to tune the checks.
+
+### Account security
+
+Signed-in users can open **Account security** on `/operations` to start 2FA
+setup, read the secret and authenticator URI, confirm a 6-digit code, save the
+recovery codes and disable 2FA with their password. Login returns a challenge
+when 2FA is enabled; the user then enters a code or a recovery code. Set
+`REQUIRE_EMAIL_VERIFICATION=true` to require email verification before login.
+Verification links use `FRONTEND_URL` and expire after
+`EMAIL_VERIFICATION_TTL_HOURS` hours.
 
 Alert delivery is configured per workspace on `/operations` or the
 `/api/v1/workspaces/{workspace_id}/notifications/` endpoint. Email goes to

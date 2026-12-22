@@ -73,6 +73,10 @@ jobs:
     env:
       DJANGO_DEBUG: "true"
       AEGIS_FAST_PASSWORD_HASHER: "1"
+      # In-memory broker accepts queued jobs without a Redis container.
+      CELERY_BROKER_URL: "memory://"
+      # Browser tests sign in several times with the demo account.
+      AUTH_LOGIN_EMAIL_RATE: "100/min"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

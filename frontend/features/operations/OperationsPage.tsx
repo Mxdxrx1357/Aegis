@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
+import AccountSecurity from "@/features/accounts/AccountSecurity";
 import AdvancedOperations from "./AdvancedOperations";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
@@ -280,6 +281,8 @@ export default function OperationsPage() {
               </p>
             ) : null}
           </section>
+
+          <AccountSecurity enabled={Boolean(user.two_factor_enabled)} />
 
           {workspaceId ? (
             <>
