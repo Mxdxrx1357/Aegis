@@ -100,6 +100,9 @@ def simulate(
     market: str = "crypto",
     max_participation_rate: Decimal | None = None,
     participation_rate: Decimal | None = None,
+    market_impact_bps: Decimal | None = None,
+    market_impact: Decimal | None = None,
+    partial_fills: bool = True,
 ) -> BacktestResult:
     """Run one simulation on ordered candles and validated signals."""
     bars = list(candles)
@@ -118,6 +121,10 @@ def simulate(
         max_participation_rate = participation_rate
     if max_participation_rate is not None:
         max_participation_rate = Decimal(max_participation_rate)
+    if market_impact_bps is None:
+        market_impact_bps = market_impact
+    if market_impact_bps is not None:
+        market_impact_bps = Decimal(market_impact_bps)
     if initial_capital <= 0:
         raise BacktestInputError("Initial capital must be greater than zero.")
     if not (Decimal("0") <= fee_rate < Decimal("1")):
@@ -138,13 +145,16 @@ def simulate(
     equity_curve: list[tuple[object, Decimal]] = []
     bars_in_market = 0
 
-    def execute(delta: Decimal, bar_price: Decimal, timestamp, *, fee_override=None):
+    def execute(delta: Decimal, bar_price: Decimal, timestamp, *, fee_override=None, bar_volume: Decimal = Decimal("0")):
         nonlocal cash, quantity
+        impact = Decimal("0")
+        if market_impact_bps is not None and bar_volume > 0:
+            impact = (abs(delta) / bar_volume) * (market_impact_bps / Decimal("10000"))
         if delta > 0:
-            price = bar_price * buy_multiplier
+            price = bar_price * buy_multiplier * (Decimal("1") + impact)
             side = "buy"
         else:
-            price = bar_price * sell_multiplier
+            price = bar_price * sell_multiplier * (Decimal("1") - impact)
             side = "sell"
         notional = abs(delta) * price
         fee = notional * fee_rate if fee_override is None else fee_override
@@ -182,16 +192,19 @@ def simulate(
                     size = equity_at_open / (exec_price * (Decimal("1") + fee_rate))
                     desired = size if target > 0 else -size
                 delta = desired - quantity
+                bar_volume = Decimal(getattr(bar, "volume", 0) or 0)
                 if delta != 0 and max_participation_rate is not None:
-                    bar_volume = Decimal(getattr(bar, "volume", 0) or 0)
                     if bar_volume > 0:
                         max_delta = bar_volume * max_participation_rate
-                        if delta > 0:
-                            delta = min(delta, max_delta)
-                        else:
-                            delta = max(delta, -max_delta)
+                        if abs(delta) > max_delta:
+                            if partial_fills:
+                                delta = max_delta if delta > 0 else -max_delta
+                            else:
+                                delta = Decimal("0")
+                    else:
+                        delta = Decimal("0")
                 if delta != 0:
-                    execute(delta, bar.open, bar.timestamp)
+                    execute(delta, bar.open, bar.timestamp, bar_volume=bar_volume)
                 target_position = target
 
         if quantity != 0:
@@ -216,7 +229,7 @@ def simulate(
 
     last_bar = bars[-1]
     if quantity != 0:
-        execute(-quantity, last_bar.close, last_bar.timestamp)
+        execute(-quantity, last_bar.close, last_bar.timestamp, bar_volume=Decimal(getattr(last_bar, "volume", 0) or 0))
         target_position = 0
         equity_curve[-1] = (last_bar.timestamp, cash)
 

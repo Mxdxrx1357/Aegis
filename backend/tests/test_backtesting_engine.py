@@ -216,3 +216,67 @@ class SessionAndParticipationTests(SimpleTestCase):
             participation_rate=Decimal("0.5"),
         )
         self.assertEqual(result.trades[0].quantity, Decimal("2.5"))
+
+
+class MarketImpactAndPartialFillTests(SimpleTestCase):
+    def test_market_impact_moves_execution_price(self):
+        candle_bars = [
+            Bar(
+                timestamp=utc(1),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("10"),
+            ),
+            Bar(
+                timestamp=utc(2),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("10"),
+            ),
+        ]
+        result = simulate(
+            candles=candle_bars,
+            signals=[1, 1],
+            initial_capital=Decimal("1000"),
+            fee_rate=Decimal("0"),
+            slippage_bps=Decimal("0"),
+            timeframe="1d",
+            max_participation_rate=Decimal("0.5"),
+            market_impact_bps=Decimal("100"),
+        )
+        self.assertEqual(result.trades[0].price, Decimal("100.5"))
+
+    def test_partial_fills_false_skips_oversized_order(self):
+        candle_bars = [
+            Bar(
+                timestamp=utc(1),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("5"),
+            ),
+            Bar(
+                timestamp=utc(2),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("5"),
+            ),
+        ]
+        result = simulate(
+            candles=candle_bars,
+            signals=[1, 1],
+            initial_capital=Decimal("1000"),
+            fee_rate=Decimal("0"),
+            slippage_bps=Decimal("0"),
+            timeframe="1d",
+            max_participation_rate=Decimal("0.5"),
+            partial_fills=False,
+        )
+        self.assertEqual(result.trades, [])
