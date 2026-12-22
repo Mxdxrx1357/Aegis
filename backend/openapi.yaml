@@ -1,0 +1,2200 @@
+openapi: 3.0.3
+info:
+  title: ''
+  version: 0.0.0
+paths:
+  /api/schema/:
+    get:
+      operationId: schema_retrieve
+      description: |-
+        OpenApi3 schema for this API. Format can be selected via content negotiation.
+
+        - YAML: application/vnd.oai.openapi
+        - JSON: application/vnd.oai.openapi+json
+      parameters:
+      - in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - json
+          - yaml
+      - in: query
+        name: lang
+        schema:
+          type: string
+          enum:
+          - af
+          - ar
+          - ar-dz
+          - ast
+          - az
+          - be
+          - bg
+          - bn
+          - br
+          - bs
+          - ca
+          - ckb
+          - cs
+          - cy
+          - da
+          - de
+          - dsb
+          - el
+          - en
+          - en-au
+          - en-gb
+          - eo
+          - es
+          - es-ar
+          - es-co
+          - es-mx
+          - es-ni
+          - es-ve
+          - et
+          - eu
+          - fa
+          - fi
+          - fr
+          - fy
+          - ga
+          - gd
+          - gl
+          - he
+          - hi
+          - hr
+          - hsb
+          - ht
+          - hu
+          - hy
+          - ia
+          - id
+          - ig
+          - io
+          - is
+          - it
+          - ja
+          - ka
+          - kab
+          - kk
+          - km
+          - kn
+          - ko
+          - ky
+          - lb
+          - lt
+          - lv
+          - mk
+          - ml
+          - mn
+          - mr
+          - ms
+          - my
+          - nb
+          - ne
+          - nl
+          - nn
+          - os
+          - pa
+          - pl
+          - pt
+          - pt-br
+          - ro
+          - ru
+          - sk
+          - sl
+          - sq
+          - sr
+          - sr-latn
+          - sv
+          - sw
+          - ta
+          - te
+          - tg
+          - th
+          - tk
+          - tr
+          - tt
+          - udm
+          - ug
+          - uk
+          - ur
+          - uz
+          - vi
+          - zh-hans
+          - zh-hant
+      tags:
+      - schema
+      security:
+      - cookieAuth: []
+      - {}
+      responses:
+        '200':
+          content:
+            application/vnd.oai.openapi:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/yaml:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/vnd.oai.openapi+json:
+              schema:
+                type: object
+                additionalProperties: {}
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/v1/auth/2fa/disable/:
+    post:
+      operationId: v1_auth_2fa_disable_create
+      description: Disable two-factor login after checking the password.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/2fa/enable/:
+    post:
+      operationId: v1_auth_2fa_enable_create
+      description: Confirm a TOTP code and enable two-factor login.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/2fa/login/:
+    post:
+      operationId: v1_auth_2fa_login_create
+      description: Complete a login with a TOTP code or recovery code.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/2fa/setup/:
+    post:
+      operationId: v1_auth_2fa_setup_create
+      description: Start two-factor setup and return the shared secret.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/login/:
+    post:
+      operationId: v1_auth_login_create
+      description: Start a session with email and password.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/logout/:
+    post:
+      operationId: v1_auth_logout_create
+      description: End the current session.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/me/:
+    get:
+      operationId: v1_auth_me_retrieve
+      description: Return the signed-in user.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/password-reset/:
+    post:
+      operationId: v1_auth_password_reset_create
+      description: Send a password reset link when the email belongs to an active
+        user.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/password-reset/confirm/:
+    post:
+      operationId: v1_auth_password_reset_confirm_create
+      description: Set a new password from a reset link token.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/signup/:
+    post:
+      operationId: v1_auth_signup_create
+      description: Create an account and sign the user in.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/verify-email/:
+    post:
+      operationId: v1_auth_verify_email_create
+      description: Verify an email address from the emailed token.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/verify-email/resend/:
+    post:
+      operationId: v1_auth_verify_email_resend_create
+      description: Send a new verification email to the signed-in user.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/instruments/:
+    get:
+      operationId: v1_instruments_list
+      description: 'List instruments. Shared market data: any signed-in user can read
+        it.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInstrumentList'
+          description: ''
+  /api/v1/instruments/{id}/:
+    get:
+      operationId: v1_instruments_retrieve
+      description: Return one instrument by its UUID.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Instrument'
+          description: ''
+  /api/v1/instruments/{id}/candles/:
+    get:
+      operationId: v1_instruments_candles_retrieve
+      description: |-
+        Return historical candles for one instrument.
+
+        Query parameters: ``timeframe`` (required), ``start`` and ``end`` (ISO 8601
+        with timezone offset), ``limit`` (default 500, maximum 1000). Candles are
+        returned oldest first.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/instruments/{id}/corporate-actions/:
+    get:
+      operationId: v1_instruments_corporate_actions_list
+      description: List corporate actions for one instrument, oldest ex-date first.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCorporateActionList'
+          description: ''
+  /api/v1/instruments/{id}/quality/:
+    get:
+      operationId: v1_instruments_quality_retrieve_2
+      description: Return a read-only quality summary for one instrument and timeframe.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/instruments/quality/:
+    get:
+      operationId: v1_instruments_quality_retrieve
+      description: Return quality status for every active market and instrument.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/instruments/quality/incidents/:
+    get:
+      operationId: v1_instruments_quality_incidents_retrieve
+      description: List quality incidents. Use ``?status=open|resolved|all``.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/:
+    get:
+      operationId: v1_workspaces_retrieve
+      description: |-
+        List the caller's workspaces and create a new workspace.
+
+        The list shows only workspaces where the caller has a membership. The
+        owner of a new workspace is always the caller.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_create
+      description: |-
+        List the caller's workspaces and create a new workspace.
+
+        The list shows only workspaces where the caller has a membership. The
+        owner of a new workspace is always the caller.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/alerts/:
+    get:
+      operationId: v1_workspaces_alerts_retrieve
+      description: List workspace alerts. Use ``?status=open|resolved|all``.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/alerts/{alert_id}/acknowledge/:
+    post:
+      operationId: v1_workspaces_alerts_acknowledge_create
+      description: Acknowledge one open alert so escalation stops.
+      parameters:
+      - in: path
+        name: alert_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/alerts/{alert_id}/assign/:
+    post:
+      operationId: v1_workspaces_alerts_assign_create
+      description: Assign an alert to a workspace member or clear the assignment.
+      parameters:
+      - in: path
+        name: alert_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/alerts/{alert_id}/resolve/:
+    post:
+      operationId: v1_workspaces_alerts_resolve_create
+      description: Mark one workspace alert as resolved.
+      parameters:
+      - in: path
+        name: alert_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/alerts/{alert_id}/snooze/:
+    post:
+      operationId: v1_workspaces_alerts_snooze_create
+      description: Snooze one open alert until a chosen time.
+      parameters:
+      - in: path
+        name: alert_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/api-tokens/:
+    get:
+      operationId: v1_workspaces_api_tokens_retrieve
+      description: List active and revoked workspace API tokens and create a new one.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_api_tokens_create
+      description: List active and revoked workspace API tokens and create a new one.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/:
+    post:
+      operationId: v1_workspaces_api_tokens_revoke_create
+      description: Revoke one workspace API token.
+      parameters:
+      - in: path
+        name: token_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/audit/:
+    get:
+      operationId: v1_workspaces_audit_retrieve
+      description: List recent audit events for one workspace, newest first.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/audit/export/:
+    get:
+      operationId: v1_workspaces_audit_export_retrieve
+      description: Download workspace audit events as CSV.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/backtests/:
+    get:
+      operationId: v1_workspaces_backtests_retrieve
+      description: List backtest runs in a workspace and submit a new backtest.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_backtests_create
+      description: List backtest runs in a workspace and submit a new backtest.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/backtests/{run_id}/:
+    get:
+      operationId: v1_workspaces_backtests_retrieve_2
+      description: Return one backtest run with its equity curve and trades.
+      parameters:
+      - in: path
+        name: run_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/backtests/{run_id}/trades.csv/:
+    get:
+      operationId: v1_workspaces_backtests_trades.csv_retrieve
+      description: Download the stored trades of one backtest run as CSV.
+      parameters:
+      - in: path
+        name: run_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/backtests/portfolio/:
+    get:
+      operationId: v1_workspaces_backtests_portfolio_retrieve
+      description: List portfolio backtests and submit a new multi-leg backtest.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_backtests_portfolio_create
+      description: List portfolio backtests and submit a new multi-leg backtest.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/backtests/portfolio/{portfolio_id}/:
+    get:
+      operationId: v1_workspaces_backtests_portfolio_retrieve_2
+      description: Return one portfolio backtest with legs and combined equity.
+      parameters:
+      - in: path
+        name: portfolio_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/backtests/sweeps/:
+    get:
+      operationId: v1_workspaces_backtests_sweeps_retrieve
+      description: List batch studies and create a parameter sweep or walk-forward
+        study.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_backtests_sweeps_create
+      description: List batch studies and create a parameter sweep or walk-forward
+        study.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/backtests/sweeps/{batch_id}/:
+    get:
+      operationId: v1_workspaces_backtests_sweeps_retrieve_2
+      description: Return one batch study with its run summaries and ranking.
+      parameters:
+      - in: path
+        name: batch_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/notifications/:
+    get:
+      operationId: v1_workspaces_notifications_retrieve
+      description: Read or update alert email and webhook delivery settings.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_workspaces_notifications_partial_update
+      description: Read or update alert email and webhook delivery settings.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/notifications/deliveries/:
+    get:
+      operationId: v1_workspaces_notifications_deliveries_retrieve
+      description: List alert delivery attempts. Use ``?status=attention|failed|...|all``.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/notifications/test/:
+    post:
+      operationId: v1_workspaces_notifications_test_create
+      description: Send a test alert through every enabled alert channel.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/:
+    get:
+      operationId: v1_workspaces_paper_accounts_retrieve
+      description: List paper accounts with their summary and create a new account.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_paper_accounts_create
+      description: List paper accounts with their summary and create a new account.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/:
+    get:
+      operationId: v1_workspaces_paper_accounts_retrieve_2
+      description: Return one paper account with cash, positions and equity.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_workspaces_paper_accounts_partial_update
+      description: Return one paper account with cash, positions and equity.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/archive/:
+    post:
+      operationId: v1_workspaces_paper_accounts_archive_create
+      description: Archive or restore a paper account.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/cash-adjustment/:
+    post:
+      operationId: v1_workspaces_paper_accounts_cash_adjustment_create
+      description: Add or remove cash with a required reason.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/clone/:
+    post:
+      operationId: v1_workspaces_paper_accounts_clone_create
+      description: Clone account settings into a new empty account.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/control/:
+    get:
+      operationId: v1_workspaces_paper_accounts_control_retrieve
+      description: Read or set the kill switch and safety pause for one paper account.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_paper_accounts_control_create
+      description: Read or set the kill switch and safety pause for one paper account.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/:
+    get:
+      operationId: v1_workspaces_paper_accounts_equity_history_retrieve
+      description: Return daily equity snapshots for one paper account, oldest first.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/:
+    get:
+      operationId: v1_workspaces_paper_accounts_orders_retrieve
+      description: List a paper account's orders and place a new order.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_paper_accounts_orders_create
+      description: List a paper account's orders and place a new order.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/:
+    post:
+      operationId: v1_workspaces_paper_accounts_orders_cancel_create
+      description: Cancel a pending paper order.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/reset/:
+    post:
+      operationId: v1_workspaces_paper_accounts_reset_create
+      description: Clear account trading history and restore starting cash.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/:
+    get:
+      operationId: v1_workspaces_paper_accounts_strategies_retrieve
+      description: List strategy links for an account and link a new version.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_paper_accounts_strategies_create
+      description: List strategy links for an account and link a new version.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/:
+    get:
+      operationId: v1_workspaces_paper_accounts_strategies_retrieve_2
+      description: Read, update or delete one strategy link of a paper account.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: link_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_workspaces_paper_accounts_strategies_partial_update
+      description: Read, update or delete one strategy link of a paper account.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: link_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: v1_workspaces_paper_accounts_strategies_destroy
+      description: Read, update or delete one strategy link of a paper account.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: link_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/performance/:
+    get:
+      operationId: v1_workspaces_paper_accounts_strategies_performance_retrieve
+      description: Return paper performance and a matching-backtest comparison for
+        one link.
+      parameters:
+      - in: path
+        name: account_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: link_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/bulk-control/:
+    post:
+      operationId: v1_workspaces_paper_bulk_control_create
+      description: Pause or resume many paper accounts or strategy links.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/control/:
+    get:
+      operationId: v1_workspaces_paper_control_retrieve
+      description: Read or set the workspace kill switch for automatic paper trading.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_paper_control_create
+      description: Read or set the workspace kill switch for automatic paper trading.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/incidents/:
+    get:
+      operationId: v1_workspaces_paper_incidents_retrieve
+      description: Return alerts and audit events for paper account incidents.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/portfolio/:
+    get:
+      operationId: v1_workspaces_paper_portfolio_retrieve
+      description: Read or update workspace portfolio limits and current exposures.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_workspaces_paper_portfolio_partial_update
+      description: Read or update workspace portfolio limits and current exposures.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/reports/:
+    get:
+      operationId: v1_workspaces_reports_retrieve
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_reports_create
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/reports/{report_id}/:
+    get:
+      operationId: v1_workspaces_reports_retrieve_2
+      parameters:
+      - in: path
+        name: report_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_workspaces_reports_partial_update
+      parameters:
+      - in: path
+        name: report_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: v1_workspaces_reports_destroy
+      parameters:
+      - in: path
+        name: report_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/reports/{report_id}/run/:
+    post:
+      operationId: v1_workspaces_reports_run_create
+      parameters:
+      - in: path
+        name: report_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/reports/export/{section}/:
+    get:
+      operationId: v1_workspaces_reports_export_retrieve
+      parameters:
+      - in: path
+        name: section
+        schema:
+          type: string
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/runner-health/:
+    get:
+      operationId: v1_workspaces_runner_health_retrieve
+      description: Return sandbox runner mode, reachability and recent run counts.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/sso/:
+    get:
+      operationId: v1_workspaces_sso_retrieve
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_workspaces_sso_partial_update
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/strategies/:
+    get:
+      operationId: v1_workspaces_strategies_retrieve
+      description: List strategies in a workspace and create a new one.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_strategies_create
+      description: List strategies in a workspace and create a new one.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/:
+    get:
+      operationId: v1_workspaces_strategies_retrieve_2
+      description: Return one strategy from the workspace.
+      parameters:
+      - in: path
+        name: strategy_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/:
+    get:
+      operationId: v1_workspaces_strategies_versions_retrieve
+      description: List a strategy's versions (newest first) and add a new version.
+      parameters:
+      - in: path
+        name: strategy_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_strategies_versions_create
+      description: List a strategy's versions (newest first) and add a new version.
+      parameters:
+      - in: path
+        name: strategy_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/:
+    get:
+      operationId: v1_workspaces_strategies_versions_retrieve_2
+      description: Return one immutable strategy version.
+      parameters:
+      - in: path
+        name: strategy_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: version_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/run/:
+    post:
+      operationId: v1_workspaces_strategies_versions_run_create
+      description: |-
+        Run one strategy version through the runner and return its signals.
+
+        Owners, admins and members can run. A viewer gets 403. Invalid input is
+        a 400; sandbox and output failures are a 502 with a generic message.
+      parameters:
+      - in: path
+        name: strategy_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: version_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/system-health/:
+    get:
+      operationId: v1_workspaces_system_health_retrieve
+      description: Return background service heartbeats and queue backlog health.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/usage/:
+    get:
+      operationId: v1_workspaces_usage_retrieve
+      description: Read or update workspace usage counters and quotas.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    patch:
+      operationId: v1_workspaces_usage_partial_update
+      description: Read or update workspace usage counters and quotas.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+components:
+  schemas:
+    ActionTypeEnum:
+      enum:
+      - dividend
+      - split
+      - reverse_split
+      - merger
+      - spinoff
+      - rights
+      type: string
+      description: |-
+        * `dividend` - Dividend
+        * `split` - Stock split
+        * `reverse_split` - Reverse split
+        * `merger` - Merger
+        * `spinoff` - Spin-off
+        * `rights` - Rights issue
+    CorporateAction:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        instrument_id:
+          type: string
+          format: uuid
+          readOnly: true
+        action_type:
+          allOf:
+          - $ref: '#/components/schemas/ActionTypeEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StatusEnum'
+          readOnly: true
+        ex_date:
+          type: string
+          format: date
+          readOnly: true
+          description: First trading day the action applies.
+        record_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        pay_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,18}(?:\.\d{0,10})?$
+          readOnly: true
+          nullable: true
+          description: Cash amount per share for dividends.
+        ratio:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,24}(?:\.\d{0,12})?$
+          readOnly: true
+          nullable: true
+          description: Split ratio, for example 2 for a 2-for-1 split.
+        currency:
+          type: string
+          readOnly: true
+        metadata:
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - action_type
+      - amount
+      - created_at
+      - currency
+      - ex_date
+      - id
+      - instrument_id
+      - metadata
+      - pay_date
+      - ratio
+      - record_date
+      - status
+      - updated_at
+    Instrument:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        symbol:
+          type: string
+          readOnly: true
+          description: Exchange ticker, for example BTCUSDT or AAPL.
+        name:
+          type: string
+          readOnly: true
+        market:
+          allOf:
+          - $ref: '#/components/schemas/MarketEnum'
+          readOnly: true
+        exchange:
+          type: string
+          readOnly: true
+          description: Venue or data source, for example BINANCE or NASDAQ.
+        base_currency:
+          type: string
+          readOnly: true
+          description: Base asset. Blank for indices.
+        quote_currency:
+          type: string
+          readOnly: true
+          description: Currency the price is quoted in.
+        tick_size:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,18}(?:\.\d{0,10})?$
+          readOnly: true
+          description: Smallest allowed price increment.
+        lot_size:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,24}(?:\.\d{0,12})?$
+          readOnly: true
+          description: Smallest allowed order quantity increment.
+        contract_size:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,24}(?:\.\d{0,12})?$
+          readOnly: true
+          description: Units of the base asset in one tradable unit.
+        timezone:
+          type: string
+          readOnly: true
+          description: IANA time zone of the exchange session, for example Europe/London.
+        is_active:
+          type: boolean
+          readOnly: true
+          description: False when the instrument is delisted or no longer tracked.
+        metadata:
+          readOnly: true
+          description: Venue-specific attributes that do not deserve a column yet.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - base_currency
+      - contract_size
+      - created_at
+      - exchange
+      - id
+      - is_active
+      - lot_size
+      - market
+      - metadata
+      - name
+      - quote_currency
+      - symbol
+      - tick_size
+      - timezone
+      - updated_at
+    MarketEnum:
+      enum:
+      - CRYPTO
+      - EQUITY
+      - FOREX
+      - ETF
+      - INDEX
+      type: string
+      description: |-
+        * `CRYPTO` - Cryptocurrency
+        * `EQUITY` - Equities
+        * `FOREX` - Forex
+        * `ETF` - Exchange Traded Fund
+        * `INDEX` - Index
+    PaginatedCorporateActionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CorporateAction'
+    PaginatedInstrumentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Instrument'
+    StatusEnum:
+      enum:
+      - pending
+      - applied
+      - cancelled
+      type: string
+      description: |-
+        * `pending` - Pending
+        * `applied` - Applied
+        * `cancelled` - Cancelled
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sessionid
