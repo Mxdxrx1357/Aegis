@@ -379,6 +379,8 @@ development only.
 | `EMAIL_VERIFICATION_TTL_HOURS` | `24` | Verification link lifetime in hours. |
 | `TWO_FACTOR_ISSUER` | `Aegis` | Issuer name in the authenticator URI. |
 | `TWO_FACTOR_CHALLENGE_TTL_SECONDS` | `300` | Lifetime of a 2FA login challenge. |
+| `AUTH_LOGIN_IP_RATE` | `10/min` | Login throttle per IP address. |
+| `AUTH_LOGIN_EMAIL_RATE` | `5/min` | Login throttle per email address. |
 | `AEGIS_API_URL` | `http://127.0.0.1:8000` | Backend address for the Next.js proxy. |
 | `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
 
