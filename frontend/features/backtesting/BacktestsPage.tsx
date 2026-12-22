@@ -16,10 +16,12 @@ import {
   getBacktest,
   listAllInstruments,
   listBacktests,
+  listCorporateActions,
 } from "./api";
 import type {
   BacktestRun,
   BacktestRunSummary,
+  CorporateAction,
   EquityPoint,
   Instrument,
 } from "./types";
@@ -104,6 +106,7 @@ export default function BacktestsPage() {
   const [versionId, setVersionId] = useState("");
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [instrumentId, setInstrumentId] = useState("");
+  const [corporateActions, setCorporateActions] = useState<CorporateAction[]>([]);
   const [runs, setRuns] = useState<BacktestRunSummary[]>([]);
   const [selectedRun, setSelectedRun] = useState<BacktestRun | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -208,6 +211,22 @@ export default function BacktestsPage() {
       active = false;
     };
   }, [user, workspaceId, strategyId]);
+
+  useEffect(() => {
+    setCorporateActions([]);
+    if (!user || !instrumentId) return;
+    let active = true;
+    listCorporateActions(instrumentId)
+      .then((list) => {
+        if (active) setCorporateActions(list);
+      })
+      .catch(() => {
+        if (active) setCorporateActions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, instrumentId]);
 
   useEffect(() => {
     if (!user || !workspaceId || (!hasActiveRuns && !selectedIsActive)) return;
@@ -608,6 +627,38 @@ export default function BacktestsPage() {
                   )}
                 </section>
               ) : null}
+
+              <section className="card">
+                <h2>Corporate actions</h2>
+                {corporateActions.length === 0 ? (
+                  <p className="muted">No corporate actions for the selected instrument.</p>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Type</th>
+                          <th>Status</th>
+                          <th>Ex date</th>
+                          <th>Amount</th>
+                          <th>Ratio</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {corporateActions.map((action) => (
+                          <tr key={action.id}>
+                            <td>{action.action_type}</td>
+                            <td>{action.status}</td>
+                            <td>{action.ex_date}</td>
+                            <td>{action.amount ?? "—"}</td>
+                            <td>{action.ratio ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
 
               <BatchBacktests
                 workspaceId={workspaceId}

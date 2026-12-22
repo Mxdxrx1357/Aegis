@@ -188,6 +188,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.markets.tasks.sync_binance_candles",
         "schedule": 15 * 60.0,
     },
+    "sync-equities-candles": {
+        "task": "apps.markets.tasks.sync_equities_candles",
+        "schedule": 24 * 60 * 60.0,
+    },
     "process-paper-pending-orders": {
         "task": "apps.paper_trading.tasks.process_paper_pending_orders",
         "schedule": 60.0,

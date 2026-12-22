@@ -12,6 +12,7 @@ from apps.markets.adapters import (
     BinanceSpotAdapter,
     KrakenSpotAdapter,
     MarketDataProviderError,
+    StooqDailyAdapter,
 )
 from apps.markets.ingestion import MarketDataAdapter, floor_to_timeframe, ingest_from_adapter
 from apps.markets.models import Candle, Instrument
@@ -111,6 +112,79 @@ def sync_tracked_binance_candles(
                     instrument,
                     timeframe,
                 )
+    return summary
+
+
+def sync_tracked_equities_candles(
+    *,
+    adapter: MarketDataAdapter,
+    now: datetime,
+    timeframes: Iterable[str] | None = None,
+    lookback: timedelta | None = None,
+) -> dict:
+    """Fetch recent candles for every tracked equities instrument."""
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    if timeframes is None:
+        timeframes = settings.MARKET_DATA_SYNC_TIMEFRAMES
+    if lookback is None:
+        lookback = settings.MARKET_DATA_SYNC_LOOKBACK
+    timeframes = [tf for tf in list(timeframes) if tf in {"1d", "1w", "1mo"}]
+
+    summary = {
+        "inserted": 0,
+        "updated": 0,
+        "rejected": 0,
+        "failed": [],
+    }
+    instruments = Instrument.objects.filter(
+        is_active=True,
+        market__in=[Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX],
+    )
+    for instrument in instruments:
+        for timeframe in timeframes:
+            start = floor_to_timeframe(now - lookback, timeframe)
+            end = floor_to_timeframe(now, timeframe)
+            try:
+                result = ingest_from_adapter(
+                    adapter=adapter,
+                    instrument=instrument,
+                    timeframe=timeframe,
+                    start=start,
+                    end=end,
+                )
+            except (MarketDataProviderError, ValueError) as exc:
+                logger.warning(
+                    "Equities market data sync failed for %s %s: %s", instrument, timeframe, exc
+                )
+                summary["failed"].append(
+                    {
+                        "instrument": str(instrument),
+                        "timeframe": timeframe,
+                        "error": str(exc),
+                    }
+                )
+                continue
+            summary["inserted"] += result.inserted
+            summary["updated"] += result.updated
+            summary["rejected"] += len(result.rejected)
+    return summary
+
+
+@shared_task(ignore_result=True)
+def sync_equities_candles() -> dict:
+    """Scheduled task: sync recent equities candles from Stooq."""
+    summary = sync_tracked_equities_candles(
+        adapter=StooqDailyAdapter(),
+        now=timezone.now(),
+    )
+    logger.info(
+        "Equities candle sync finished: %d inserted, %d updated, %d rejected, %d failed",
+        summary["inserted"],
+        summary["updated"],
+        summary["rejected"],
+        len(summary["failed"]),
+    )
     return summary
 
 

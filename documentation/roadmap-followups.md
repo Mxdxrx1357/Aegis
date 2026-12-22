@@ -7,7 +7,7 @@ is a multi-step feature. Status values: `not started`, `in progress`,
 | # | Idea | Value | Status |
 | - | ---- | ----- | ------ |
 | 1 | Multi-asset market data (equities, forex, ETFs) plus corporate actions | Highest | done |
-| 2 | Intraday and multi-timeframe backtesting with realistic execution | High | not started |
+| 2 | Intraday and multi-timeframe backtesting with realistic execution | High | in progress |
 | 3 | Portfolio-level risk and optimization (VaR, stress tests, rebalancing) | High | not started |
 | 4 | Strategy templates, version diff and sharing | High | not started |
 | 5 | External notification integrations (Slack, Telegram, Discord) | Medium-High | not started |
@@ -18,6 +18,18 @@ is a multi-step feature. Status values: `not started`, `in progress`,
 | 10 | Developer surface: OpenAPI spec and client SDK | Medium | not started |
 | 11 | Data retention, audit export and compliance tooling | Medium-Low | not started |
 | 12 | Mobile and responsive dashboard improvements | Medium-Low | not started |
+
+## Idea 2: intraday and multi-timeframe backtesting with realistic execution
+
+Status: in progress (phase 1: scope and execution model design).
+
+Why: current backtests already accept intraday timeframes, but execution
+assumes continuous markets, full fills at the open, and fixed periods per
+year. Realistic intraday work needs session-aware annualisation, volume-aware
+fills, limit orders and market impact.
+
+Phase 1 (next): document the execution model and add session-aware periods
+per year plus a participation-rate limit on fills.
 
 ## Idea 1: multi-asset market data and corporate actions
 
