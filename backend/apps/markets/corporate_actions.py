@@ -7,6 +7,14 @@ comparable across the event date.
 
 Adjustment is applied only to bars that start before ``action.ex_date``.
 Bars on or after the ex-date keep their raw prices.
+
+Mathematics
+-----------
+- Dividend of amount D: new price = old price - D for OHLC. Volume unchanged.
+- Split ratio R (R > 0): new price = old price / R; volume = volume * R.
+- Reverse split ratio R: new price = old price * R; volume = volume / R.
+- Merger, spin-off and rights use split math with their ratio.
+- Multiple actions apply in ex-date order and compound.
 """
 
 from __future__ import annotations
@@ -33,7 +41,7 @@ def _adjust_record(record: CandleRecord, action: CorporateAction) -> CandleRecor
     if _to_date(record.timestamp) >= action.ex_date:
         return record
 
-    if action.status == CorporateAction.Status.CANCELLED:
+    if action.status != CorporateAction.Status.APPLIED:
         return record
 
     open_price = record.open

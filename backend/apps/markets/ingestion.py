@@ -176,6 +176,7 @@ def ingest_candles(
     timeframe: str,
     records: Iterable[CandleRecord],
     corporate_actions=None,
+    apply_adjustments: bool = True,
 ) -> IngestionResult:
     """Validate and upsert candles for one instrument and timeframe.
 
@@ -194,15 +195,17 @@ def ingest_candles(
 
     # Corporate actions change the meaning of prices recorded before the
     # ex-date. Apply them before validation so adjusted rows are stored.
-    if corporate_actions is None:
-        try:
-            corporate_actions = list(instrument.corporate_actions.all())
-        except Exception:  # pragma: no cover - defensive for non-model objects
-            corporate_actions = []
-    if corporate_actions:
-        from .corporate_actions import apply_corporate_actions
+    # Pass apply_adjustments=False (or corporate_actions=[]) to keep raw data.
+    if apply_adjustments:
+        if corporate_actions is None:
+            try:
+                corporate_actions = list(instrument.corporate_actions.all())
+            except Exception:  # pragma: no cover - defensive for non-model objects
+                corporate_actions = []
+        if corporate_actions:
+            from .corporate_actions import apply_corporate_actions
 
-        records = apply_corporate_actions(records, corporate_actions)
+            records = apply_corporate_actions(records, corporate_actions)
 
     result = IngestionResult()
     unique: dict[datetime, CandleRecord] = {}
@@ -281,6 +284,7 @@ def ingest_from_adapter(
     start: datetime,
     end: datetime,
     corporate_actions=None,
+    apply_adjustments: bool = True,
 ) -> IngestionResult:
     """Fetch candles from ``adapter`` and ingest them."""
     records = adapter.fetch_candles(
@@ -294,6 +298,7 @@ def ingest_from_adapter(
         timeframe=timeframe,
         records=records,
         corporate_actions=corporate_actions,
+        apply_adjustments=apply_adjustments,
     )
 
 
