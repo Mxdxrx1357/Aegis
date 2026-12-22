@@ -356,6 +356,7 @@ class WorkspaceNotificationSettings(models.Model):
             ("generic", "Generic"),
             ("slack", "Slack"),
             ("discord", "Discord"),
+            ("teams", "Microsoft Teams"),
             ("telegram", "Telegram"),
         ],
         default="auto",
@@ -453,6 +454,27 @@ class WorkspacePortfolioLimits(models.Model):
 
     def __str__(self) -> str:
         return f"Portfolio limits for {self.workspace_id}"
+
+
+class WorkspaceUsage(models.Model):
+    """Usage counters and optional quotas for one workspace."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.OneToOneField(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="usage",
+    )
+    backtests_used = models.PositiveIntegerField(default=0)
+    paper_orders_used = models.PositiveIntegerField(default=0)
+    api_requests_used = models.PositiveIntegerField(default=0)
+    backtests_limit = models.PositiveIntegerField(null=True, blank=True)
+    paper_orders_limit = models.PositiveIntegerField(null=True, blank=True)
+    api_requests_limit = models.PositiveIntegerField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Usage for {self.workspace_id}"
 
 
 class ServiceHeartbeat(models.Model):

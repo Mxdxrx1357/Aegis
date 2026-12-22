@@ -148,7 +148,7 @@ class NotificationSettingsUpdateSerializer(serializers.Serializer):
         required=False, min_value=0, max_value=1440
     )
     webhook_format = serializers.ChoiceField(
-        choices=["auto", "generic", "slack", "discord", "telegram"], required=False
+        choices=["auto", "generic", "slack", "discord", "teams", "telegram"], required=False
     )
     telegram_chat_id = serializers.CharField(
         max_length=120, required=False, allow_blank=True

@@ -35,6 +35,7 @@ from .models import (
     Workspace,
     WorkspaceNotificationSettings,
     WorkspacePortfolioLimits,
+    WorkspaceUsage,
 )
 
 logger = logging.getLogger(__name__)
@@ -231,6 +232,8 @@ def _webhook_format(delivery: AlertDelivery) -> str:
         return "discord"
     if host == "api.telegram.org":
         return "telegram"
+    if "office.com" in host or "microsoft.com" in host:
+        return "teams"
     return "generic"
 
 
@@ -254,7 +257,7 @@ def _deliver_webhook(delivery: AlertDelivery) -> None:
         "resolved_at": alert.resolved_at.isoformat() if alert.resolved_at else None,
     }
     format_name = _webhook_format(delivery)
-    if format_name in ("slack", "discord", "telegram"):
+    if format_name in ("slack", "discord", "teams", "telegram"):
         text = (
             f"[Aegis] {delivery.event.upper()}: {alert.summary}\n"
             f"Workspace: {alert.workspace.name}\n"
@@ -266,6 +269,12 @@ def _deliver_webhook(delivery: AlertDelivery) -> None:
             body = {"text": text}
         elif format_name == "discord":
             body = {"content": text}
+        elif format_name == "teams":
+            body = {
+                "@type": "MessageCard",
+                "@context": "http://schema.org/extensions",
+                "text": text,
+            }
         else:
             try:
                 chat_id = delivery.alert.workspace.notification_settings.telegram_chat_id
@@ -570,7 +579,7 @@ def update_notification_settings(
         changes["escalation_minutes"] = minutes
     if webhook_format is not _UNSET:
         format_value = str(webhook_format or "").strip().lower()
-        if format_value not in ("auto", "generic", "slack", "discord", "telegram"):
+        if format_value not in ("auto", "generic", "slack", "discord", "teams", "telegram"):
             raise ValidationError({"webhook_format": "Webhook format must be auto, generic, slack or discord."})
         changes["webhook_format"] = format_value
     if not changes:
@@ -953,6 +962,36 @@ def update_portfolio_limits(
             },
         )
     return portfolio_limits
+
+
+def get_workspace_usage(workspace: Workspace) -> WorkspaceUsage:
+    usage, _ = WorkspaceUsage.objects.get_or_create(workspace=workspace)
+    return usage
+
+
+def check_workspace_quota(*, workspace: Workspace, metric: str, amount: int = 1) -> None:
+    """Raise ValidationError if ``amount`` would exceed the workspace quota."""
+    if metric not in ("backtests", "paper_orders", "api_requests"):
+        raise ValidationError({"metric": "Unknown usage metric."})
+    usage = get_workspace_usage(workspace)
+    limit = getattr(usage, f"{metric}_limit")
+    used = getattr(usage, f"{metric}_used")
+    if limit is not None and used + amount > limit:
+        raise ValidationError(
+            {"quota": f"Workspace {metric} quota exceeded."}
+        )
+
+
+def increment_workspace_usage(
+    *, workspace: Workspace, metric: str, amount: int = 1
+) -> WorkspaceUsage:
+    """Increase a workspace usage counter after a quota check."""
+    check_workspace_quota(workspace=workspace, metric=metric, amount=amount)
+    usage = get_workspace_usage(workspace)
+    field = f"{metric}_used"
+    setattr(usage, field, getattr(usage, field) + amount)
+    usage.save(update_fields=[field, "updated_at"])
+    return usage
 
 
 def cleanup_old_audit_logs(*, retention_days: int | None = None, now=None) -> int:
