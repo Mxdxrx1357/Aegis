@@ -103,8 +103,9 @@ def _validate_inputs(
         raise ValidationError({"fee_rate": "Fee rate must be at least 0 and less than 1."})
     if slippage_bps < 0:
         raise ValidationError({"slippage_bps": "Slippage cannot be negative."})
+    market = "equity" if instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX} else "crypto"
     try:
-        periods_per_year_for(timeframe)
+        periods_per_year_for(timeframe, market)
     except BacktestInputError as exc:
         raise ValidationError({"timeframe": str(exc)}) from exc
 
@@ -259,6 +260,11 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
         raise BacktestExecutionError(run, SANDBOX_FAILURE_MESSAGE) from exc
 
     try:
+        market = (
+            "equity"
+            if run.instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX}
+            else "crypto"
+        )
         result = simulate(
             candles=candles,
             signals=run_result.signals,
@@ -266,6 +272,7 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
             fee_rate=run.fee_rate,
             slippage_bps=run.slippage_bps,
             timeframe=run.timeframe,
+            market=market,
         )
     except BacktestInputError as exc:
         _fail_run(run, str(exc))

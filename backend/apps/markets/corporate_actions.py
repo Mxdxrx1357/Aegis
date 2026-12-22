@@ -57,6 +57,8 @@ def _adjust_record(record: CandleRecord, action: CorporateAction) -> CandleRecor
     } and action.ratio is not None:
         ratio = Decimal(action.ratio)
         if action.action_type == CorporateAction.ActionType.REVERSE_SPLIT:
+            if ratio == 0:
+                return record
             open_price *= ratio
             high *= ratio
             low *= ratio

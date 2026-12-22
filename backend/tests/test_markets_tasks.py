@@ -14,7 +14,12 @@ from django.test import TestCase
 from apps.markets.adapters import MarketDataProviderError
 from apps.markets.ingestion import CandleRecord
 from apps.markets.models import Candle, Instrument
-from apps.markets.tasks import sync_binance_candles, sync_tracked_binance_candles
+from apps.markets.tasks import (
+    sync_binance_candles,
+    sync_equities_candles,
+    sync_tracked_binance_candles,
+    sync_tracked_equities_candles,
+)
 from config.celery import app as celery_app
 
 
@@ -196,3 +201,116 @@ class SyncBinanceCandlesTaskTests(TestCase):
         self.assertEqual(entry["task"], sync_binance_candles.name)
         self.assertEqual(entry["schedule"], 900)
         self.assertIn(sync_binance_candles.name, celery_app.tasks)
+
+
+class SyncTrackedEquitiesCandlesTests(TestCase):
+    def setUp(self):
+        self.instrument = make_instrument(
+            symbol="AAPL",
+            market=Instrument.Market.EQUITY,
+            exchange="NASDAQ",
+            base_currency="",
+            quote_currency="USD",
+        )
+        self.now = utc(2025, 3, 10, 12, 34)
+        self.lookback = timedelta(days=2)
+
+    def sync(self, adapter, **overrides):
+        options = {
+            "adapter": adapter,
+            "now": self.now,
+            "timeframes": ["1d", "1w"],
+            "lookback": self.lookback,
+        }
+        options.update(overrides)
+        return sync_tracked_equities_candles(**options)
+
+    def test_fetches_configured_timeframes_with_aligned_windows(self):
+        adapter = FakeAdapter(
+            records_by_timeframe={
+                "1d": [make_record(utc(2025, 3, 10))],
+                "1w": [make_record(utc(2025, 3, 10))],
+            }
+        )
+
+        summary = self.sync(adapter)
+
+        self.assertEqual(
+            adapter.calls,
+            [
+                ("AAPL", "1d", utc(2025, 3, 8), utc(2025, 3, 10)),
+                ("AAPL", "1w", utc(2025, 3, 3), utc(2025, 3, 10)),
+            ],
+        )
+        self.assertEqual(summary["inserted"], 2)
+        self.assertEqual(summary["updated"], 0)
+        self.assertEqual(summary["rejected"], 0)
+        self.assertEqual(summary["failed"], [])
+        self.assertEqual(Candle.objects.filter(timeframe="1d").count(), 1)
+        self.assertEqual(Candle.objects.filter(timeframe="1w").count(), 1)
+
+    def test_skips_inactive_and_non_equity_instruments(self):
+        make_instrument(symbol="ETHUSDT", base_currency="ETH", is_active=False)
+        make_instrument(symbol="BTCUSDT", base_currency="BTC")
+        adapter = FakeAdapter(records_by_timeframe={"1d": [make_record(utc(2025, 3, 10))]})
+
+        self.sync(adapter)
+
+        self.assertEqual([call[0] for call in adapter.calls], ["AAPL", "AAPL"])
+        self.assertEqual(Candle.objects.count(), 1)
+
+    def test_provider_error_does_not_stop_other_instruments(self):
+        make_instrument(
+            symbol="MSFT",
+            market=Instrument.Market.EQUITY,
+            exchange="NASDAQ",
+            base_currency="",
+            quote_currency="USD",
+        )
+        adapter = FakeAdapter(
+            records_by_timeframe={"1d": [make_record(utc(2025, 3, 10))]},
+            errors={"MSFT": MarketDataProviderError("Invalid symbol.")},
+        )
+
+        summary = self.sync(adapter)
+
+        self.assertEqual(summary["inserted"], 1)
+        self.assertEqual(len(summary["failed"]), 2)
+        self.assertEqual({entry["instrument"] for entry in summary["failed"]}, {"NASDAQ:MSFT"})
+        self.assertIn("Invalid symbol", summary["failed"][0]["error"])
+        self.assertEqual(Candle.objects.filter(instrument__symbol="AAPL").count(), 1)
+        self.assertEqual(Candle.objects.filter(instrument__symbol="MSFT").count(), 0)
+
+    def test_naive_now_raises(self):
+        with self.assertRaises(ValueError):
+            self.sync(FakeAdapter(), now=datetime(2025, 3, 10, 12))
+
+
+class SyncEquitiesCandlesTaskTests(TestCase):
+    def setUp(self):
+        self.instrument = make_instrument(
+            symbol="AAPL",
+            market=Instrument.Market.EQUITY,
+            exchange="NASDAQ",
+            base_currency="",
+            quote_currency="USD",
+        )
+
+    def test_task_uses_stooq_adapter_and_ingests_candles(self):
+        adapter = FakeAdapter(
+            records_by_timeframe={
+                "1d": [make_record(utc(2025, 3, 10))],
+                "1w": [make_record(utc(2025, 3, 10))],
+            }
+        )
+        with patch("apps.markets.tasks.StooqDailyAdapter", return_value=adapter):
+            summary = sync_equities_candles()
+
+        self.assertEqual(summary["inserted"], 1)
+        self.assertEqual(Candle.objects.count(), 1)
+
+    def test_task_is_registered_and_scheduled_daily(self):
+        entry = settings.CELERY_BEAT_SCHEDULE["sync-equities-candles"]
+        self.assertEqual(entry["task"], sync_equities_candles.name)
+        self.assertEqual(entry["schedule"], 86400)
+        self.assertIn(sync_equities_candles.name, celery_app.tasks)

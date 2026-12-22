@@ -21,7 +21,7 @@ is a multi-step feature. Status values: `not started`, `in progress`,
 
 ## Idea 2: intraday and multi-timeframe backtesting with realistic execution
 
-Status: in progress (phase 1: scope and execution model design).
+Status: in progress (phase 1: session-aware annualisation and participation limits done).
 
 Why: current backtests already accept intraday timeframes, but execution
 assumes continuous markets, full fills at the open, and fixed periods per

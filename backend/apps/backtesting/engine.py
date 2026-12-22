@@ -57,6 +57,7 @@ class Bar:
     high: Decimal
     low: Decimal
     close: Decimal
+    volume: Decimal = Decimal("0")
 
 
 @dataclass(frozen=True)
@@ -76,9 +77,14 @@ class BacktestResult:
     metrics: dict
 
 
-def periods_per_year_for(timeframe: str) -> int:
+def periods_per_year_for(timeframe: str, market: str = "crypto") -> int:
+    """Return periods per year for the given timeframe and market.
+
+    Crypto assumes 365 days of trading; equities assume 252 trading days.
+    """
+    base_days = {"crypto": 365, "equity": 252}.get(market, 365)
     try:
-        return PERIODS_PER_YEAR[timeframe]
+        return base_days * PERIODS_PER_YEAR[timeframe] // 365
     except KeyError as exc:
         raise BacktestInputError(f"Unknown timeframe: {timeframe}.") from exc
 
@@ -91,6 +97,9 @@ def simulate(
     fee_rate: Decimal,
     slippage_bps: Decimal,
     timeframe: str = "1d",
+    market: str = "crypto",
+    max_participation_rate: Decimal | None = None,
+    participation_rate: Decimal | None = None,
 ) -> BacktestResult:
     """Run one simulation on ordered candles and validated signals."""
     bars = list(candles)
@@ -105,6 +114,10 @@ def simulate(
     initial_capital = Decimal(initial_capital)
     fee_rate = Decimal(fee_rate)
     slippage_bps = Decimal(slippage_bps)
+    if max_participation_rate is None:
+        max_participation_rate = participation_rate
+    if max_participation_rate is not None:
+        max_participation_rate = Decimal(max_participation_rate)
     if initial_capital <= 0:
         raise BacktestInputError("Initial capital must be greater than zero.")
     if not (Decimal("0") <= fee_rate < Decimal("1")):
@@ -169,6 +182,14 @@ def simulate(
                     size = equity_at_open / (exec_price * (Decimal("1") + fee_rate))
                     desired = size if target > 0 else -size
                 delta = desired - quantity
+                if delta != 0 and max_participation_rate is not None:
+                    bar_volume = Decimal(getattr(bar, "volume", 0) or 0)
+                    if bar_volume > 0:
+                        max_delta = bar_volume * max_participation_rate
+                        if delta > 0:
+                            delta = min(delta, max_delta)
+                        else:
+                            delta = max(delta, -max_delta)
                 if delta != 0:
                     execute(delta, bar.open, bar.timestamp)
                 target_position = target
@@ -206,6 +227,7 @@ def simulate(
         final_equity=final_equity,
         trade_count=len(trades),
         timeframe=timeframe,
+        market=market,
     )
     metrics.update(
         _trade_metrics(
@@ -291,13 +313,14 @@ def compute_metrics(
     final_equity: Decimal,
     trade_count: int,
     timeframe: str,
+    market: str = "crypto",
 ) -> dict:
     """Compute performance metrics from the equity curve.
 
     Research metrics are ``float64``. Undefined ratios (for example Sharpe
     with zero volatility) are stored as ``None``.
     """
-    periods_per_year = periods_per_year_for(timeframe)
+    periods_per_year = periods_per_year_for(timeframe, market)
     initial = float(initial_capital)
     equities = [float(value) for _, value in equity_curve]
     final = float(final_equity)

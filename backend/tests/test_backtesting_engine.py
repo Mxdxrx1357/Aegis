@@ -5,7 +5,12 @@ from decimal import Decimal
 
 from django.test import SimpleTestCase
 
-from apps.backtesting.engine import BacktestInputError, Bar, simulate
+from apps.backtesting.engine import (
+    BacktestInputError,
+    Bar,
+    periods_per_year_for,
+    simulate,
+)
 
 
 def utc(day: int) -> datetime:
@@ -142,3 +147,72 @@ class BacktestEngineTests(SimpleTestCase):
             run([100, 101], [0, 0], slippage_bps="-1")
         with self.assertRaises(BacktestInputError):
             run([100, 101], [0, 0], timeframe="2h")
+
+
+class SessionAndParticipationTests(SimpleTestCase):
+    def test_periods_per_year_for_equity_uses_252_days(self):
+        self.assertEqual(periods_per_year_for("1d", "equity"), 252)
+        self.assertEqual(periods_per_year_for("1d", "crypto"), 365)
+        self.assertEqual(periods_per_year_for("1d"), 365)
+
+    def test_participation_rate_caps_fill_size(self):
+        # Bar volume is 5; participation rate 0.5 allows buying at most 2.5 units.
+        candle_bars = [
+            Bar(
+                timestamp=utc(1),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("5"),
+            ),
+            Bar(
+                timestamp=utc(2),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("5"),
+            ),
+        ]
+        result = simulate(
+            candles=candle_bars,
+            signals=[1, 1],
+            initial_capital=Decimal("1000"),
+            fee_rate=Decimal("0"),
+            slippage_bps=Decimal("0"),
+            timeframe="1d",
+            max_participation_rate=Decimal("0.5"),
+        )
+        # Without the cap the buy would be 10 units; with the cap it is 2.5.
+        self.assertEqual(result.trades[0].quantity, Decimal("2.5"))
+
+    def test_participation_rate_alias_is_accepted(self):
+        candle_bars = [
+            Bar(
+                timestamp=utc(1),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("5"),
+            ),
+            Bar(
+                timestamp=utc(2),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("5"),
+            ),
+        ]
+        result = simulate(
+            candles=candle_bars,
+            signals=[1, 1],
+            initial_capital=Decimal("1000"),
+            fee_rate=Decimal("0"),
+            slippage_bps=Decimal("0"),
+            timeframe="1d",
+            participation_rate=Decimal("0.5"),
+        )
+        self.assertEqual(result.trades[0].quantity, Decimal("2.5"))
