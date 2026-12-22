@@ -463,11 +463,41 @@ def _curve_metrics(equity_curve: list[dict], initial_capital: Decimal) -> dict:
                 max_drawdown = drawdown
     final = equities[-1]
     total_return = (final - initial_capital) / initial_capital if initial_capital > 0 else Decimal("0")
-    return {
+    risk_metrics = {}
+    if len(equities) > 1:
+        try:
+            from apps.analytics.risk import (
+                conditional_value_at_risk,
+                value_at_risk,
+            )
+
+            returns = [
+                float((equities[i] / equities[i - 1]) - Decimal("1"))
+                for i in range(1, len(equities))
+            ]
+            risk_metrics = {
+                "value_at_risk_95": format(
+                    Decimal(str(value_at_risk(returns, confidence=0.95))).quantize(
+                        Decimal("0.0000000001")
+                    ),
+                    "f",
+                ),
+                "conditional_value_at_risk_95": format(
+                    Decimal(
+                        str(conditional_value_at_risk(returns, confidence=0.95))
+                    ).quantize(Decimal("0.0000000001")),
+                    "f",
+                ),
+            }
+        except Exception:  # noqa: BLE001
+            risk_metrics = {}
+    metrics = {
         "final_equity": _money_text(final),
         "total_return": format(total_return.quantize(Decimal("0.0000000001")), "f"),
         "max_drawdown": format(max_drawdown.quantize(Decimal("0.0000000001")), "f"),
     }
+    metrics.update(risk_metrics)
+    return metrics
 
 
 def execute_portfolio_backtest(
