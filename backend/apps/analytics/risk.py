@@ -127,6 +127,28 @@ def conditional_value_at_risk(returns, *, confidence: float = 0.95) -> float:
     return float(-np.mean(tail))
 
 
+def normalise_weights(weights) -> np.ndarray:
+    """Return weights scaled so they sum to one."""
+    weights = as_float_array(weights, name="weights", min_size=1)
+    if np.any(weights < 0):
+        raise ValueError("weights cannot be negative.")
+    total = float(np.sum(weights))
+    if total <= 0:
+        raise ValueError("weights must sum to more than zero.")
+    return weights / total
+
+
+def rebalance_deltas(
+    current_quantities, target_quantities
+) -> np.ndarray:
+    """Return the quantity change needed to reach target weights."""
+    current = as_float_array(current_quantities, name="current_quantities", min_size=1)
+    target = as_float_array(target_quantities, name="target_quantities", min_size=1)
+    if current.size != target.size:
+        raise ValueError("current and target must have the same length.")
+    return target - current
+
+
 def stress_equity(equity, *, shock: float) -> np.ndarray:
     """Apply a one-off shock to an equity series.
 

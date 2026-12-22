@@ -14,7 +14,9 @@ The pure analytics package is the right place for deterministic helpers.
 1. Add `value_at_risk` and `conditional_value_at_risk` to the analytics
    risk module. They use historical returns and a confidence level.
 2. Add `stress_equity` to apply a one-off shock to an equity series.
-3. Keep these helpers free of database or framework dependencies.
+3. Add `normalise_weights` and `rebalance_deltas` helpers for target
+   weights and rebalancing.
+4. Keep these helpers free of database or framework dependencies.
 
 ## Consequences
 

@@ -11,6 +11,8 @@ from apps.analytics.risk import (
     calmar_ratio,
     conditional_value_at_risk,
     drawdown_series,
+    normalise_weights,
+    rebalance_deltas,
     max_drawdown,
     sharpe_ratio,
     sortino_ratio,
@@ -129,3 +131,23 @@ class PortfolioRiskTests(unittest.TestCase):
             value_at_risk([0.01, 0.02], confidence=1.0)
         with self.assertRaises(ValueError):
             conditional_value_at_risk([0.01, 0.02], confidence=0.0)
+
+
+class RebalancingTests(unittest.TestCase):
+    def test_normalise_weights_sums_to_one(self):
+        result = normalise_weights([1.0, 2.0, 1.0])
+
+        np.testing.assert_allclose(result, [0.25, 0.5, 0.25])
+
+    def test_rebalance_deltas_returns_difference(self):
+        result = rebalance_deltas([1.0, 2.0], [1.5, 1.5])
+
+        np.testing.assert_allclose(result, [0.5, -0.5])
+
+    def test_invalid_weights_raise(self):
+        with self.assertRaises(ValueError):
+            normalise_weights([0.0, 0.0])
+        with self.assertRaises(ValueError):
+            normalise_weights([-1.0, 2.0])
+        with self.assertRaises(ValueError):
+            rebalance_deltas([1.0], [1.0, 2.0])
