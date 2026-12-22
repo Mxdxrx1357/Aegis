@@ -1,3 +1,12 @@
+export type WorkspaceUsage = {
+  backtests_used: number;
+  paper_orders_used: number;
+  api_requests_used: number;
+  backtests_limit: number | null;
+  paper_orders_limit: number | null;
+  api_requests_limit: number | null;
+};
+
 export type WorkspaceAlert = {
   id: string;
   kind:

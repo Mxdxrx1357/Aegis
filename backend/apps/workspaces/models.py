@@ -477,6 +477,40 @@ class WorkspaceUsage(models.Model):
         return f"Usage for {self.workspace_id}"
 
 
+class WorkspaceSSOSettings(models.Model):
+    """Workspace-level single sign-on configuration."""
+
+    class Provider(models.TextChoices):
+        NONE = "none", "None"
+        GOOGLE = "google", "Google"
+        MICROSOFT = "microsoft", "Microsoft"
+        OKTA = "okta", "Okta"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.OneToOneField(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="sso_settings",
+    )
+    provider = models.CharField(
+        max_length=20, choices=Provider.choices, default=Provider.NONE
+    )
+    domain = models.CharField(max_length=255, blank=True)
+    client_id = models.CharField(max_length=255, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_workspace_sso_settings",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"SSO settings for {self.workspace_id}"
+
+
 class ServiceHeartbeat(models.Model):
     """Last time a background service reported that it is alive."""
 

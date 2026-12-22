@@ -21,6 +21,8 @@ from .models import (
     Membership,
     Workspace,
     WorkspaceNotificationSettings,
+    WorkspaceSSOSettings,
+    WorkspaceUsage,
 )
 from .serializers import (
     AlertAssignSerializer,
@@ -398,3 +400,84 @@ class ApiTokenRevokeView(APIView):
             raise NotFound("API token not found.")
         token = revoke_api_token(token=token, actor=request.user)
         return Response(ApiTokenSerializer(token).data)
+
+
+class WorkspaceSSOSettingsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        settings_row, _ = WorkspaceSSOSettings.objects.get_or_create(workspace=membership.workspace)
+        return Response(
+            {
+                "provider": settings_row.provider,
+                "domain": settings_row.domain,
+                "client_id": settings_row.client_id,
+            }
+        )
+
+    def patch(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        settings_row, _ = WorkspaceSSOSettings.objects.get_or_create(workspace=membership.workspace)
+        if "provider" in request.data:
+            settings_row.provider = str(request.data.get("provider") or "none").strip().lower()
+        if "domain" in request.data:
+            settings_row.domain = str(request.data.get("domain") or "").strip()
+        if "client_id" in request.data:
+            settings_row.client_id = str(request.data.get("client_id") or "").strip()
+        settings_row.updated_by = request.user
+        settings_row.save()
+        return Response(
+            {
+                "provider": settings_row.provider,
+                "domain": settings_row.domain,
+                "client_id": settings_row.client_id,
+            }
+        )
+
+
+class WorkspaceUsageView(APIView):
+    """Read or update workspace usage counters and quotas."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        usage, _ = WorkspaceUsage.objects.get_or_create(workspace=membership.workspace)
+        return Response(
+            {
+                "backtests_used": usage.backtests_used,
+                "paper_orders_used": usage.paper_orders_used,
+                "api_requests_used": usage.api_requests_used,
+                "backtests_limit": usage.backtests_limit,
+                "paper_orders_limit": usage.paper_orders_limit,
+                "api_requests_limit": usage.api_requests_limit,
+            }
+        )
+
+    def patch(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        usage, _ = WorkspaceUsage.objects.get_or_create(workspace=membership.workspace)
+        for field in ("backtests_limit", "paper_orders_limit", "api_requests_limit"):
+            if field in request.data:
+                value = request.data.get(field)
+                if value in (None, ""):
+                    setattr(usage, field, None)
+                else:
+                    try:
+                        setattr(usage, field, int(value))
+                    except (TypeError, ValueError):
+                        raise DRFValidationError({field: "Limit must be a whole number or empty."})
+        usage.save()
+        return Response(
+            {
+                "backtests_used": usage.backtests_used,
+                "paper_orders_used": usage.paper_orders_used,
+                "api_requests_used": usage.api_requests_used,
+                "backtests_limit": usage.backtests_limit,
+                "paper_orders_limit": usage.paper_orders_limit,
+                "api_requests_limit": usage.api_requests_limit,
+            }
+        )

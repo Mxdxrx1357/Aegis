@@ -13,6 +13,7 @@ import type {
   Severity,
   SystemHealth,
   WorkspaceAlert,
+  WorkspaceUsage,
 } from "./types";
 
 export function listAlerts(
@@ -162,4 +163,22 @@ export function runScheduledReport(workspaceId: string, reportId: string) {
     `/workspaces/${workspaceId}/reports/${reportId}/run/`,
     { method: "POST" },
   );
+}
+
+export function getWorkspaceUsage(workspaceId: string): Promise<WorkspaceUsage> {
+  return apiFetch<WorkspaceUsage>(`/workspaces/${workspaceId}/usage/`);
+}
+
+export function updateWorkspaceUsage(
+  workspaceId: string,
+  input: {
+    backtests_limit: number | null;
+    paper_orders_limit: number | null;
+    api_requests_limit: number | null;
+  },
+): Promise<WorkspaceUsage> {
+  return apiFetch<WorkspaceUsage>(`/workspaces/${workspaceId}/usage/`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
 }

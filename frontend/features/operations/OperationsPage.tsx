@@ -16,6 +16,8 @@ import {
   getMarketQuality,
   getNotificationSettings,
   getRunnerHealth,
+  getWorkspaceUsage,
+  updateWorkspaceUsage,
   listAlertDeliveries,
   listAlerts,
   listAuditEvents,
@@ -30,6 +32,7 @@ import type {
   MarketQuality,
   NotificationSettings,
   RunnerHealth,
+  WorkspaceUsage,
   Severity,
   WorkspaceAlert,
 } from "./types";
@@ -67,6 +70,12 @@ export default function OperationsPage() {
     null,
   );
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
+  const [usage, setUsage] = useState<WorkspaceUsage | null>(null);
+  const [usageLimits, setUsageLimits] = useState({
+    backtests_limit: "",
+    paper_orders_limit: "",
+    api_requests_limit: "",
+  });
   const [emailEnabled, setEmailEnabled] = useState(true);
   const [webhookUrl, setWebhookUrl] = useState("");
   const [quietStart, setQuietStart] = useState("");
@@ -114,6 +123,7 @@ export default function OperationsPage() {
     setDeliveries([]);
     setRunnerHealth(null);
     setSettings(null);
+    setUsage(null);
     if (!user || !workspaceId) return;
     let active = true;
     setLoadError(null);
@@ -123,14 +133,24 @@ export default function OperationsPage() {
       listAlertDeliveries(workspaceId, deliveryFilter),
       getRunnerHealth(workspaceId),
       getNotificationSettings(workspaceId),
+      getWorkspaceUsage(workspaceId),
     ])
-      .then(([alertList, eventList, deliveryList, health, notification]) => {
+      .then(([alertList, eventList, deliveryList, health, notification, usageData]) => {
         if (!active) return;
         setAlerts(alertList);
         setEvents(eventList);
         setDeliveries(deliveryList);
         setRunnerHealth(health);
         setSettings(notification);
+        setUsage(usageData);
+        setUsageLimits({
+          backtests_limit:
+            usageData.backtests_limit === null ? "" : String(usageData.backtests_limit),
+          paper_orders_limit:
+            usageData.paper_orders_limit === null ? "" : String(usageData.paper_orders_limit),
+          api_requests_limit:
+            usageData.api_requests_limit === null ? "" : String(usageData.api_requests_limit),
+        });
         setEmailEnabled(notification.email_enabled);
         setWebhookUrl(notification.webhook_url);
         setQuietStart(notification.quiet_hours_start ?? "");
@@ -194,6 +214,25 @@ export default function OperationsPage() {
       setQuietEnd(updated.quiet_hours_end ?? "");
       setSettingsMessage("Alert settings saved.");
       await refreshDeliveriesAndEvents();
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSaveUsage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspaceId) return;
+    setBusy("usage");
+    setActionError(null);
+    try {
+      const updated = await updateWorkspaceUsage(workspaceId, {
+        backtests_limit: usageLimits.backtests_limit ? Number(usageLimits.backtests_limit) : null,
+        paper_orders_limit: usageLimits.paper_orders_limit ? Number(usageLimits.paper_orders_limit) : null,
+        api_requests_limit: usageLimits.api_requests_limit ? Number(usageLimits.api_requests_limit) : null,
+      });
+      setUsage(updated);
     } catch (error) {
       setActionError(errorMessage(error));
     } finally {
@@ -688,6 +727,82 @@ export default function OperationsPage() {
                       </tbody>
                     </table>
                   </div>
+                )}
+              </section>
+
+              <section className="card">
+                <h2>Usage and quotas</h2>
+                {usage ? (
+                  <>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Backtests</span>
+                        <strong>
+                          {usage.backtests_used} / {usage.backtests_limit ?? "∞"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Paper orders</span>
+                        <strong>
+                          {usage.paper_orders_used} / {usage.paper_orders_limit ?? "∞"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">API requests</span>
+                        <strong>
+                          {usage.api_requests_used} / {usage.api_requests_limit ?? "∞"}
+                        </strong>
+                      </div>
+                    </div>
+                    <form onSubmit={handleSaveUsage}>
+                      <div className="grid">
+                        <div className="field">
+                          <label>Backtest limit</label>
+                          <input
+                            value={usageLimits.backtests_limit}
+                            onChange={(event) =>
+                              setUsageLimits((current) => ({
+                                ...current,
+                                backtests_limit: event.target.value,
+                              }))
+                            }
+                            placeholder="Leave empty for no limit"
+                          />
+                        </div>
+                        <div className="field">
+                          <label>Paper order limit</label>
+                          <input
+                            value={usageLimits.paper_orders_limit}
+                            onChange={(event) =>
+                              setUsageLimits((current) => ({
+                                ...current,
+                                paper_orders_limit: event.target.value,
+                              }))
+                            }
+                            placeholder="Leave empty for no limit"
+                          />
+                        </div>
+                        <div className="field">
+                          <label>API request limit</label>
+                          <input
+                            value={usageLimits.api_requests_limit}
+                            onChange={(event) =>
+                              setUsageLimits((current) => ({
+                                ...current,
+                                api_requests_limit: event.target.value,
+                              }))
+                            }
+                            placeholder="Leave empty for no limit"
+                          />
+                        </div>
+                      </div>
+                      <button type="submit" disabled={busy === "usage"}>
+                        {busy === "usage" ? "Saving…" : "Save usage limits"}
+                      </button>
+                    </form>
+                  </>
+                ) : (
+                  <p className="muted">Loading usage…</p>
                 )}
               </section>
 
