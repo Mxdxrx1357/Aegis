@@ -10,7 +10,7 @@ from django.db.models import ProtectedError
 from django.test import TestCase
 from django.utils import timezone
 
-from apps.markets.models import Candle, Instrument
+from apps.markets.models import Candle, CorporateAction, Instrument
 
 
 def make_instrument(**overrides):
@@ -214,3 +214,79 @@ class CandleModelTests(TestCase):
         with self.assertRaises(ProtectedError):
             self.instrument.delete()
         self.assertTrue(Instrument.objects.filter(pk=self.instrument.pk).exists())
+
+
+class CorporateActionModelTests(TestCase):
+    def setUp(self):
+        self.instrument = make_instrument(
+            market=Instrument.Market.EQUITY,
+            exchange="NASDAQ",
+            symbol="AAPL",
+            base_currency="",
+            quote_currency="USD",
+        )
+
+    def test_create_dividend(self):
+        action = CorporateAction.objects.create(
+            instrument=self.instrument,
+            action_type=CorporateAction.ActionType.DIVIDEND,
+            ex_date=datetime(2025, 3, 1, tzinfo=dt_timezone.utc).date(),
+            amount=Decimal("0.25"),
+            currency="USD",
+        )
+        self.assertEqual(action.status, CorporateAction.Status.PENDING)
+        self.assertEqual(str(action), "NASDAQ:AAPL dividend ex 2025-03-01")
+
+    def test_create_split(self):
+        action = CorporateAction.objects.create(
+            instrument=self.instrument,
+            action_type=CorporateAction.ActionType.SPLIT,
+            ex_date=datetime(2025, 4, 1, tzinfo=dt_timezone.utc).date(),
+            ratio=Decimal("2"),
+        )
+        self.assertEqual(action.ratio, Decimal("2"))
+
+    def test_unique_event_per_instrument(self):
+        CorporateAction.objects.create(
+            instrument=self.instrument,
+            action_type=CorporateAction.ActionType.DIVIDEND,
+            ex_date=datetime(2025, 3, 1, tzinfo=dt_timezone.utc).date(),
+            amount=Decimal("0.25"),
+        )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CorporateAction.objects.create(
+                instrument=self.instrument,
+                action_type=CorporateAction.ActionType.DIVIDEND,
+                ex_date=datetime(2025, 3, 1, tzinfo=dt_timezone.utc).date(),
+                amount=Decimal("0.30"),
+            )
+
+    def test_dividend_requires_amount(self):
+        action = CorporateAction(
+            instrument=self.instrument,
+            action_type=CorporateAction.ActionType.DIVIDEND,
+            ex_date=datetime(2025, 3, 1, tzinfo=dt_timezone.utc).date(),
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            action.full_clean()
+        self.assertIn("amount", ctx.exception.message_dict)
+
+    def test_split_requires_ratio(self):
+        action = CorporateAction(
+            instrument=self.instrument,
+            action_type=CorporateAction.ActionType.SPLIT,
+            ex_date=datetime(2025, 4, 1, tzinfo=dt_timezone.utc).date(),
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            action.full_clean()
+        self.assertIn("ratio", ctx.exception.message_dict)
+
+    def test_deleting_instrument_with_actions_is_protected(self):
+        CorporateAction.objects.create(
+            instrument=self.instrument,
+            action_type=CorporateAction.ActionType.DIVIDEND,
+            ex_date=datetime(2025, 3, 1, tzinfo=dt_timezone.utc).date(),
+            amount=Decimal("0.25"),
+        )
+        with self.assertRaises(ProtectedError):
+            self.instrument.delete()

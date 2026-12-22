@@ -327,3 +327,79 @@ class InstrumentQualityState(models.Model):
 
     def __str__(self) -> str:
         return f"Quality state for {self.instrument_id} {self.timeframe}"
+
+
+class CorporateAction(TimestampedModel):
+    """A corporate event that changes an instrument's price series.
+
+    Events such as dividends, splits, mergers and spin-offs change the meaning
+    of historical prices. Backtests and paper trading apply them to keep
+    returns comparable across the event date. The row is shared market data,
+    not scoped to a workspace.
+    """
+
+    class ActionType(models.TextChoices):
+        DIVIDEND = "dividend", "Dividend"
+        SPLIT = "split", "Stock split"
+        REVERSE_SPLIT = "reverse_split", "Reverse split"
+        MERGER = "merger", "Merger"
+        SPINOFF = "spinoff", "Spin-off"
+        RIGHTS = "rights", "Rights issue"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPLIED = "applied", "Applied"
+        CANCELLED = "cancelled", "Cancelled"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    instrument = models.ForeignKey(
+        Instrument,
+        on_delete=models.PROTECT,
+        related_name="corporate_actions",
+    )
+    action_type = models.CharField(max_length=16, choices=ActionType.choices)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    ex_date = models.DateField(help_text="First trading day the action applies.")
+    record_date = models.DateField(null=True, blank=True)
+    pay_date = models.DateField(null=True, blank=True)
+    amount = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Cash amount per share for dividends.",
+    )
+    ratio = models.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS,
+        decimal_places=QUANTITY_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Split ratio, for example 2 for a 2-for-1 split.",
+    )
+    currency = models.CharField(max_length=12, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["ex_date", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["instrument", "action_type", "ex_date"],
+                name="corporate_action_unique_event",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["instrument", "ex_date"], name="corp_action_instr_exdate_idx"),
+            models.Index(fields=["status"], name="corp_action_status_idx"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.action_type == self.ActionType.DIVIDEND and self.amount is None:
+            raise ValidationError({"amount": "Dividends require an amount."})
+        if self.action_type in {self.ActionType.SPLIT, self.ActionType.REVERSE_SPLIT} and self.ratio is None:
+            raise ValidationError({"ratio": "Splits require a ratio."})
+
+    def __str__(self) -> str:
+        return f"{self.instrument} {self.action_type} ex {self.ex_date}"
