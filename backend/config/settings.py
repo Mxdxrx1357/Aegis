@@ -228,6 +228,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.workspaces.tasks.record_celery_heartbeat",
         "schedule": 60.0,
     },
+    "cleanup-old-audit-logs": {
+        "task": "apps.workspaces.tasks.cleanup_old_audit_logs",
+        "schedule": 24 * 60 * 60.0,
+    },
     "check-service-heartbeats": {
         "task": "apps.workspaces.tasks.check_service_heartbeats",
         "schedule": 60.0,
@@ -358,6 +362,7 @@ PAPER_DRIFT_AUTO_PAUSE_ENABLED = os.environ.get(
     "PAPER_DRIFT_AUTO_PAUSE_ENABLED", "false"
 ).strip().lower() in {"1", "true", "yes", "on"}
 REPORTING_MAX_ROWS = int(os.environ.get("REPORTING_MAX_ROWS", "10000"))
+AUDIT_LOG_RETENTION_DAYS = int(os.environ.get("AUDIT_LOG_RETENTION_DAYS", "365"))
 
 # --- Account security ---------------------------------------------------------
 REQUIRE_EMAIL_VERIFICATION = os.environ.get(

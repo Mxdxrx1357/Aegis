@@ -6,6 +6,7 @@ from django.utils import timezone
 from .models import ServiceHeartbeat
 from .services import (
     check_service_health as check_service_health_service,
+    cleanup_old_audit_logs as cleanup_old_audit_logs_service,
     escalate_stale_alerts,
     process_due_alert_deliveries,
     record_service_heartbeat,
@@ -32,6 +33,12 @@ def record_celery_heartbeat() -> str:
         {"recorded_at": timezone.now().isoformat()},
     )
     return "ok"
+
+
+@shared_task
+def cleanup_old_audit_logs() -> int:
+    """Delete audit logs older than the configured retention window."""
+    return cleanup_old_audit_logs_service()
 
 
 @shared_task

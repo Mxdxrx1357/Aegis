@@ -955,6 +955,15 @@ def update_portfolio_limits(
     return portfolio_limits
 
 
+def cleanup_old_audit_logs(*, retention_days: int | None = None, now=None) -> int:
+    """Delete audit logs older than the retention window. Return count."""
+    now = now or timezone.now()
+    days = int(retention_days if retention_days is not None else getattr(settings, "AUDIT_LOG_RETENTION_DAYS", 365))
+    cutoff = now - timedelta(days=days)
+    deleted, _ = AuditLog.objects.filter(created_at__lt=cutoff).delete()
+    return deleted
+
+
 def _unique_slug(base: str) -> str:
     """Return a slug that no workspace uses yet. Append -2, -3, ... if needed."""
     base = base[:58] or "workspace"
