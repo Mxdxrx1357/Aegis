@@ -1,8 +1,10 @@
 """Authentication business rules."""
 
 import hashlib
+import json
 import logging
 import secrets
+import urllib.request
 from datetime import timedelta
 
 from django.conf import settings
@@ -26,6 +28,54 @@ from .totp import (
 
 logger = logging.getLogger(__name__)
 EMAIL_TAKEN_MESSAGE = "An account with this email already exists."
+
+
+def verify_google_id_token(id_token: str) -> dict:
+    """Verify a Google ID token and return its claims."""
+    id_token = (id_token or "").strip()
+    if not id_token:
+        raise ValidationError({"id_token": "ID token is required."})
+    url = f"https://oauth2.googleapis.com/tokeninfo?id_token={id_token}"
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:
+            claims = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise ValidationError({"id_token": "Google ID token is invalid."}) from exc
+    if claims.get("email_verified") not in (True, "true"):
+        raise ValidationError({"id_token": "Google email is not verified."})
+    if not claims.get("email"):
+        raise ValidationError({"id_token": "Google token has no email."})
+    return claims
+
+
+def login_with_google(id_token: str):
+    """Verify a Google ID token and return or create the matching user."""
+    claims = verify_google_id_token(id_token)
+    email = claims["email"].strip().lower()
+    full_name = claims.get("name", "")
+    user = User.objects.filter(email=email).first()
+    if user is None:
+        user = User.objects.create_user(email=email, password=secrets.token_urlsafe(32), full_name=full_name)
+        user.email_verified = True
+        user.email_verified_at = timezone.now()
+        user.save(update_fields=["email_verified", "email_verified_at", "updated_at"])
+    else:
+        if not user.email_verified:
+            user.email_verified = True
+            user.email_verified_at = timezone.now()
+            user.save(update_fields=["email_verified", "email_verified_at", "updated_at"])
+    # Link to workspaces with Google SSO for the email domain.
+    domain = email.split("@")[-1]
+    from apps.workspaces.models import WorkspaceSSOSettings
+    for sso in WorkspaceSSOSettings.objects.filter(provider="google", domain=domain):
+        from apps.workspaces.models import Membership, Workspace
+
+        workspace = sso.workspace
+        if not Membership.objects.filter(workspace=workspace, user=user).exists():
+            Membership.objects.create(
+                workspace=workspace, user=user, role=Membership.Role.MEMBER
+            )
+    return user
 
 
 def register_user(*, email: str, password: str, full_name: str = "") -> User:

@@ -25,6 +25,7 @@ from .services import (
     create_two_factor_challenge,
     disable_two_factor,
     enable_two_factor,
+    login_with_google,
     register_user,
     request_email_verification,
     request_password_reset,
@@ -214,6 +215,22 @@ class TwoFactorDisableView(APIView):
         except DjangoValidationError as exc:
             raise _as_drf_error(exc) from exc
         return Response({"two_factor_enabled": False})
+
+
+class GoogleSSOLoginView(APIView):
+    """Sign in with a verified Google ID token."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        id_token = request.data.get("id_token")
+        try:
+            user = login_with_google(id_token)
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        login(request, user)
+        return Response(UserSerializer(user).data)
 
 
 class LogoutView(APIView):

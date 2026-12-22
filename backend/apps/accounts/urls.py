@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     EmailVerificationResendView,
     EmailVerifyView,
+    GoogleSSOLoginView,
     LoginView,
     LogoutView,
     MeView,
@@ -20,6 +21,7 @@ app_name = "accounts"
 urlpatterns = [
     path("signup/", SignupView.as_view(), name="signup"),
     path("login/", LoginView.as_view(), name="login"),
+    path("sso/google/", GoogleSSOLoginView.as_view(), name="sso-google"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("me/", MeView.as_view(), name="me"),
     path("password-reset/", PasswordResetRequestView.as_view(), name="password-reset"),
