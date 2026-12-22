@@ -201,6 +201,41 @@ class HeartbeatAndAlertTests(BaseCase):
         self.assertIn('"text"', delivered["body"])
         self.assertIn("Slack test", delivered["body"])
 
+    def test_teams_webhook_uses_message_card(self):
+        delivered = {}
+
+        class FakeResponse:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            delivered["body"] = request.data.decode("utf-8")
+            return FakeResponse()
+
+        update_notification_settings(
+            workspace=self.workspace,
+            webhook_url="https://outlook.office.com/webhook/X",
+            webhook_format="teams",
+            webhook_min_severity="info",
+        )
+        with patch("apps.workspaces.services.urllib.request.urlopen", fake_urlopen):
+            alert = Alert.objects.create(
+                workspace=self.workspace,
+                kind=Alert.Kind.LINK_FAILURE,
+                summary="Teams test",
+                detail="Details",
+            )
+            from apps.workspaces.services import queue_alert_deliveries
+
+            queue_alert_deliveries(alert.pk, "opened")
+        self.assertIn('MessageCard', delivered["body"])
+        self.assertIn("Teams test", delivered["body"])
+
 
 class ApiTokenTests(BaseCase):
     def test_token_is_read_only_and_workspace_scoped(self):
