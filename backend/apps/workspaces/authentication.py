@@ -1,4 +1,4 @@
-"""Bearer token authentication for read-only workspace API tokens."""
+"""Bearer token authentication for workspace API tokens."""
 
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed

@@ -271,6 +271,69 @@ class ApiTokenTests(BaseCase):
         )
         self.assertEqual(response.status_code, 401)
 
+    def test_write_token_can_change_data_in_its_workspace_only(self):
+        token, raw = create_api_token(
+            workspace=self.workspace,
+            name="Writer",
+            actor=self.user,
+            scopes=["read", "write"],
+        )
+        self.assertEqual(token.scopes, ["read", "write"])
+        client = APIClient()
+        response = client.post(
+            f"/api/v1/workspaces/{self.workspace.id}/api-tokens/",
+            {"name": "Second"},
+            HTTP_AUTHORIZATION=f"Bearer {raw}",
+        )
+        self.assertEqual(response.status_code, 201)
+        other = create_workspace(name="Other Write", owner=self.user)
+        response = client.post(
+            f"/api/v1/workspaces/{other.id}/api-tokens/",
+            {"name": "Blocked"},
+            HTTP_AUTHORIZATION=f"Bearer {raw}",
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_token_scopes_are_enforced_and_validated(self):
+        _token, write_only = create_api_token(
+            workspace=self.workspace,
+            name="Write only",
+            actor=self.user,
+            scopes=["write"],
+        )
+        client = APIClient()
+        response = client.get(
+            f"/api/v1/workspaces/{self.workspace.id}/alerts/",
+            HTTP_AUTHORIZATION=f"Bearer {write_only}",
+        )
+        self.assertEqual(response.status_code, 403)
+        for bad in ([], ["admin"], "read"):
+            with self.assertRaises(ValidationError):
+                create_api_token(
+                    workspace=self.workspace,
+                    name=f"Bad {bad}",
+                    actor=self.user,
+                    scopes=bad,
+                )
+
+    def test_api_creates_token_with_requested_scopes(self):
+        client = APIClient()
+        client.force_login(self.user)
+        response = client.post(
+            f"/api/v1/workspaces/{self.workspace.id}/api-tokens/",
+            {"name": "Automation", "scopes": ["read", "write"]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["scopes"], ["read", "write"])
+        self.assertTrue(response.json()["token"].startswith("aeg_"))
+        response = client.post(
+            f"/api/v1/workspaces/{self.workspace.id}/api-tokens/",
+            {"name": "Bad", "scopes": ["admin"]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+
 
 class MarketQualityTests(BaseCase):
     @override_settings(PAPER_DATA_QUALITY_BLOCK_ENABLED=True)

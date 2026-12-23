@@ -848,14 +848,33 @@ def _token_hash(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def clean_api_token_scopes(scopes) -> list[str]:
+    """Return a deduplicated scope list, defaulting to read-only."""
+    if scopes is None:
+        scopes = [ApiToken.READ]
+    if not isinstance(scopes, (list, tuple)) or not scopes:
+        raise ValidationError({"scopes": "At least one scope is required."})
+    allowed = {scope for scope, _ in ApiToken.SCOPE_CHOICES}
+    cleaned = list(dict.fromkeys(scopes))
+    if any(scope not in allowed for scope in cleaned):
+        raise ValidationError({"scopes": "Scopes must be read or write."})
+    return cleaned
+
+
 def create_api_token(
-    *, workspace: Workspace, name: str, actor: User | None = None, expires_at=None
+    *,
+    workspace: Workspace,
+    name: str,
+    actor: User | None = None,
+    scopes=None,
+    expires_at=None,
 ) -> tuple[ApiToken, str]:
     name = (name or "").strip()
     if not name:
         raise ValidationError({"name": "Token name cannot be empty."})
     if ApiToken.objects.filter(workspace=workspace, name=name, revoked_at__isnull=True).exists():
         raise ValidationError({"name": "An active token with this name already exists."})
+    scopes = clean_api_token_scopes(scopes)
     raw = f"aeg_{secrets.token_urlsafe(32)}"
     token = ApiToken.objects.create(
         workspace=workspace,
@@ -863,6 +882,7 @@ def create_api_token(
         prefix=raw[:10],
         token_hash=_token_hash(raw),
         created_by=actor,
+        scopes=scopes,
         expires_at=expires_at,
     )
     record_audit_event(
@@ -871,7 +891,7 @@ def create_api_token(
         actor=actor,
         target_type="api_token",
         target_id=str(token.id),
-        metadata={"name": token.name, "prefix": token.prefix},
+        metadata={"name": token.name, "prefix": token.prefix, "scopes": token.scopes},
     )
     return token, raw
 

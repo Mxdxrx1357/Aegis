@@ -67,6 +67,7 @@ export type ApiToken = {
   id: string;
   name: string;
   prefix: string;
+  scopes: string[];
   token?: string;
   created_by_email?: string | null;
   last_used_at: string | null;

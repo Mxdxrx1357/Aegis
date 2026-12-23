@@ -377,6 +377,7 @@ class ApiTokenListCreateView(APIView):
             token, raw = create_api_token(
                 workspace=membership.workspace,
                 name=serializer.validated_data["name"],
+                scopes=serializer.validated_data.get("scopes"),
                 expires_at=serializer.validated_data.get("expires_at"),
                 actor=request.user,
             )

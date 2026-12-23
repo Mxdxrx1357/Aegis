@@ -45,6 +45,7 @@ export default function AdvancedOperations({
   const [reports, setReports] = useState<ScheduledReport[]>([]);
   const [newToken, setNewToken] = useState<ApiToken | null>(null);
   const [tokenName, setTokenName] = useState("");
+  const [tokenScope, setTokenScope] = useState("read");
   const [reportName, setReportName] = useState("");
   const [reportFrequency, setReportFrequency] = useState("daily");
   const [reportRecipients, setReportRecipients] = useState("");
@@ -113,9 +114,11 @@ export default function AdvancedOperations({
     setBusy("token");
     setError(null);
     try {
-      const created = await createApiToken(workspaceId, tokenName.trim());
+      const scopes = tokenScope === "write" ? ["read", "write"] : ["read"];
+      const created = await createApiToken(workspaceId, tokenName.trim(), scopes);
       setNewToken(created);
       setTokenName("");
+      setTokenScope("read");
       setTokens(await listApiTokens(workspaceId));
     } catch (tokenError) {
       setError(errorMessage(tokenError));
@@ -297,7 +300,7 @@ export default function AdvancedOperations({
 
       <section className="card">
         <h2>API tokens</h2>
-        <p className="muted">Read-only bearer tokens can read one workspace. They cannot change data.</p>
+        <p className="muted">Bearer tokens work in one workspace. Read tokens can only read. Write tokens can also change data.</p>
         <form onSubmit={handleCreateToken}>
           <div className="field">
             <label htmlFor="api-token-name">Token name</label>
@@ -306,6 +309,17 @@ export default function AdvancedOperations({
               value={tokenName}
               onChange={(event) => setTokenName(event.target.value)}
             />
+          </div>
+          <div className="field">
+            <label htmlFor="api-token-scope">Access</label>
+            <select
+              id="api-token-scope"
+              value={tokenScope}
+              onChange={(event) => setTokenScope(event.target.value)}
+            >
+              <option value="read">Read only</option>
+              <option value="write">Read and write</option>
+            </select>
           </div>
           <button type="submit" disabled={busy === "token"}>Create token</button>
         </form>
@@ -316,12 +330,13 @@ export default function AdvancedOperations({
         ) : null}
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Name</th><th>Prefix</th><th>Status</th><th>Last used</th><th>Action</th></tr></thead>
+            <thead><tr><th>Name</th><th>Prefix</th><th>Access</th><th>Status</th><th>Last used</th><th>Action</th></tr></thead>
             <tbody>
               {tokens.map((token) => (
                 <tr key={token.id}>
                   <td>{token.name}</td>
                   <td>{token.prefix}</td>
+                  <td>{token.scopes.join(", ")}</td>
                   <td>{token.revoked_at ? "Revoked" : "Active"}</td>
                   <td>{token.last_used_at ? new Date(token.last_used_at).toLocaleString() : "Never"}</td>
                   <td>

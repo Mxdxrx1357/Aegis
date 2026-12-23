@@ -1,4 +1,4 @@
-"""Middleware that enforces read-only workspace scope for API tokens."""
+"""Middleware that enforces API token scopes and workspace scope."""
 
 import re
 
@@ -7,10 +7,11 @@ from django.http import JsonResponse
 from .services import resolve_api_token
 
 _WORKSPACE_PATH = re.compile(r"^/api/v1/workspaces/([0-9a-fA-F-]{32,36})/")
+_SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
 class ApiTokenScopeMiddleware:
-    """Reject unsafe or cross-workspace requests made with a bearer token."""
+    """Reject requests outside the token's workspace or missing a scope."""
 
     def __init__(self, get_response):
         self.get_response = get_response
@@ -27,12 +28,15 @@ class ApiTokenScopeMiddleware:
                 )
             request._resolved_api_token = token
             request.api_token = token
-            if request.method not in ("GET", "HEAD", "OPTIONS"):
+            required = "read" if request.method in _SAFE_METHODS else "write"
+            if required not in token.scopes:
+                detail = (
+                    "This API token can read only."
+                    if required == "read"
+                    else "This API token cannot change data."
+                )
                 return JsonResponse(
-                    {
-                        "detail": "API tokens are read-only. Use a signed-in session for changes.",
-                        "code": "token_read_only",
-                    },
+                    {"detail": detail, "code": "token_scope_required"},
                     status=403,
                 )
             match = _WORKSPACE_PATH.match(request.path)

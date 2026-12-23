@@ -572,8 +572,8 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/snooze/` | Snooze one alert (`snoozed_until`) |
 | POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/assign/` | Assign an alert (`assigned_to`) or clear it |
 | GET | `/api/v1/workspaces/{workspace_id}/system-health/` | Service heartbeats and queue backlog health |
-| GET | `/api/v1/workspaces/{workspace_id}/api-tokens/` | List read-only workspace API tokens |
-| POST | `/api/v1/workspaces/{workspace_id}/api-tokens/` | Create a read-only API token. The raw token shows once |
+| GET | `/api/v1/workspaces/{workspace_id}/api-tokens/` | List workspace API tokens |
+| POST | `/api/v1/workspaces/{workspace_id}/api-tokens/` | Create an API token with `read` and optional `write` scopes. The raw token shows once |
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/` | Revoke an API token |
 | GET | `/api/v1/workspaces/{workspace_id}/reports/` | List scheduled CSV reports |
 | POST | `/api/v1/workspaces/{workspace_id}/reports/` | Create a daily or weekly CSV report |

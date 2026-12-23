@@ -23,7 +23,8 @@ All notable changes to Project Aegis are listed here. The format follows
   formats.
 - Paper account reset, clone, archive, cash adjustment, bulk pause/resume and
   an incident timeline.
-- Read-only workspace API tokens and scheduled CSV reports by email.
+- Workspace API tokens with `read` and `write` scopes, and scheduled CSV
+  reports by email.
 - Faster browser tests with `AEGIS_FAST_PASSWORD_HASHER=1` and the
   `prepare_e2e` management command.
 - Alert delivery retries with exponential backoff, failed-delivery view,

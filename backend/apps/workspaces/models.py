@@ -527,8 +527,16 @@ class ServiceHeartbeat(models.Model):
         return f"{self.service} at {self.last_seen}"
 
 
+def default_api_token_scopes():
+    return ["read"]
+
+
 class ApiToken(models.Model):
-    """A workspace-scoped read-only bearer token for automation."""
+    """A workspace-scoped bearer token for automation."""
+
+    READ = "read"
+    WRITE = "write"
+    SCOPE_CHOICES = [(READ, "Read"), (WRITE, "Write")]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(
@@ -544,7 +552,7 @@ class ApiToken(models.Model):
         blank=True,
         related_name="created_api_tokens",
     )
-    read_only = models.BooleanField(default=True)
+    scopes = models.JSONField(default=default_api_token_scopes)
     expires_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
     last_used_at = models.DateTimeField(null=True, blank=True)

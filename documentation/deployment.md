@@ -219,12 +219,13 @@ Discord webhooks receive `content`.
 
 ### API tokens
 
-Create read-only workspace API tokens on `/operations` or with
+Create workspace API tokens on `/operations` or with
 `POST /api/v1/workspaces/{workspace_id}/api-tokens/`. The raw token appears
 once. Send it as `Authorization: Bearer <token>`. Tokens can read one
-workspace and cannot change data; unsafe methods return 403 and paths outside
-the token workspace return 404. Revoke a token with
-`POST .../api-tokens/{token_id}/revoke/`.
+workspace. New tokens default to the `read` scope; pass `scopes` with
+`["read", "write"]` to allow changes. Unsafe methods need `write` and return
+403 without it, and paths outside the token workspace return 404. Revoke a
+token with `POST .../api-tokens/{token_id}/revoke/`.
 
 ### Data quality incidents and second provider
 

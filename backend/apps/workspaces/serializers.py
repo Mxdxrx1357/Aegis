@@ -180,7 +180,7 @@ class ApiTokenSerializer(serializers.ModelSerializer):
             "workspace_id",
             "name",
             "prefix",
-            "read_only",
+            "scopes",
             "expires_at",
             "revoked_at",
             "last_used_at",
@@ -192,6 +192,11 @@ class ApiTokenSerializer(serializers.ModelSerializer):
 
 class ApiTokenCreateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=120)
+    scopes = serializers.ListField(
+        child=serializers.ChoiceField(choices=ApiToken.SCOPE_CHOICES),
+        required=False,
+        allow_empty=False,
+    )
     expires_at = serializers.DateTimeField(required=False, allow_null=True)
 
 

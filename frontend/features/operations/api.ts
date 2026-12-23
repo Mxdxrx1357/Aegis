@@ -132,9 +132,13 @@ export function listApiTokens(workspaceId: string): Promise<ApiToken[]> {
   return apiFetch<ApiToken[]>(`/workspaces/${workspaceId}/api-tokens/`);
 }
 
-export function createApiToken(workspaceId: string, name: string): Promise<ApiToken> {
+export function createApiToken(
+  workspaceId: string,
+  name: string,
+  scopes: string[] = ["read"],
+): Promise<ApiToken> {
   return apiFetch<ApiToken>(`/workspaces/${workspaceId}/api-tokens/`, {
-    method: "POST", body: JSON.stringify({ name }),
+    method: "POST", body: JSON.stringify({ name, scopes }),
   });
 }
 
