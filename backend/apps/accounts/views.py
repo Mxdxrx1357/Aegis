@@ -225,8 +225,14 @@ class GoogleSSOLoginView(APIView):
 
     def post(self, request):
         id_token = request.data.get("id_token")
+        workspace_id = request.data.get("workspace_id")
+        workspace_slug = request.data.get("workspace_slug")
         try:
-            user = login_with_google(id_token)
+            user = login_with_google(
+                id_token=id_token,
+                workspace_id=workspace_id,
+                workspace_slug=workspace_slug,
+            )
         except DjangoValidationError as exc:
             raise _as_drf_error(exc) from exc
         login(request, user)

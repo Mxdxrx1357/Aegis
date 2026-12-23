@@ -48,33 +48,51 @@ def verify_google_id_token(id_token: str) -> dict:
     return claims
 
 
-def login_with_google(id_token: str):
-    """Verify a Google ID token and return or create the matching user."""
+def login_with_google(
+    *,
+    id_token: str,
+    workspace_id=None,
+    workspace_slug: str | None = None,
+):
+    """Verify a Google ID token against one configured workspace."""
     claims = verify_google_id_token(id_token)
     email = claims["email"].strip().lower()
+    audience = claims.get("aud")
+    domain = email.split("@")[-1]
+
+    from apps.workspaces.models import Workspace, WorkspaceSSOSettings
+
+    if workspace_id is not None:
+        workspace = Workspace.objects.filter(pk=workspace_id).first()
+    else:
+        workspace = Workspace.objects.filter(slug=workspace_slug).first() if workspace_slug else None
+    if workspace is None:
+        raise ValidationError({"workspace": "Workspace is required for SSO."})
+    sso = WorkspaceSSOSettings.objects.filter(workspace=workspace).first()
+    if sso is None or sso.provider != "google":
+        raise ValidationError({"workspace": "Google SSO is not configured for this workspace."})
+    if (sso.domain or "").strip().lower() != domain:
+        raise ValidationError({"email": "Email domain is not allowed for this workspace."})
+    if not sso.client_id or audience != sso.client_id:
+        raise ValidationError({"id_token": "Google token audience does not match."})
+
     full_name = claims.get("name", "")
     user = User.objects.filter(email=email).first()
     if user is None:
-        user = User.objects.create_user(email=email, password=secrets.token_urlsafe(32), full_name=full_name)
+        user = User.objects.create_user(
+            email=email,
+            password=secrets.token_urlsafe(32),
+            full_name=full_name,
+        )
+    if not user.email_verified:
         user.email_verified = True
         user.email_verified_at = timezone.now()
         user.save(update_fields=["email_verified", "email_verified_at", "updated_at"])
-    else:
-        if not user.email_verified:
-            user.email_verified = True
-            user.email_verified_at = timezone.now()
-            user.save(update_fields=["email_verified", "email_verified_at", "updated_at"])
-    # Link to workspaces with Google SSO for the email domain.
-    domain = email.split("@")[-1]
-    from apps.workspaces.models import WorkspaceSSOSettings
-    for sso in WorkspaceSSOSettings.objects.filter(provider="google", domain=domain):
-        from apps.workspaces.models import Membership, Workspace
 
-        workspace = sso.workspace
-        if not Membership.objects.filter(workspace=workspace, user=user).exists():
-            Membership.objects.create(
-                workspace=workspace, user=user, role=Membership.Role.MEMBER
-            )
+    from apps.workspaces.models import Membership
+
+    if not Membership.objects.filter(workspace=workspace, user=user).exists():
+        Membership.objects.create(workspace=workspace, user=user, role=Membership.Role.MEMBER)
     return user
 
 

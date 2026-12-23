@@ -22,14 +22,47 @@ class AegisClient:
         with urllib.request.urlopen(request) as response:
             return json.loads(response.read().decode("utf-8"))
 
+    def request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+        return self._request(method, path, payload)
+
     def list_workspaces(self) -> list[dict[str, Any]]:
         return self._request("GET", "/api/v1/workspaces/")
+
+    def create_workspace(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/workspaces/", payload)
+
+    def list_instruments(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/api/v1/instruments/")
 
     def list_backtests(self, workspace_id: str) -> list[dict[str, Any]]:
         return self._request("GET", f"/api/v1/workspaces/{workspace_id}/backtests/")
 
+    def get_backtest(self, workspace_id: str, run_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/api/v1/workspaces/{workspace_id}/backtests/{run_id}/")
+
     def submit_backtest(self, workspace_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", f"/api/v1/workspaces/{workspace_id}/backtests/", payload)
+
+    def submit_portfolio_backtest(self, workspace_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/api/v1/workspaces/{workspace_id}/backtests/portfolio/", payload)
+
+    def submit_sweep(self, workspace_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/api/v1/workspaces/{workspace_id}/backtests/sweeps/", payload)
+
+    def list_paper_accounts(self, workspace_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"/api/v1/workspaces/{workspace_id}/paper/accounts/")
+
+    def create_paper_account(self, workspace_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/api/v1/workspaces/{workspace_id}/paper/accounts/", payload)
+
+    def list_reports(self, workspace_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"/api/v1/workspaces/{workspace_id}/reports/")
+
+    def get_sso_settings(self, workspace_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/api/v1/workspaces/{workspace_id}/sso/")
+
+    def update_sso_settings(self, workspace_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("PUT", f"/api/v1/workspaces/{workspace_id}/sso/", payload)
 
     def get_usage(self, workspace_id: str) -> dict[str, Any]:
         return self._request("GET", f"/api/v1/workspaces/{workspace_id}/usage/")
@@ -42,9 +75,6 @@ class AegisClient:
 
     def get_notification_settings(self, workspace_id: str) -> dict[str, Any]:
         return self._request("GET", f"/api/v1/workspaces/{workspace_id}/notifications/")
-
-    def list_paper_accounts(self, workspace_id: str) -> list[dict[str, Any]]:
-        return self._request("GET", f"/api/v1/workspaces/{workspace_id}/paper/accounts/")
 
     def place_paper_order(self, workspace_id: str, account_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request(
