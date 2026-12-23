@@ -15,16 +15,20 @@ const nextConfig: NextConfig = {
   experimental: { agentUpgrade: false },
   // Django URLs end with a slash. Keep it instead of redirecting.
   skipTrailingSlashRedirect: true,
-  async rewrites() {
-    return [
-      {
-        source: "/api/v1/:path*",
-        // Django routes end with a slash. :path* drops the trailing slash,
-        // so add it back on the destination.
-        destination: `${apiUrl}/api/v1/:path*/`,
-      },
-    ];
-  },
+  ...(staticExport
+    ? {}
+    : {
+        async rewrites() {
+          return [
+            {
+              source: "/api/v1/:path*",
+              // Django routes end with a slash. :path* drops the trailing slash,
+              // so add it back on the destination.
+              destination: `${apiUrl}/api/v1/:path*/`,
+            },
+          ];
+        },
+      }),
 };
 
 export default nextConfig;

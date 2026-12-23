@@ -1,6 +1,8 @@
 {
   "name": "aegis-desktop",
   "version": "0.1.0",
+  "description": "Aegis desktop app",
+  "author": "Aegis",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -10,7 +12,7 @@
     "electronDist": "node_modules/electron/dist",
     "appId": "com.aegis.desktop",
     "productName": "Aegis",
-    "win": { "target": "portable" },
+    "win": { "target": "nsis" },
     "extraResources": [
       {
         "from": "../backend/dist/aegis-backend.exe",

@@ -118,11 +118,10 @@ if os.environ.get("POSTGRES_DB"):
         }
     }
 else:
-    _sqlite_name = os.environ.get("AEGIS_DB_PATH") or (BASE_DIR / "db.sqlite3")
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": _sqlite_name,
+            "NAME": os.environ.get("AEGIS_DB_PATH", BASE_DIR / "db.sqlite3"),
         }
     }
 
@@ -148,6 +147,9 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+# Statically exported frontend directory for the desktop app.
+FRONTEND_DIR = os.environ.get("AEGIS_FRONTEND_DIR", "").strip()
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

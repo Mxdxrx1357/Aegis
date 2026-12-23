@@ -350,10 +350,10 @@ npm install
 npm run build
 ```
 
-The build writes `desktop/dist/Aegis 0.1.0.exe` (portable). Run it to start
-the app. Electron starts the bundled backend on `127.0.0.1:8000`, waits for
-its health check, then opens the dashboard. The backend uses a SQLite database
-in `%LOCALAPPDATA%\\Aegis\\aegis.sqlite3`.
+The build writes the Windows installer `desktop/dist/Aegis Setup 0.1.0.exe`.
+Run it to install and start the app. Electron starts the bundled backend on
+`127.0.0.1:8000`, waits for its health check, then opens the dashboard. The
+backend uses a SQLite database in `%LOCALAPPDATA%\\Aegis\\aegis.sqlite3`.
 
 The desktop build uses the local Electron copy in
 `desktop/node_modules/electron/dist`. If that folder is missing, download the

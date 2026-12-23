@@ -1,11 +1,8 @@
 """Root URL configuration for Project Aegis."""
 
+from django.conf import settings
 from django.contrib import admin
-import os
-from pathlib import Path
-
 from django.urls import include, path, re_path
-from django.http import FileResponse, Http404
 
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
@@ -26,7 +23,7 @@ from apps.workspaces.views import (
 
 from apps.strategies.views import RunnerHealthView
 
-from .views import healthz
+from .views import healthz, serve_frontend
 
 urlpatterns = [
     path("healthz/", healthz, name="healthz"),
@@ -119,19 +116,6 @@ urlpatterns = [
     path("api/v1/instruments/", include("apps.markets.urls")),
 ]
 
-# Serve a statically exported frontend when AEGIS_FRONTEND_DIR is set (desktop build).
-_frontend_dir = os.environ.get("AEGIS_FRONTEND_DIR", "").strip()
-if _frontend_dir:
-    _frontend_path = Path(_frontend_dir).resolve()
-
-    def _serve_frontend(request, path=""):
-        if path:
-            target = (_frontend_path / path).resolve()
-            if _frontend_path in target.parents and target.is_file():
-                return FileResponse(open(target, "rb"))
-        index = _frontend_path / "index.html"
-        if index.is_file():
-            return FileResponse(open(index, "rb"))
-        raise Http404
-
-    urlpatterns += [re_path(r"^(?!api/|admin/|static/|healthz/|api/schema/|api/docs/).*$", _serve_frontend)]
+# Serve the statically exported desktop frontend when it is configured.
+if settings.FRONTEND_DIR:
+    urlpatterns += [re_path(r"^(?!api/|admin/|healthz/).*$", serve_frontend)]
