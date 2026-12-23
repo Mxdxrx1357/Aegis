@@ -7,6 +7,10 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Desktop app improvements: an in-process scheduler runs background jobs
+  without Redis or Celery, eager task mode handles new candles at once, and
+  the Electron shell adds a startup screen, single-instance lock, remembered
+  window bounds, native menu, backend log file and safer navigation.
 - Broker connections for simulated and Alpaca accounts, encrypted broker
   credentials, account snapshots, a broker order ticket and a `/brokers` page.
   Live mode is guarded by `AEGIS_ALLOW_LIVE_TRADING`.

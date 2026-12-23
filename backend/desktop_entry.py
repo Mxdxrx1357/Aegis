@@ -20,6 +20,7 @@ def configure():
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
     os.environ.setdefault("DJANGO_DEBUG", "true")
     os.environ.setdefault("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost")
+    os.environ.setdefault("AEGIS_CELERY_TASK_ALWAYS_EAGER", "true")
 
 
 def main():
@@ -34,9 +35,15 @@ def main():
     from waitress import serve
 
     from config.wsgi import application
+    from desktop_scheduler import DesktopScheduler
 
     port = int(os.environ.get("AEGIS_PORT", "8000"))
-    serve(application, host="127.0.0.1", port=port)
+    scheduler = DesktopScheduler()
+    scheduler.start()
+    try:
+        serve(application, host="127.0.0.1", port=port)
+    finally:
+        scheduler.stop()
 
 
 if __name__ == "__main__":

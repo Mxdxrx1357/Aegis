@@ -219,7 +219,7 @@ instead of writing to each other's models directly.
 | Workers | Celery, Celery Beat, real-time Binance stream |
 | Quant | NumPy, Pandas, SciPy |
 | Frontend | Next.js, React, TypeScript |
-| Desktop | Electron shell with a bundled Django backend on Waitress (Windows `.exe`) |
+| Desktop | Electron shell with a bundled Django backend on Waitress and an in-process task scheduler (Windows `.exe`) |
 | Sandbox | Docker with a pinned Python base image |
 | Tests | Django test runner, pytest, pytest-django |
 
@@ -357,9 +357,13 @@ npm run build
 The build writes the Windows installer `desktop/dist/Aegis Setup 0.1.0.exe`.
 Run it to install and start the app. At startup, Electron picks a free
 localhost port and passes it to the backend. The backend runs with Waitress
-on `127.0.0.1`, and Electron waits for its health check before it opens the
-dashboard. The backend uses a SQLite database in
-`%LOCALAPPDATA%\\Aegis\\aegis.sqlite3`. CI builds the same installer in the
+on `127.0.0.1`, and Electron shows a startup screen until the health check
+passes. The backend uses a SQLite database in
+`%LOCALAPPDATA%\\Aegis\\aegis.sqlite3`. It runs Celery Beat tasks in a local
+background thread and runs signal tasks in eager mode, so the desktop app needs
+no Redis or separate worker. The window remembers its size and position, uses
+one instance only, and has a menu for the data folder, logs and zoom. Backend
+logs go to the desktop logs folder. CI builds the same installer in the
 `desktop` job and uploads it as the `aegis-desktop-windows` artifact.
 
 The desktop build uses the local Electron copy in
@@ -434,6 +438,7 @@ development only.
 | `AEGIS_ALLOW_LIVE_TRADING` | `false` | Set to `true` to allow live broker connections and orders. |
 | `AEGIS_BROKER_ENCRYPTION_KEY` | Django secret key | Key for encrypting broker credentials at rest. Set it in production. |
 | `AEGIS_BROKER_HTTP_TIMEOUT_SECONDS` | `10` | Broker HTTP request timeout in seconds. |
+| `AEGIS_CELERY_TASK_ALWAYS_EAGER` | `false` | Run Celery `.delay()` tasks inline. The desktop app sets this to `true`. |
 
 Market data sync timeframes (`1h`, `1d`) and lookback (`2 days`) are in
 `backend/config/settings.py`. See `.env.production.example` for the Compose

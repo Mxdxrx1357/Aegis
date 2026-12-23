@@ -9,6 +9,7 @@ from django.test import RequestFactory, SimpleTestCase, override_settings
 
 import desktop_entry
 from config.views import serve_frontend
+from desktop_scheduler import DesktopScheduler
 
 
 class ServeFrontendTests(SimpleTestCase):
@@ -66,6 +67,7 @@ class DesktopEntryTests(SimpleTestCase):
                     "DJANGO_SETTINGS_MODULE",
                     "DJANGO_DEBUG",
                     "DJANGO_ALLOWED_HOSTS",
+                    "AEGIS_CELERY_TASK_ALWAYS_EAGER",
                 ):
                     os.environ.pop(key, None)
                 with mock.patch.object(sys, "path", list(sys.path)):
@@ -81,3 +83,47 @@ class DesktopEntryTests(SimpleTestCase):
                 self.assertEqual(
                     os.environ["DJANGO_ALLOWED_HOSTS"], "127.0.0.1,localhost"
                 )
+                self.assertEqual(
+                    os.environ["AEGIS_CELERY_TASK_ALWAYS_EAGER"], "true"
+                )
+
+
+class DesktopSchedulerTests(SimpleTestCase):
+    def test_due_tasks_follow_schedule_and_survive_failures(self):
+        now = [100.0]
+        calls = []
+
+        def runner(path):
+            calls.append(path)
+            if path == "bad.task":
+                raise RuntimeError("boom")
+
+        schedule = {
+            "fast": {"task": "good.task", "schedule": 60.0},
+            "slow": {"task": "bad.task", "schedule": 120.0},
+        }
+        scheduler = DesktopScheduler(
+            schedule=schedule, clock=lambda: now[0], runner=runner
+        )
+        outcomes = scheduler.run_due()
+        self.assertEqual(calls, ["good.task", "bad.task"])
+        self.assertTrue(outcomes[0]["ok"])
+        self.assertFalse(outcomes[1]["ok"])
+        self.assertEqual(outcomes[1]["error"], "boom")
+
+        now[0] = 130.0
+        self.assertEqual(scheduler.due(), [])
+        now[0] = 160.0
+        outcomes = scheduler.run_due()
+        self.assertEqual(len(outcomes), 1)
+        self.assertEqual(outcomes[0]["task"], "fast")
+
+    def test_start_and_stop_background_thread(self):
+        scheduler = DesktopScheduler(
+            schedule={"fast": {"task": "good.task", "schedule": 60.0}},
+            runner=lambda path: None,
+        )
+        scheduler.start(poll_interval=0.05, initial_delay=100.0)
+        self.assertTrue(scheduler.is_running)
+        scheduler.stop(timeout=2.0)
+        self.assertFalse(scheduler.is_running)

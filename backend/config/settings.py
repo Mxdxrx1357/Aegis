@@ -123,6 +123,7 @@ else:
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": os.environ.get("AEGIS_DB_PATH", BASE_DIR / "db.sqlite3"),
+            "OPTIONS": {"timeout": 20},
         }
     }
 
@@ -188,6 +189,10 @@ REST_FRAMEWORK = {
 # Redis is the broker. Workers and Beat read the same settings module.
 
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0")
+CELERY_TASK_ALWAYS_EAGER = os.environ.get(
+    "AEGIS_CELERY_TASK_ALWAYS_EAGER", ""
+).strip().lower() in {"1", "true", "yes", "on"}
+CELERY_TASK_EAGER_PROPAGATES = False
 CELERY_TIMEZONE = "UTC"
 CELERY_BEAT_SCHEDULE = {
     "sync-binance-candles": {
