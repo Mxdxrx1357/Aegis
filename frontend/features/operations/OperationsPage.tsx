@@ -696,6 +696,11 @@ export default function OperationsPage() {
                 <p className="muted">
                   Latest 100 workspace events, newest first.
                 </p>
+                <p>
+                  <a href={`/api/v1/workspaces/${workspaceId}/audit/export/`}>
+                    Export CSV
+                  </a>
+                </p>
                 {events.length === 0 ? (
                   <p className="muted">No audit events in this workspace yet.</p>
                 ) : (
