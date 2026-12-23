@@ -7,9 +7,16 @@
     "build": "electron-builder --win"
   },
   "build": {
+    "electronDist": "node_modules/electron/dist",
     "appId": "com.aegis.desktop",
     "productName": "Aegis",
-    "win": { "target": "nsis" }
+    "win": { "target": "portable" },
+    "extraResources": [
+      {
+        "from": "../backend/dist/aegis-backend.exe",
+        "to": "backend/aegis-backend.exe"
+      }
+    ]
   },
   "devDependencies": {
     "electron": "^33.0.0",

@@ -215,12 +215,18 @@ instead of writing to each other's models directly.
 | Workers | Celery, Celery Beat, real-time Binance stream |
 | Quant | NumPy, Pandas, SciPy |
 | Frontend | Next.js, React, TypeScript |
+| Desktop | Electron shell with a bundled Django backend (Windows `.exe`) |
 | Sandbox | Docker with a pinned Python base image |
 | Tests | Django test runner, pytest, pytest-django |
 
 ## Quick start
 
-### Prerequisites
+You can run Aegis as a web app (Next.js + Django) or as a Windows desktop app
+(`.exe`) that starts its own bundled backend.
+
+### Run the web app
+
+#### Prerequisites
 
 - Python 3.12+
 - [Bun](https://bun.sh/) or Node.js 20+ for the frontend
@@ -246,7 +252,7 @@ python manage.py runserver 127.0.0.1:8000
 By default the backend uses SQLite (`backend/db.sqlite3`), so you can try the
 API without any services.
 
-### 2. Start the frontend
+#### 2. Start the frontend
 
 In a second terminal:
 
@@ -272,7 +278,7 @@ account with orders, equity snapshots and a strategy link, plus one completed
 backtest. Use `--email`, `--password` and `--workspace` to change the
 defaults.
 
-### 3. Optional: PostgreSQL and Redis
+#### 3. Optional: PostgreSQL and Redis
 
 ```bash
 docker compose up -d postgres redis
@@ -283,7 +289,7 @@ export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432
 python manage.py migrate
 ```
 
-### 4. Optional: build the strategy sandbox image
+#### 4. Optional: build the strategy sandbox image
 
 Real strategy runs and backtests need this image. Build it from the repository
 root:
@@ -292,7 +298,7 @@ root:
 docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
 ```
 
-### 5. Optional: run Celery worker, Beat and the real-time stream
+#### 5. Optional: run Celery worker, Beat and the real-time stream
 
 Background backtests, automatic paper trading, catch-up, market data sync and
 real-time candles need Redis, a worker, Beat and the stream worker. From
@@ -309,7 +315,7 @@ real-time stream and frontend, see
 [documentation/deployment.md](documentation/deployment.md) and
 `docker-compose.prod.yml`.
 
-### 6. Optional: verify the sandbox end to end
+#### 6. Optional: verify the sandbox end to end
 
 From the repository root with the virtualenv active and Docker running:
 
@@ -320,6 +326,38 @@ python scripts/verify_sandbox_backtest.py
 The script builds the image, creates a small verification workspace, runs one
 backtest through the sandbox and prints the result. It exits with code 1 on
 failure.
+
+### Run the desktop app (.exe)
+
+The desktop build bundles the Django backend and the exported frontend into
+one Windows executable. It does not need a separate server, Python or Node.js.
+
+Build the packaged backend, then the Electron app:
+
+```bash
+# 1. Build the desktop backend (bundles the exported frontend)
+cd frontend
+AEGIS_STATIC_EXPORT=1 bun run build
+cd ../backend
+pyinstaller --noconfirm --clean --onefile --name aegis-backend \
+  --collect-all celery --collect-all kombu \
+  --add-data "../frontend/out;frontend_out" \
+  --add-data "apps;apps" --paths . desktop_entry.py
+
+# 2. Build the Windows executable
+cd ../desktop
+npm install
+npm run build
+```
+
+The build writes `desktop/dist/Aegis 0.1.0.exe` (portable). Run it to start
+the app. Electron starts the bundled backend on `127.0.0.1:8000`, waits for
+its health check, then opens the dashboard. The backend uses a SQLite database
+in `%LOCALAPPDATA%\\Aegis\\aegis.sqlite3`.
+
+The desktop build uses the local Electron copy in
+`desktop/node_modules/electron/dist`. If that folder is missing, download the
+Electron binary before building.
 
 ## Configuration
 
@@ -657,6 +695,7 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 │   ├── features/            Feature modules and API clients
 │   ├── hooks/               Shared React hooks
 │   └── lib/                 Utilities
+├── desktop/                 Electron shell and Windows packaging
 ├── infrastructure/docker/   Sandbox, backend, worker and frontend images
 ├── documentation/           Architecture, database, conventions, deployment and ADRs
 ├── scripts/                 Verification scripts

@@ -24,6 +24,17 @@ bun run typecheck  # TypeScript only
 bun run e2e        # Playwright browser tests
 ```
 
+To build the static export used by the desktop `.exe`, set
+`AEGIS_STATIC_EXPORT=1`:
+
+```powershell
+$env:AEGIS_STATIC_EXPORT = "1"
+bun run build      # writes static files to out/
+```
+
+The desktop backend serves `out/`, so no Next.js server is needed in the
+desktop app.
+
 `npm run <script>` works the same way where Node.js is installed.
 
 ## Layout

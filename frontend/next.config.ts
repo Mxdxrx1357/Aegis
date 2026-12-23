@@ -7,7 +7,10 @@ const apiUrl = (process.env.AEGIS_API_URL ?? "http://127.0.0.1:8000").replace(
   "",
 );
 
+const staticExport = process.env.AEGIS_STATIC_EXPORT === "1";
+
 const nextConfig: NextConfig = {
+  output: staticExport ? "export" : undefined,
   agentRules: false,
   experimental: { agentUpgrade: false },
   // Django URLs end with a slash. Keep it instead of redirecting.

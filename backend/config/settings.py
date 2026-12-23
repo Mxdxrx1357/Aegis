@@ -118,10 +118,11 @@ if os.environ.get("POSTGRES_DB"):
         }
     }
 else:
+    _sqlite_name = os.environ.get("AEGIS_DB_PATH") or (BASE_DIR / "db.sqlite3")
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
+            "NAME": _sqlite_name,
         }
     }
 

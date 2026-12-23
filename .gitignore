@@ -9,6 +9,9 @@ __pycache__/
 db.sqlite3
 staticfiles/
 media/
+backend/build/
+backend/dist/
+backend/*.spec
 .env
 .env.*
 !.env.example
