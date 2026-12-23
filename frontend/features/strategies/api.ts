@@ -108,6 +108,12 @@ export function listWorkspaces(): Promise<Workspace[]> {
   return apiFetch<Workspace[]>("/workspaces/");
 }
 
+export function getWorkspaceSsoSettings(workspaceId: string): Promise<{ provider: string; client_id: string; domain: string }> {
+  return apiFetch<{ provider: string; client_id: string; domain: string }>(
+    `/workspaces/${workspaceId}/sso/`,
+  );
+}
+
 export function createWorkspace(name: string): Promise<Workspace> {
   return apiFetch<Workspace>("/workspaces/", {
     method: "POST",

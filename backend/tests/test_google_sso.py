@@ -30,7 +30,7 @@ class GoogleSSOTests(TestCase):
     def setUp(self):
         self.owner = User.objects.create_user(email="owner@example.com")
         self.workspace = create_workspace(name="Desk", owner=self.owner)
-        WorkspaceSSOSettings.objects.create(
+        self.sso = WorkspaceSSOSettings.objects.create(
             workspace=self.workspace,
             provider="google",
             domain="example.com",
@@ -96,3 +96,14 @@ class GoogleSSOTests(TestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertTrue(Membership.objects.filter(workspace=self.workspace, user=existing).exists())
+
+    def test_sso_settings_update(self):
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.patch(
+            f"/api/v1/workspaces/{self.workspace.id}/sso/",
+            {"provider": "google", "domain": "example.com", "client_id": "new-client"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.sso.refresh_from_db()
+        self.assertEqual(self.sso.client_id, "new-client")

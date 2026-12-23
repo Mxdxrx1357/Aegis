@@ -1,15 +1,75 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { getWorkspaceSsoSettings, listWorkspaces } from "@/features/strategies/api";
 import type { Session } from "@/hooks/useSession";
+import type { Workspace } from "@/features/strategies/types";
+
+declare global {
+  interface Window {
+    google?: {
+      accounts: {
+        id: {
+          initialize: (options: Record<string, unknown>) => void;
+          renderButton: (element: HTMLElement, options: Record<string, unknown>) => void;
+        };
+      };
+    };
+  }
+}
 
 export default function SignInCard({ session }: { session: Session }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
-  const [googleToken, setGoogleToken] = useState("");
-  const [googleWorkspace, setGoogleWorkspace] = useState("");
+  const [workspaceSlug, setWorkspaceSlug] = useState("");
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [clientId, setClientId] = useState("");
+  const buttonRef = useRef<HTMLDivElement | null>(null);
   const isSignup = mode === "signup";
+
+  useEffect(() => {
+    listWorkspaces().then(setWorkspaces).catch(() => setWorkspaces([]));
+  }, []);
+
+  useEffect(() => {
+    const workspace = workspaces.find((item) => item.slug === workspaceSlug);
+    if (!workspace) {
+      setClientId("");
+      return;
+    }
+    getWorkspaceSsoSettings(workspace.id)
+      .then((settings) => setClientId(settings.client_id || ""))
+      .catch(() => setClientId(""));
+  }, [workspaceSlug, workspaces]);
+
+  useEffect(() => {
+    if (!clientId || !buttonRef.current) return;
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.async = true;
+    script.onload = () => {
+      window.google?.accounts.id.initialize({
+        client_id: clientId,
+        callback: (response: { credential?: string }) => {
+          if (response.credential) {
+            session.handleGoogleLogin(response.credential, workspaceSlug);
+          }
+        },
+      });
+      if (buttonRef.current) {
+        window.google?.accounts.id.renderButton(buttonRef.current, {
+          theme: "outline",
+          size: "large",
+          text: "signin_with",
+        });
+      }
+    };
+    document.head.appendChild(script);
+    return () => {
+      script.remove();
+    };
+  }, [clientId, workspaceSlug, session]);
 
   if (session.twoFactorChallenge) {
     return (
@@ -82,29 +142,6 @@ export default function SignInCard({ session }: { session: Session }) {
             required
           />
         </div>
-        <div className="field">
-          <label htmlFor="google-token">Google ID token</label>
-          <input
-            id="google-token"
-            value={googleToken}
-            onChange={(event) => setGoogleToken(event.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="google-workspace">Workspace slug</label>
-          <input
-            id="google-workspace"
-            value={googleWorkspace}
-            onChange={(event) => setGoogleWorkspace(event.target.value)}
-          />
-        </div>
-        <button
-          type="button"
-          onClick={() => session.handleGoogleLogin(googleToken, googleWorkspace)}
-          disabled={session.busy === "google"}
-        >
-          {session.busy === "google" ? "Signing in…" : "Sign in with Google"}
-        </button>
         <button type="submit" disabled={session.busy === "login" || session.busy === "signup"}>
           {isSignup
             ? session.busy === "signup"
@@ -127,6 +164,17 @@ export default function SignInCard({ session }: { session: Session }) {
           </p>
         ) : null}
       </form>
+      {!isSignup ? (
+        <div className="field">
+          <label htmlFor="workspace-slug">Workspace slug for Google SSO</label>
+          <input
+            id="workspace-slug"
+            value={workspaceSlug}
+            onChange={(event) => setWorkspaceSlug(event.target.value)}
+          />
+          <div ref={buttonRef} />
+        </div>
+      ) : null}
     </section>
   );
 }

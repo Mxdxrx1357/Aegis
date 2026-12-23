@@ -62,7 +62,7 @@ class AegisClient:
         return self._request("GET", f"/api/v1/workspaces/{workspace_id}/sso/")
 
     def update_sso_settings(self, workspace_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        return self._request("PUT", f"/api/v1/workspaces/{workspace_id}/sso/", payload)
+        return self._request("PATCH", f"/api/v1/workspaces/{workspace_id}/sso/", payload)
 
     def get_usage(self, workspace_id: str) -> dict[str, Any]:
         return self._request("GET", f"/api/v1/workspaces/{workspace_id}/usage/")
