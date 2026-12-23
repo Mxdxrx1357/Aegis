@@ -973,6 +973,10 @@ def check_workspace_quota(*, workspace: Workspace, metric: str, amount: int = 1)
     """Raise ValidationError if ``amount`` would exceed the workspace quota."""
     if metric not in ("backtests", "paper_orders", "api_requests"):
         raise ValidationError({"metric": "Unknown usage metric."})
+    # Privileged workspace owners are not metered.
+    owner = getattr(workspace, "created_by", None)
+    if owner is not None and (owner.is_staff or owner.is_superuser):
+        return
     usage = get_workspace_usage(workspace)
     limit = getattr(usage, f"{metric}_limit")
     used = getattr(usage, f"{metric}_used")
@@ -986,6 +990,9 @@ def increment_workspace_usage(
     *, workspace: Workspace, metric: str, amount: int = 1
 ) -> WorkspaceUsage:
     """Increase a workspace usage counter after a quota check."""
+    owner = getattr(workspace, "created_by", None)
+    if owner is not None and (owner.is_staff or owner.is_superuser):
+        return get_workspace_usage(workspace)
     check_workspace_quota(workspace=workspace, metric=metric, amount=amount)
     usage = get_workspace_usage(workspace)
     field = f"{metric}_used"
