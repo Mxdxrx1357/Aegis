@@ -27,12 +27,16 @@ def main():
     import django
 
     django.setup()
-    from django.core.management import call_command, execute_from_command_line
+    from django.core.management import call_command
 
     call_command("migrate", run_syncdb=True, verbosity=0)
-    execute_from_command_line(
-        ["manage.py", "runserver", "127.0.0.1:8000", "--noreload"]
-    )
+
+    from waitress import serve
+
+    from config.wsgi import application
+
+    port = int(os.environ.get("AEGIS_PORT", "8000"))
+    serve(application, host="127.0.0.1", port=port)
 
 
 if __name__ == "__main__":

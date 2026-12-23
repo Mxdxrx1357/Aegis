@@ -215,7 +215,7 @@ instead of writing to each other's models directly.
 | Workers | Celery, Celery Beat, real-time Binance stream |
 | Quant | NumPy, Pandas, SciPy |
 | Frontend | Next.js, React, TypeScript |
-| Desktop | Electron shell with a bundled Django backend (Windows `.exe`) |
+| Desktop | Electron shell with a bundled Django backend on Waitress (Windows `.exe`) |
 | Sandbox | Docker with a pinned Python base image |
 | Tests | Django test runner, pytest, pytest-django |
 
@@ -340,7 +340,7 @@ cd frontend
 AEGIS_STATIC_EXPORT=1 bun run build
 cd ../backend
 pyinstaller --noconfirm --clean --onefile --name aegis-backend \
-  --collect-all celery --collect-all kombu \
+  --collect-all celery --collect-all kombu --collect-all waitress \
   --add-data "../frontend/out;frontend_out" \
   --add-data "apps;apps" --paths . desktop_entry.py
 
@@ -351,9 +351,12 @@ npm run build
 ```
 
 The build writes the Windows installer `desktop/dist/Aegis Setup 0.1.0.exe`.
-Run it to install and start the app. Electron starts the bundled backend on
-`127.0.0.1:8000`, waits for its health check, then opens the dashboard. The
-backend uses a SQLite database in `%LOCALAPPDATA%\\Aegis\\aegis.sqlite3`.
+Run it to install and start the app. At startup, Electron picks a free
+localhost port and passes it to the backend. The backend runs with Waitress
+on `127.0.0.1`, and Electron waits for its health check before it opens the
+dashboard. The backend uses a SQLite database in
+`%LOCALAPPDATA%\\Aegis\\aegis.sqlite3`. CI builds the same installer in the
+`desktop` job and uploads it as the `aegis-desktop-windows` artifact.
 
 The desktop build uses the local Electron copy in
 `desktop/node_modules/electron/dist`. If that folder is missing, download the
@@ -420,6 +423,9 @@ development only.
 | `AUTH_LOGIN_IP_RATE` | `10/min` | Login throttle per IP address. |
 | `AUTH_LOGIN_EMAIL_RATE` | `5/min` | Login throttle per email address. |
 | `AEGIS_API_URL` | `http://127.0.0.1:8000` | Backend address for the Next.js proxy. |
+| `AEGIS_PORT` | `8000` | Localhost port for the desktop backend. Electron picks a free port. |
+| `AEGIS_DB_PATH` | `backend/db.sqlite3` | SQLite database path. The desktop app sets this. |
+| `AEGIS_FRONTEND_DIR` | unset | Exported frontend folder. The desktop app sets this. |
 | `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
 
 Market data sync timeframes (`1h`, `1d`) and lookback (`2 days`) are in
