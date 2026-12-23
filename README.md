@@ -163,7 +163,8 @@ process. Aegis separates them:
     account safety pause, orders, fills, strategy links, workspace portfolio
     limits and exposures, and per-link performance with backtest comparison
   - `/brokers` — connect simulated or Alpaca broker accounts, verify them,
-    view account equity and positions, send orders and cancel open orders
+    view account equity and positions, send orders, cancel open orders and
+    link strategy versions for automatic broker execution
   - `/operations` — account security (2FA setup and disable), alert settings,
     test send, alert deliveries, runner health, market data quality, service
     health, alert actions, market data incidents, API tokens, scheduled
@@ -590,6 +591,10 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | List broker orders |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | Send a broker order |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/{order_id}/cancel/` | Cancel an open broker order |
+| GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/strategies/` | List automatic broker strategy links |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/strategies/` | Link a strategy version to a broker account |
+| PATCH | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/strategies/{link_id}/` | Pause, resume or change quantity of a broker strategy link |
+| DELETE | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/strategies/{link_id}/` | Remove a broker strategy link |
 | GET | `/api/v1/workspaces/{workspace_id}/reports/` | List scheduled CSV reports |
 | POST | `/api/v1/workspaces/{workspace_id}/reports/` | Create a daily or weekly CSV report |
 | GET | `/api/v1/workspaces/{workspace_id}/reports/{report_id}/` | One scheduled report |
@@ -708,7 +713,7 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 │   │   ├── strategies/      Versions, runner and Docker sandbox
 │   │   ├── backtesting/     Engine, metrics, API and Celery tasks
 │   │   ├── paper_trading/   Accounts, orders, risk limits, links, stream and tasks
-│   │   └── brokers/         Broker connections, adapters, orders and account snapshots
+│   │   └── brokers/         Broker connections, adapters, orders, strategy links and account snapshots
 │   ├── tests/               Backend test suite and fixtures
 │   └── manage.py
 ├── frontend/
@@ -783,9 +788,9 @@ Key decisions to read first:
 | 8 | Frontend dashboard and analytics | Done |
 | 9 | Broker connections, encrypted credentials and live order ticket | In progress |
 
-Planned next steps: route automatic strategy links to broker connections,
-add streaming broker position updates, expand adapters beyond Alpaca and
-finish compliance and production hardening for live orders.
+Planned next steps: fill open limit orders on new candles, add streaming
+broker position updates, expand adapters beyond Alpaca and finish compliance
+and production hardening for live orders.
 
 ## Safety and limitations
 
@@ -793,7 +798,9 @@ finish compliance and production hardening for live orders.
   connections work in simulated or paper mode first. Live mode needs
   `AEGIS_ALLOW_LIVE_TRADING=true`, and the server checks it again on every
   live order. Broker credentials are encrypted at rest and never returned by
-  the API. Use paper mode until you verify the full flow.
+  the API. Automatic broker strategy links run strategy code only in the
+  sandbox and send target-position changes as market orders. New links start
+  from the latest stored candle. Use paper mode until you verify the full flow.
 - **Strategy code is isolated.** Untrusted Python runs only in the Docker
   sandbox. In Compose, only the dedicated runner service mounts the Docker
   socket. Without Docker or a configured runner service, run and backtest

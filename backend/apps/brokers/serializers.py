@@ -1,6 +1,8 @@
 from rest_framework import serializers
 
-from .models import BrokerConnection, BrokerOrder
+from apps.markets.models import Candle
+
+from .models import BrokerConnection, BrokerOrder, BrokerStrategyLink
 
 
 class BrokerConnectionSerializer(serializers.ModelSerializer):
@@ -77,3 +79,54 @@ class BrokerOrderCreateSerializer(serializers.Serializer):
     limit_price = serializers.DecimalField(
         max_digits=24, decimal_places=8, required=False, allow_null=True
     )
+
+
+class BrokerStrategyLinkSerializer(serializers.ModelSerializer):
+    connection_id = serializers.UUIDField(read_only=True)
+    strategy_version_id = serializers.UUIDField(read_only=True)
+    strategy_id = serializers.UUIDField(
+        source="strategy_version.strategy_id", read_only=True
+    )
+    strategy_name = serializers.CharField(
+        source="strategy_version.strategy.name", read_only=True
+    )
+    instrument_id = serializers.UUIDField(read_only=True)
+    symbol = serializers.CharField(source="instrument.symbol", read_only=True)
+
+    class Meta:
+        model = BrokerStrategyLink
+        fields = [
+            "id",
+            "connection_id",
+            "strategy_version_id",
+            "strategy_id",
+            "strategy_name",
+            "instrument_id",
+            "symbol",
+            "timeframe",
+            "quantity",
+            "parameters",
+            "is_active",
+            "last_signal",
+            "last_candle_at",
+            "last_error",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class BrokerStrategyLinkCreateSerializer(serializers.Serializer):
+    strategy_version_id = serializers.UUIDField()
+    instrument_id = serializers.UUIDField()
+    timeframe = serializers.ChoiceField(choices=Candle.Timeframe.choices)
+    quantity = serializers.DecimalField(max_digits=24, decimal_places=8)
+    parameters = serializers.DictField(required=False)
+
+
+class BrokerStrategyLinkUpdateSerializer(serializers.Serializer):
+    is_active = serializers.BooleanField(required=False)
+    quantity = serializers.DecimalField(
+        max_digits=24, decimal_places=8, required=False
+    )
+    parameters = serializers.DictField(required=False)

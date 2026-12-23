@@ -7,22 +7,37 @@ import AppHeader from "@/components/AppHeader";
 import SignInCard from "@/components/SignInCard";
 import { listAllInstruments } from "@/features/backtesting/api";
 import type { Instrument } from "@/features/backtesting/types";
-import { listWorkspaces } from "@/features/strategies/api";
-import type { Workspace } from "@/features/strategies/types";
+import { listStrategies, listVersions, listWorkspaces } from "@/features/strategies/api";
+import type {
+  Strategy,
+  StrategyVersion,
+  Workspace,
+} from "@/features/strategies/types";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
 
 import {
   cancelBrokerOrder,
   createBrokerConnection,
+  createBrokerStrategyLink,
+  deleteBrokerStrategyLink,
   disableBrokerConnection,
   getBrokerSnapshot,
   listBrokerConnections,
   listBrokerOrders,
+  listBrokerStrategyLinks,
   placeBrokerOrder,
+  updateBrokerStrategyLink,
   verifyBrokerConnection,
 } from "./api";
-import type { BrokerConnection, BrokerOrder, BrokerSnapshot } from "./types";
+import type {
+  BrokerConnection,
+  BrokerOrder,
+  BrokerSnapshot,
+  BrokerStrategyLink,
+} from "./types";
+
+const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1mo"];
 
 export default function BrokersPage() {
   const session = useSession();
@@ -35,6 +50,14 @@ export default function BrokersPage() {
   const [connectionId, setConnectionId] = useState("");
   const [snapshot, setSnapshot] = useState<BrokerSnapshot | null>(null);
   const [orders, setOrders] = useState<BrokerOrder[]>([]);
+  const [links, setLinks] = useState<BrokerStrategyLink[]>([]);
+  const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [strategyId, setStrategyId] = useState("");
+  const [versions, setVersions] = useState<StrategyVersion[]>([]);
+  const [versionId, setVersionId] = useState("");
+  const [linkInstrumentId, setLinkInstrumentId] = useState("");
+  const [linkTimeframe, setLinkTimeframe] = useState("1h");
+  const [linkQuantity, setLinkQuantity] = useState("1");
 
   const [name, setName] = useState("My broker");
   const [provider, setProvider] = useState("simulated");
@@ -83,6 +106,7 @@ export default function BrokersPage() {
         if (!active) return;
         setInstruments(list);
         setSymbol((current) => current || list[0]?.symbol || "");
+        setLinkInstrumentId((current) => current || list[0]?.id || "");
       })
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
@@ -111,6 +135,7 @@ export default function BrokersPage() {
     setConnectionId("");
     setSnapshot(null);
     setOrders([]);
+    setLinks([]);
     if (!user || !workspaceId) return;
     setLoadError(null);
     refreshConnections(workspaceId).catch((error) =>
@@ -118,14 +143,64 @@ export default function BrokersPage() {
     );
   }, [user, workspaceId, refreshConnections]);
 
+  useEffect(() => {
+    setStrategies([]);
+    setStrategyId("");
+    setVersions([]);
+    setVersionId("");
+    if (!user || !workspaceId) return;
+    let active = true;
+    listStrategies(workspaceId)
+      .then((list) => {
+        if (!active) return;
+        setStrategies(list);
+        setStrategyId((current) =>
+          list.some((item) => item.id === current)
+            ? current
+            : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId]);
+
+  useEffect(() => {
+    setVersions([]);
+    setVersionId("");
+    if (!user || !workspaceId || !strategyId) return;
+    let active = true;
+    listVersions(workspaceId, strategyId)
+      .then((list) => {
+        if (!active) return;
+        setVersions(list);
+        setVersionId((current) =>
+          list.some((item) => item.id === current)
+            ? current
+            : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId, strategyId]);
+
   const refreshDetail = useCallback(
     async (targetWorkspace: string, targetConnection: string) => {
-      const [nextSnapshot, nextOrders] = await Promise.all([
+      const [nextSnapshot, nextOrders, nextLinks] = await Promise.all([
         getBrokerSnapshot(targetWorkspace, targetConnection),
         listBrokerOrders(targetWorkspace, targetConnection),
+        listBrokerStrategyLinks(targetWorkspace, targetConnection),
       ]);
       setSnapshot(nextSnapshot);
       setOrders(nextOrders);
+      setLinks(nextLinks);
     },
     [],
   );
@@ -133,6 +208,7 @@ export default function BrokersPage() {
   useEffect(() => {
     setSnapshot(null);
     setOrders([]);
+    setLinks([]);
     if (!workspaceId || !connectionId) return;
     let active = true;
     refreshDetail(workspaceId, connectionId).catch((error) => {
@@ -241,6 +317,58 @@ export default function BrokersPage() {
     setActionError(null);
     try {
       await cancelBrokerOrder(workspaceId, connectionId, orderId);
+      await refreshDetail(workspaceId, connectionId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleCreateLink(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!connectionId || !versionId || !linkInstrumentId) return;
+    setBusy("link");
+    setActionError(null);
+    setMessage(null);
+    try {
+      await createBrokerStrategyLink(workspaceId, connectionId, {
+        strategy_version_id: versionId,
+        instrument_id: linkInstrumentId,
+        timeframe: linkTimeframe,
+        quantity: linkQuantity,
+      });
+      setMessage("Strategy linked to this broker account.");
+      await refreshDetail(workspaceId, connectionId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleToggleLink(link: BrokerStrategyLink) {
+    if (!connectionId) return;
+    setBusy(`link-${link.id}`);
+    setActionError(null);
+    try {
+      await updateBrokerStrategyLink(workspaceId, connectionId, link.id, {
+        is_active: !link.is_active,
+      });
+      await refreshDetail(workspaceId, connectionId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleDeleteLink(linkId: string) {
+    if (!connectionId) return;
+    setBusy(`delete-link-${linkId}`);
+    setActionError(null);
+    try {
+      await deleteBrokerStrategyLink(workspaceId, connectionId, linkId);
       await refreshDetail(workspaceId, connectionId);
     } catch (error) {
       setActionError(errorMessage(error));
@@ -643,6 +771,182 @@ export default function BrokersPage() {
                                   ) : (
                                     "—"
                                   )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="card">
+                    <h2>Automatic strategies</h2>
+                    <p className="muted">
+                      A link runs its strategy on each new candle and sends the
+                      target position to this broker account as a market order.
+                      New links start from the latest stored candle. Live links
+                      need the server live-trading flag.
+                    </p>
+                    <form onSubmit={handleCreateLink}>
+                      <div className="grid">
+                        <div className="field">
+                          <label htmlFor="broker-link-strategy">Strategy</label>
+                          <select
+                            id="broker-link-strategy"
+                            value={strategyId}
+                            onChange={(event) =>
+                              setStrategyId(event.target.value)
+                            }
+                          >
+                            {strategies.length === 0 ? (
+                              <option value="">No strategies</option>
+                            ) : null}
+                            {strategies.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="broker-link-version">Version</label>
+                          <select
+                            id="broker-link-version"
+                            value={versionId}
+                            onChange={(event) =>
+                              setVersionId(event.target.value)
+                            }
+                          >
+                            {versions.length === 0 ? (
+                              <option value="">No versions</option>
+                            ) : null}
+                            {versions.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                v{item.version}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="broker-link-instrument">
+                            Instrument
+                          </label>
+                          <select
+                            id="broker-link-instrument"
+                            value={linkInstrumentId}
+                            onChange={(event) =>
+                              setLinkInstrumentId(event.target.value)
+                            }
+                          >
+                            {instruments.length === 0 ? (
+                              <option value="">No instruments</option>
+                            ) : null}
+                            {instruments.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.exchange}:{item.symbol}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="broker-link-timeframe">
+                            Timeframe
+                          </label>
+                          <select
+                            id="broker-link-timeframe"
+                            value={linkTimeframe}
+                            onChange={(event) =>
+                              setLinkTimeframe(event.target.value)
+                            }
+                          >
+                            {TIMEFRAMES.map((item) => (
+                              <option key={item} value={item}>
+                                {item}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="broker-link-quantity">Quantity</label>
+                          <input
+                            id="broker-link-quantity"
+                            value={linkQuantity}
+                            onChange={(event) =>
+                              setLinkQuantity(event.target.value)
+                            }
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={
+                          busy === "link" ||
+                          !versionId ||
+                          !linkInstrumentId
+                        }
+                      >
+                        {busy === "link" ? "Linking…" : "Link strategy"}
+                      </button>
+                    </form>
+                    <h3>Active links</h3>
+                    {links.length === 0 ? (
+                      <p className="muted">
+                        No automatic strategies linked to this account.
+                      </p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Strategy</th>
+                              <th>Symbol</th>
+                              <th>Timeframe</th>
+                              <th>Qty</th>
+                              <th>Last signal</th>
+                              <th>Last candle</th>
+                              <th>Status</th>
+                              <th>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {links.map((link) => (
+                              <tr key={link.id}>
+                                <td>{link.strategy_name}</td>
+                                <td>{link.symbol}</td>
+                                <td>{link.timeframe}</td>
+                                <td>{link.quantity}</td>
+                                <td>
+                                  {link.last_signal === null
+                                    ? "—"
+                                    : link.last_signal}
+                                </td>
+                                <td>{link.last_candle_at ?? "—"}</td>
+                                <td>
+                                  {link.is_active ? "active" : "paused"}
+                                  {link.last_error
+                                    ? ` — ${link.last_error}`
+                                    : ""}
+                                </td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="secondary"
+                                    disabled={busy === `link-${link.id}`}
+                                    onClick={() => handleToggleLink(link)}
+                                  >
+                                    {link.is_active ? "Pause" : "Resume"}
+                                  </button>{" "}
+                                  <button
+                                    type="button"
+                                    className="secondary"
+                                    disabled={
+                                      busy === `delete-link-${link.id}`
+                                    }
+                                    onClick={() => handleDeleteLink(link.id)}
+                                  >
+                                    Remove
+                                  </button>
                                 </td>
                               </tr>
                             ))}

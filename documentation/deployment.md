@@ -236,7 +236,10 @@ the latest stored candle. Alpaca paper mode uses
 Credentials are encrypted with `AEGIS_BROKER_ENCRYPTION_KEY` and are never
 returned. Live mode is refused unless `AEGIS_ALLOW_LIVE_TRADING=true`. Orders
 go through `POST .../brokers/{connection_id}/orders/` and can be canceled while
-open. Automatic strategy links still use paper trading only.
+open. Automatic broker strategy links run on new candles through the strategy
+sandbox and send target-position changes as market orders. New links start
+from the latest stored candle. A Celery Beat task catches up missed candles
+every 60 seconds, and live links need the same live-trading flag.
 
 ### Data quality incidents and second provider
 

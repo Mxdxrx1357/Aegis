@@ -4,6 +4,7 @@ import type {
   BrokerConnection,
   BrokerOrder,
   BrokerSnapshot,
+  BrokerStrategyLink,
 } from "./types";
 
 export type CreateBrokerConnectionInput = {
@@ -20,6 +21,14 @@ export type PlaceBrokerOrderInput = {
   order_type: string;
   quantity: string;
   limit_price?: string;
+};
+
+export type CreateBrokerStrategyLinkInput = {
+  strategy_version_id: string;
+  instrument_id: string;
+  timeframe: string;
+  quantity: string;
+  parameters?: Record<string, unknown>;
 };
 
 function base(workspaceId: string): string {
@@ -99,5 +108,48 @@ export function cancelBrokerOrder(
   return apiFetch<BrokerOrder>(
     `${base(workspaceId)}/${connectionId}/orders/${orderId}/cancel/`,
     { method: "POST" },
+  );
+}
+
+export function listBrokerStrategyLinks(
+  workspaceId: string,
+  connectionId: string,
+): Promise<BrokerStrategyLink[]> {
+  return apiFetch<BrokerStrategyLink[]>(
+    `${base(workspaceId)}/${connectionId}/strategies/`,
+  );
+}
+
+export function createBrokerStrategyLink(
+  workspaceId: string,
+  connectionId: string,
+  input: CreateBrokerStrategyLinkInput,
+): Promise<BrokerStrategyLink> {
+  return apiFetch<BrokerStrategyLink>(
+    `${base(workspaceId)}/${connectionId}/strategies/`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function updateBrokerStrategyLink(
+  workspaceId: string,
+  connectionId: string,
+  linkId: string,
+  input: { is_active?: boolean; quantity?: string },
+): Promise<BrokerStrategyLink> {
+  return apiFetch<BrokerStrategyLink>(
+    `${base(workspaceId)}/${connectionId}/strategies/${linkId}/`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function deleteBrokerStrategyLink(
+  workspaceId: string,
+  connectionId: string,
+  linkId: string,
+): Promise<void> {
+  return apiFetch<void>(
+    `${base(workspaceId)}/${connectionId}/strategies/${linkId}/`,
+    { method: "DELETE" },
   );
 }

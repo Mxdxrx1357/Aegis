@@ -10,19 +10,27 @@ from rest_framework.views import APIView
 from apps.markets.models import Instrument
 from apps.workspaces.access import get_membership_or_404, require_write_role
 
-from .models import BrokerConnection, BrokerOrder
+from apps.strategies.models import StrategyVersion
+
+from .models import BrokerConnection, BrokerOrder, BrokerStrategyLink
 from .serializers import (
     BrokerConnectionCreateSerializer,
     BrokerConnectionSerializer,
     BrokerOrderCreateSerializer,
     BrokerOrderSerializer,
+    BrokerStrategyLinkCreateSerializer,
+    BrokerStrategyLinkSerializer,
+    BrokerStrategyLinkUpdateSerializer,
 )
 from .services import (
     broker_account_snapshot,
     cancel_broker_order,
     create_broker_connection,
+    create_broker_strategy_link,
+    delete_broker_strategy_link,
     disable_broker_connection,
     place_broker_order,
+    update_broker_strategy_link,
     verify_broker_connection,
 )
 
@@ -179,3 +187,90 @@ class BrokerOrderCancelView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(BrokerOrderSerializer(order).data)
+
+
+class BrokerStrategyLinkListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, connection_id):
+        get_membership_or_404(request.user, workspace_id)
+        connection = _get_connection_or_404(workspace_id, connection_id)
+        links = connection.strategy_links.select_related(
+            "strategy_version__strategy", "instrument"
+        )
+        return Response(BrokerStrategyLinkSerializer(links, many=True).data)
+
+    def post(self, request, workspace_id, connection_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        connection = _get_connection_or_404(workspace_id, connection_id)
+        serializer = BrokerStrategyLinkCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        version = StrategyVersion.objects.filter(
+            pk=data["strategy_version_id"], strategy__workspace_id=workspace_id
+        ).first()
+        if version is None:
+            raise DRFValidationError(
+                {"strategy_version_id": "Strategy version not found."}
+            )
+        instrument = Instrument.objects.filter(pk=data["instrument_id"]).first()
+        if instrument is None:
+            raise DRFValidationError({"instrument_id": "Instrument not found."})
+        try:
+            link = create_broker_strategy_link(
+                connection=connection,
+                strategy_version=version,
+                instrument=instrument,
+                timeframe=data["timeframe"],
+                quantity=data["quantity"],
+                parameters=data.get("parameters") or {},
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(
+            BrokerStrategyLinkSerializer(link).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class BrokerStrategyLinkDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _get_link_or_404(self, workspace_id, connection_id, link_id) -> BrokerStrategyLink:
+        link = (
+            BrokerStrategyLink.objects.select_related(
+                "connection", "instrument", "strategy_version__strategy"
+            )
+            .filter(
+                pk=link_id,
+                connection_id=connection_id,
+                connection__workspace_id=workspace_id,
+            )
+            .first()
+        )
+        if link is None:
+            raise NotFound("Broker strategy link not found.")
+        return link
+
+    def patch(self, request, workspace_id, connection_id, link_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        link = self._get_link_or_404(workspace_id, connection_id, link_id)
+        serializer = BrokerStrategyLinkUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            link = update_broker_strategy_link(
+                link, serializer.validated_data, actor=request.user
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(BrokerStrategyLinkSerializer(link).data)
+
+    def delete(self, request, workspace_id, connection_id, link_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        link = self._get_link_or_404(workspace_id, connection_id, link_id)
+        delete_broker_strategy_link(link, actor=request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)

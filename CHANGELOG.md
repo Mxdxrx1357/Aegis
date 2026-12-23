@@ -10,6 +10,9 @@ All notable changes to Project Aegis are listed here. The format follows
 - Broker connections for simulated and Alpaca accounts, encrypted broker
   credentials, account snapshots, a broker order ticket and a `/brokers` page.
   Live mode is guarded by `AEGIS_ALLOW_LIVE_TRADING`.
+- Automatic broker strategy links. Active links run on new candles and send
+  target-position changes as market orders. The `/brokers` page can add,
+  pause, resume and remove links.
 - Service heartbeats and `service_health` alerts for Celery worker/Beat, the
   real-time stream and old queue backlog, with a `/system-health/` API.
 - Backtest-to-paper drift alerts (`backtest_drift`) with per-link drift fields,

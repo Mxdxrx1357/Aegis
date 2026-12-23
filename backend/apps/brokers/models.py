@@ -10,6 +10,7 @@ from apps.markets.models import (
     PRICE_MAX_DIGITS,
     QUANTITY_DECIMAL_PLACES,
     QUANTITY_MAX_DIGITS,
+    Candle,
     Instrument,
 )
 from apps.workspaces.models import Workspace
@@ -161,3 +162,63 @@ class BrokerOrder(models.Model):
 
     def __str__(self) -> str:
         return f"{self.side} {self.quantity} {self.symbol} ({self.status})"
+
+
+class BrokerStrategyLink(models.Model):
+    """Runs a strategy version on new candles and sends orders to a broker."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    connection = models.ForeignKey(
+        BrokerConnection, on_delete=models.CASCADE, related_name="strategy_links"
+    )
+    strategy_version = models.ForeignKey(
+        "strategies.StrategyVersion",
+        on_delete=models.CASCADE,
+        related_name="broker_strategy_links",
+    )
+    instrument = models.ForeignKey(
+        Instrument,
+        on_delete=models.PROTECT,
+        related_name="broker_strategy_links",
+    )
+    timeframe = models.CharField(max_length=4, choices=Candle.Timeframe.choices)
+    quantity = models.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS, decimal_places=QUANTITY_DECIMAL_PLACES
+    )
+    parameters = models.JSONField(default=dict, blank=True)
+    is_active = models.BooleanField(default=True)
+    last_signal = models.SmallIntegerField(null=True, blank=True)
+    last_candle_at = models.DateTimeField(null=True, blank=True)
+    processing_candle_at = models.DateTimeField(null=True, blank=True)
+    processing_started_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_broker_strategy_links",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["connection", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["connection", "strategy_version", "instrument", "timeframe"],
+                name="broker_strategy_link_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="broker_strategy_link_positive_quantity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(last_signal__isnull=True)
+                | models.Q(last_signal__in=[-1, 0, 1]),
+                name="broker_strategy_link_valid_signal",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.strategy_version_id} on {self.connection_id} ({self.timeframe})"

@@ -8,6 +8,8 @@ from .views import (
     BrokerConnectionVerifyView,
     BrokerOrderCancelView,
     BrokerOrderListCreateView,
+    BrokerStrategyLinkDetailView,
+    BrokerStrategyLinkListCreateView,
 )
 
 app_name = "brokers"
@@ -43,5 +45,15 @@ urlpatterns = [
         "<uuid:connection_id>/orders/<uuid:order_id>/cancel/",
         BrokerOrderCancelView.as_view(),
         name="order-cancel",
+    ),
+    path(
+        "<uuid:connection_id>/strategies/",
+        BrokerStrategyLinkListCreateView.as_view(),
+        name="strategy-link-list-create",
+    ),
+    path(
+        "<uuid:connection_id>/strategies/<uuid:link_id>/",
+        BrokerStrategyLinkDetailView.as_view(),
+        name="strategy-link-detail",
     ),
 ]

@@ -60,3 +60,22 @@ export type BrokerOrder = {
   created_at: string;
   updated_at: string;
 };
+
+export type BrokerStrategyLink = {
+  id: string;
+  connection_id: string;
+  strategy_version_id: string;
+  strategy_id: string;
+  strategy_name: string;
+  instrument_id: string;
+  symbol: string;
+  timeframe: string;
+  quantity: string;
+  parameters: Record<string, unknown>;
+  is_active: boolean;
+  last_signal: number | null;
+  last_candle_at: string | null;
+  last_error: string;
+  created_at: string;
+  updated_at: string;
+};

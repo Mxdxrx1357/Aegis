@@ -303,3 +303,173 @@ class AlpacaAdapterTests(BrokerTestCase):
         order = BrokerOrder.objects.get()
         self.assertEqual(order.status, "rejected")
         self.assertIn("422", order.error)
+
+
+class BrokerStrategyLinkTests(BrokerTestCase):
+    def setUp(self):
+        super().setUp()
+        from apps.strategies.services import add_strategy_version, create_strategy
+
+        self.connection = create_broker_connection(
+            workspace=self.workspace,
+            name="Sim broker",
+            provider=BrokerConnection.PROVIDER_SIMULATED,
+            mode=BrokerConnection.MODE_PAPER,
+            base_url="",
+            credentials={"starting_cash": "50000"},
+            actor=self.user,
+        )
+        self.instrument = make_instrument()
+        for hour, price in ((0, "100"), (1, "101"), (2, "102")):
+            Candle.objects.create(
+                instrument=self.instrument,
+                timeframe="1h",
+                timestamp=utc(hour=hour),
+                open=Decimal(price),
+                high=Decimal(price),
+                low=Decimal(price),
+                close=Decimal(price),
+                volume=Decimal("1"),
+            )
+        self.strategy = create_strategy(
+            workspace=self.workspace, name="Momentum", created_by=self.user
+        )
+        self.version = add_strategy_version(
+            strategy=self.strategy,
+            code="def generate_signals(prices, parameters):\n    return [1] * len(prices)\n",
+            parameters={},
+            created_by=self.user,
+        )
+
+    def add_hour(self, hour, price):
+        value = Decimal(str(price))
+        return Candle.objects.create(
+            instrument=self.instrument,
+            timeframe="1h",
+            timestamp=utc(hour=hour),
+            open=value,
+            high=value,
+            low=value,
+            close=value,
+            volume=Decimal("1"),
+        )
+
+    def link_url(self, suffix=""):
+        return self.broker_url(f"{self.connection.id}/strategies/{suffix}")
+
+    def test_api_create_list_toggle_and_delete(self):
+        payload = {
+            "strategy_version_id": str(self.version.id),
+            "instrument_id": str(self.instrument.id),
+            "timeframe": "1h",
+            "quantity": "2",
+        }
+        response = self.client.post(self.link_url(), payload, format="json")
+        self.assertEqual(response.status_code, 201)
+        data = response.json()
+        self.assertEqual(data["symbol"], "BTCUSDT")
+        self.assertEqual(data["strategy_name"], "Momentum")
+        self.assertEqual(data["last_candle_at"], "2025-03-10T02:00:00Z")
+        self.assertTrue(data["is_active"])
+        self.assertNotIn("processing_candle_at", data)
+
+        duplicate = self.client.post(self.link_url(), payload, format="json")
+        self.assertEqual(duplicate.status_code, 400)
+
+        listing = self.client.get(self.link_url())
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(len(listing.json()), 1)
+
+        link_id = data["id"]
+        patch = self.client.patch(
+            self.link_url(f"{link_id}/"), {"is_active": False}, format="json"
+        )
+        self.assertEqual(patch.status_code, 200)
+        self.assertFalse(patch.json()["is_active"])
+        delete = self.client.delete(self.link_url(f"{link_id}/"))
+        self.assertEqual(delete.status_code, 204)
+        self.assertEqual(self.client.get(self.link_url()).json(), [])
+
+    def test_new_candle_buys_then_flattens_position(self):
+        from apps.brokers.services import create_broker_strategy_link, process_broker_strategy_links
+        from apps.strategies.runner import FakeStrategyRunner
+
+        link = create_broker_strategy_link(
+            connection=self.connection,
+            strategy_version=self.version,
+            instrument=self.instrument,
+            timeframe="1h",
+            quantity=Decimal("2"),
+            actor=self.user,
+        )
+        self.add_hour(3, "103")
+        processed = process_broker_strategy_links(
+            instrument=self.instrument,
+            timeframe="1h",
+            timestamps=[utc(hour=3)],
+            runner=FakeStrategyRunner(signals=[1] * 4),
+        )
+        self.assertEqual(processed, 1)
+        link.refresh_from_db()
+        self.assertEqual(link.last_signal, 1)
+        self.assertEqual(link.last_error, "")
+        self.assertEqual(link.last_candle_at, utc(hour=3))
+        order = BrokerOrder.objects.get(connection=self.connection)
+        self.assertEqual(order.side, "buy")
+        self.assertEqual(order.status, "filled")
+        self.assertEqual(order.filled_quantity, Decimal("2"))
+        self.assertEqual(order.filled_price, Decimal("103"))
+
+        self.add_hour(4, "104")
+        processed = process_broker_strategy_links(
+            instrument=self.instrument,
+            timeframe="1h",
+            timestamps=[utc(hour=4)],
+            runner=FakeStrategyRunner(signals=[0] * 5),
+        )
+        self.assertEqual(processed, 1)
+        link.refresh_from_db()
+        self.assertEqual(link.last_signal, 0)
+        self.assertEqual(BrokerOrder.objects.filter(connection=self.connection).count(), 2)
+        last_order = BrokerOrder.objects.filter(connection=self.connection).order_by("-created_at").first()
+        self.assertEqual(last_order.side, "sell")
+        snapshot = broker_account_snapshot(self.connection)
+        self.assertEqual(snapshot["positions"], [])
+
+    def test_live_guard_and_sandbox_failure_record_errors(self):
+        from apps.brokers.services import create_broker_strategy_link, process_broker_strategy_links
+        from apps.strategies.runner import FakeStrategyRunner, StrategySandboxError
+
+        link = create_broker_strategy_link(
+            connection=self.connection,
+            strategy_version=self.version,
+            instrument=self.instrument,
+            timeframe="1h",
+            quantity=Decimal("1"),
+            actor=self.user,
+        )
+        self.add_hour(3, "103")
+        processed = process_broker_strategy_links(
+            instrument=self.instrument,
+            timeframe="1h",
+            timestamps=[utc(hour=3)],
+            runner=FakeStrategyRunner(error=StrategySandboxError("boom")),
+        )
+        self.assertEqual(processed, 1)
+        link.refresh_from_db()
+        self.assertEqual(link.last_error, "The strategy sandbox failed.")
+        self.assertEqual(link.last_candle_at, utc(hour=3))
+        self.assertEqual(BrokerOrder.objects.count(), 0)
+
+        self.add_hour(4, "104")
+        BrokerConnection.objects.filter(pk=self.connection.pk).update(mode="live")
+        self.connection.refresh_from_db()
+        process_broker_strategy_links(
+            instrument=self.instrument,
+            timeframe="1h",
+            timestamps=[utc(hour=4)],
+            runner=FakeStrategyRunner(signals=[1] * 5),
+        )
+        link.refresh_from_db()
+        self.assertIn("Live trading is disabled", link.last_error)
+        self.assertEqual(BrokerOrder.objects.count(), 0)
