@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { errorMessage } from "@/lib/api";
-import { getMe, login, loginTwoFactor, logout, signup } from "@/features/strategies/api";
+import { getMe, login, loginGoogle, loginTwoFactor, logout, signup } from "@/features/strategies/api";
 import type { User } from "@/features/strategies/types";
 
 export type Session = {
@@ -24,6 +24,7 @@ export type Session = {
   handleLogin: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   handleTwoFactorLogin: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   handleSignup: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  handleGoogleLogin: (idToken: string, workspaceSlug: string) => Promise<void>;
   handleLogout: () => Promise<void>;
 };
 
@@ -93,6 +94,19 @@ export function useSession(): Session {
     }
   }
 
+  async function handleGoogleLogin(idToken: string, workspaceSlug: string) {
+    setBusy("google");
+    setAuthError(null);
+    try {
+      const me = await loginGoogle(idToken, workspaceSlug);
+      setUser(me);
+    } catch (error) {
+      setAuthError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleSignup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy("signup");
@@ -137,6 +151,7 @@ export function useSession(): Session {
     handleLogin,
     handleTwoFactorLogin,
     handleSignup,
+    handleGoogleLogin,
     handleLogout,
   };
 }

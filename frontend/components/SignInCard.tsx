@@ -7,6 +7,8 @@ import type { Session } from "@/hooks/useSession";
 
 export default function SignInCard({ session }: { session: Session }) {
   const [mode, setMode] = useState<"login" | "signup">("login");
+  const [googleToken, setGoogleToken] = useState("");
+  const [googleWorkspace, setGoogleWorkspace] = useState("");
   const isSignup = mode === "signup";
 
   if (session.twoFactorChallenge) {
@@ -80,6 +82,29 @@ export default function SignInCard({ session }: { session: Session }) {
             required
           />
         </div>
+        <div className="field">
+          <label htmlFor="google-token">Google ID token</label>
+          <input
+            id="google-token"
+            value={googleToken}
+            onChange={(event) => setGoogleToken(event.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="google-workspace">Workspace slug</label>
+          <input
+            id="google-workspace"
+            value={googleWorkspace}
+            onChange={(event) => setGoogleWorkspace(event.target.value)}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => session.handleGoogleLogin(googleToken, googleWorkspace)}
+          disabled={session.busy === "google"}
+        >
+          {session.busy === "google" ? "Signing in…" : "Sign in with Google"}
+        </button>
         <button type="submit" disabled={session.busy === "login" || session.busy === "signup"}>
           {isSignup
             ? session.busy === "signup"

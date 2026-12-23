@@ -72,6 +72,16 @@ export function signup(
   });
 }
 
+export function loginGoogle(
+  idToken: string,
+  workspaceSlug: string,
+): Promise<User> {
+  return apiFetch<User>("/auth/sso/google/", {
+    method: "POST",
+    body: JSON.stringify({ id_token: idToken, workspace_slug: workspaceSlug }),
+  });
+}
+
 export function logout(): Promise<void> {
   return apiFetch<void>("/auth/logout/", { method: "POST" });
 }
