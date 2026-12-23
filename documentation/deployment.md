@@ -227,6 +227,17 @@ workspace. New tokens default to the `read` scope; pass `scopes` with
 403 without it, and paths outside the token workspace return 404. Revoke a
 token with `POST .../api-tokens/{token_id}/revoke/`.
 
+### Broker connections
+
+Use `/brokers` or `POST /api/v1/workspaces/{workspace_id}/brokers/` to add a
+`simulated` or `alpaca` connection. Simulated accounts fill market orders at
+the latest stored candle. Alpaca paper mode uses
+`https://paper-api.alpaca.markets`; live mode uses `https://api.alpaca.markets`.
+Credentials are encrypted with `AEGIS_BROKER_ENCRYPTION_KEY` and are never
+returned. Live mode is refused unless `AEGIS_ALLOW_LIVE_TRADING=true`. Orders
+go through `POST .../brokers/{connection_id}/orders/` and can be canceled while
+open. Automatic strategy links still use paper trading only.
+
 ### Data quality incidents and second provider
 
 `GET /api/v1/instruments/quality/incidents/` lists market quality incidents.

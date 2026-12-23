@@ -16,8 +16,9 @@ trading algorithm.
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-sandbox-2496ED?logo=docker&logoColor=white)
 
-> **Status:** paper trading only. Live trading and brokerage credentials are
-> out of scope by design.
+> **Status:** paper trading is the default. Broker connections support
+> simulated accounts, Alpaca paper accounts and Alpaca live accounts behind a
+> server flag. Live strategy automation is still in progress.
 
 ## Table of contents
 
@@ -161,6 +162,8 @@ process. Aegis separates them:
   - `/paper` — accounts, equity history chart, risk limits, kill switch,
     account safety pause, orders, fills, strategy links, workspace portfolio
     limits and exposures, and per-link performance with backtest comparison
+  - `/brokers` — connect simulated or Alpaca broker accounts, verify them,
+    view account equity and positions, send orders and cancel open orders
   - `/operations` — account security (2FA setup and disable), alert settings,
     test send, alert deliveries, runner health, market data quality, service
     health, alert actions, market data incidents, API tokens, scheduled
@@ -427,6 +430,9 @@ development only.
 | `AEGIS_DB_PATH` | `backend/db.sqlite3` | SQLite database path. The desktop app sets this. |
 | `AEGIS_FRONTEND_DIR` | unset | Exported frontend folder. The desktop app sets this. |
 | `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
+| `AEGIS_ALLOW_LIVE_TRADING` | `false` | Set to `true` to allow live broker connections and orders. |
+| `AEGIS_BROKER_ENCRYPTION_KEY` | Django secret key | Key for encrypting broker credentials at rest. Set it in production. |
+| `AEGIS_BROKER_HTTP_TIMEOUT_SECONDS` | `10` | Broker HTTP request timeout in seconds. |
 
 Market data sync timeframes (`1h`, `1d`) and lookback (`2 days`) are in
 `backend/config/settings.py`. See `.env.production.example` for the Compose
@@ -575,6 +581,15 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/api-tokens/` | List workspace API tokens |
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/` | Create an API token with `read` and optional `write` scopes. The raw token shows once |
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/` | Revoke an API token |
+| GET | `/api/v1/workspaces/{workspace_id}/brokers/` | List broker connections |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/` | Add a simulated or Alpaca broker connection |
+| GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/` | One broker connection (no credentials) |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/verify/` | Check the broker connection |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/disable/` | Disable a broker connection |
+| GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/account/` | Broker account snapshot and positions |
+| GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | List broker orders |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | Send a broker order |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/{order_id}/cancel/` | Cancel an open broker order |
 | GET | `/api/v1/workspaces/{workspace_id}/reports/` | List scheduled CSV reports |
 | POST | `/api/v1/workspaces/{workspace_id}/reports/` | Create a daily or weekly CSV report |
 | GET | `/api/v1/workspaces/{workspace_id}/reports/{report_id}/` | One scheduled report |
@@ -692,11 +707,12 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 │   │   ├── analytics/       Pure quantitative research library
 │   │   ├── strategies/      Versions, runner and Docker sandbox
 │   │   ├── backtesting/     Engine, metrics, API and Celery tasks
-│   │   └── paper_trading/   Accounts, orders, risk limits, links, stream and tasks
+│   │   ├── paper_trading/   Accounts, orders, risk limits, links, stream and tasks
+│   │   └── brokers/         Broker connections, adapters, orders and account snapshots
 │   ├── tests/               Backend test suite and fixtures
 │   └── manage.py
 ├── frontend/
-│   ├── app/                 Routes: /, /backtests, /paper, /operations, /reset-password
+│   ├── app/                 Routes: /, /backtests, /paper, /brokers, /operations, /reset-password
 │   ├── components/          Shared UI
 │   ├── features/            Feature modules and API clients
 │   ├── hooks/               Shared React hooks
@@ -765,14 +781,19 @@ Key decisions to read first:
 | 6 | Backtesting framework and dashboard page | Done |
 | 7 | Paper trading engine, risk limits and dashboard page | Done |
 | 8 | Frontend dashboard and analytics | Done |
+| 9 | Broker connections, encrypted credentials and live order ticket | In progress |
 
-Planned next steps: a second market data provider and account features such
-as email verification and two-factor login.
+Planned next steps: route automatic strategy links to broker connections,
+add streaming broker position updates, expand adapters beyond Alpaca and
+finish compliance and production hardening for live orders.
 
 ## Safety and limitations
 
-- **No live trading.** Aegis stores and simulates only. It has no brokerage
-  credentials or real order endpoints.
+- **Live trading is opt-in.** Paper trading is the default. Broker
+  connections work in simulated or paper mode first. Live mode needs
+  `AEGIS_ALLOW_LIVE_TRADING=true`, and the server checks it again on every
+  live order. Broker credentials are encrypted at rest and never returned by
+  the API. Use paper mode until you verify the full flow.
 - **Strategy code is isolated.** Untrusted Python runs only in the Docker
   sandbox. In Compose, only the dedicated runner service mounts the Docker
   socket. Without Docker or a configured runner service, run and backtest

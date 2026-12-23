@@ -15,6 +15,7 @@ const LINKS = [
   { href: "/", label: "Strategies" },
   { href: "/backtests", label: "Backtests" },
   { href: "/paper", label: "Paper trading" },
+  { href: "/brokers", label: "Brokers" },
   { href: "/operations", label: "Operations" },
 ];
 

@@ -113,6 +113,10 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/paper/",
         include("apps.paper_trading.urls"),
     ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/brokers/",
+        include("apps.brokers.urls"),
+    ),
     path("api/v1/instruments/", include("apps.markets.urls")),
 ]
 

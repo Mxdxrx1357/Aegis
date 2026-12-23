@@ -67,6 +67,7 @@ INSTALLED_APPS = [
     "apps.strategies.apps.StrategiesConfig",
     "apps.backtesting.apps.BacktestingConfig",
     "apps.paper_trading.apps.PaperTradingConfig",
+    "apps.brokers.apps.BrokersConfig",
     "apps.reporting.apps.ReportingConfig",
 ]
 
@@ -368,6 +369,19 @@ PAPER_DRIFT_AUTO_PAUSE_ENABLED = os.environ.get(
 ).strip().lower() in {"1", "true", "yes", "on"}
 REPORTING_MAX_ROWS = int(os.environ.get("REPORTING_MAX_ROWS", "10000"))
 AUDIT_LOG_RETENTION_DAYS = int(os.environ.get("AUDIT_LOG_RETENTION_DAYS", "365"))
+
+# --- Brokers and live trading -------------------------------------------------
+# Live broker orders stay off unless the server explicitly allows them.
+ALLOW_LIVE_TRADING = os.environ.get("AEGIS_ALLOW_LIVE_TRADING", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+BROKER_ENCRYPTION_KEY = os.environ.get("AEGIS_BROKER_ENCRYPTION_KEY", "")
+BROKER_HTTP_TIMEOUT_SECONDS = float(
+    os.environ.get("AEGIS_BROKER_HTTP_TIMEOUT_SECONDS", "10")
+)
 
 # --- Account security ---------------------------------------------------------
 REQUIRE_EMAIL_VERIFICATION = os.environ.get(

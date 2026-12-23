@@ -1,0 +1,662 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+import AppHeader from "@/components/AppHeader";
+import SignInCard from "@/components/SignInCard";
+import { listAllInstruments } from "@/features/backtesting/api";
+import type { Instrument } from "@/features/backtesting/types";
+import { listWorkspaces } from "@/features/strategies/api";
+import type { Workspace } from "@/features/strategies/types";
+import { useSession } from "@/hooks/useSession";
+import { errorMessage } from "@/lib/api";
+
+import {
+  cancelBrokerOrder,
+  createBrokerConnection,
+  disableBrokerConnection,
+  getBrokerSnapshot,
+  listBrokerConnections,
+  listBrokerOrders,
+  placeBrokerOrder,
+  verifyBrokerConnection,
+} from "./api";
+import type { BrokerConnection, BrokerOrder, BrokerSnapshot } from "./types";
+
+export default function BrokersPage() {
+  const session = useSession();
+  const { user, checking } = session;
+
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [connections, setConnections] = useState<BrokerConnection[]>([]);
+  const [connectionId, setConnectionId] = useState("");
+  const [snapshot, setSnapshot] = useState<BrokerSnapshot | null>(null);
+  const [orders, setOrders] = useState<BrokerOrder[]>([]);
+
+  const [name, setName] = useState("My broker");
+  const [provider, setProvider] = useState("simulated");
+  const [mode, setMode] = useState("paper");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [apiSecret, setApiSecret] = useState("");
+  const [startingCash, setStartingCash] = useState("100000");
+
+  const [symbol, setSymbol] = useState("");
+  const [side, setSide] = useState("buy");
+  const [orderType, setOrderType] = useState("market");
+  const [quantity, setQuantity] = useState("1");
+  const [limitPrice, setLimitPrice] = useState("");
+
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const selected =
+    connections.find((item) => item.id === connectionId) ?? null;
+
+  useEffect(() => {
+    if (!user) {
+      setWorkspaces([]);
+      setWorkspaceId("");
+      return;
+    }
+    let active = true;
+    listWorkspaces()
+      .then((list) => {
+        if (!active) return;
+        setWorkspaces(list);
+        setWorkspaceId((current) =>
+          list.some((item) => item.id === current)
+            ? current
+            : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    listAllInstruments()
+      .then((list) => {
+        if (!active) return;
+        setInstruments(list);
+        setSymbol((current) => current || list[0]?.symbol || "");
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const refreshConnections = useCallback(
+    async (targetWorkspace: string) => {
+      const list = await listBrokerConnections(targetWorkspace);
+      setConnections(list);
+      setConnectionId((current) => {
+        if (list.some((item) => item.id === current)) return current;
+        return (
+          list.find((item) => item.is_active)?.id ?? list[0]?.id ?? ""
+        );
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setConnections([]);
+    setConnectionId("");
+    setSnapshot(null);
+    setOrders([]);
+    if (!user || !workspaceId) return;
+    setLoadError(null);
+    refreshConnections(workspaceId).catch((error) =>
+      setLoadError(errorMessage(error)),
+    );
+  }, [user, workspaceId, refreshConnections]);
+
+  const refreshDetail = useCallback(
+    async (targetWorkspace: string, targetConnection: string) => {
+      const [nextSnapshot, nextOrders] = await Promise.all([
+        getBrokerSnapshot(targetWorkspace, targetConnection),
+        listBrokerOrders(targetWorkspace, targetConnection),
+      ]);
+      setSnapshot(nextSnapshot);
+      setOrders(nextOrders);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    setSnapshot(null);
+    setOrders([]);
+    if (!workspaceId || !connectionId) return;
+    let active = true;
+    refreshDetail(workspaceId, connectionId).catch((error) => {
+      if (active) setActionError(errorMessage(error));
+    });
+    const timer = window.setInterval(() => {
+      refreshDetail(workspaceId, connectionId).catch(() => undefined);
+    }, 10000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [workspaceId, connectionId, refreshDetail]);
+
+  async function handleCreateConnection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy("create");
+    setActionError(null);
+    setMessage(null);
+    try {
+      const credentials: Record<string, string> = {};
+      if (provider === "simulated") {
+        credentials.starting_cash = startingCash;
+      } else {
+        credentials.api_key = apiKey;
+        credentials.api_secret = apiSecret;
+      }
+      const created = await createBrokerConnection(workspaceId, {
+        name: name.trim(),
+        provider,
+        mode,
+        ...(baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
+        credentials,
+      });
+      setMessage("Broker connection saved.");
+      await refreshConnections(workspaceId);
+      setConnectionId(created.id);
+      setApiKey("");
+      setApiSecret("");
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleVerify() {
+    if (!connectionId) return;
+    setBusy("verify");
+    setActionError(null);
+    setMessage(null);
+    try {
+      await verifyBrokerConnection(workspaceId, connectionId);
+      await refreshConnections(workspaceId);
+      await refreshDetail(workspaceId, connectionId);
+      setMessage("Broker connection verified.");
+    } catch (error) {
+      await refreshConnections(workspaceId).catch(() => undefined);
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleDisable() {
+    if (!connectionId) return;
+    setBusy("disable");
+    setActionError(null);
+    try {
+      await disableBrokerConnection(workspaceId, connectionId);
+      await refreshConnections(workspaceId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handlePlaceOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!connectionId || !symbol.trim()) return;
+    setBusy("order");
+    setActionError(null);
+    setMessage(null);
+    try {
+      const order = await placeBrokerOrder(workspaceId, connectionId, {
+        symbol: symbol.trim().toUpperCase(),
+        side,
+        order_type: orderType,
+        quantity,
+        ...(orderType === "limit" ? { limit_price: limitPrice } : {}),
+      });
+      setMessage(`Order ${order.status}.`);
+      await refreshDetail(workspaceId, connectionId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+      await refreshDetail(workspaceId, connectionId).catch(() => undefined);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleCancel(orderId: string) {
+    if (!connectionId) return;
+    setBusy(`cancel-${orderId}`);
+    setActionError(null);
+    try {
+      await cancelBrokerOrder(workspaceId, connectionId, orderId);
+      await refreshDetail(workspaceId, connectionId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <main className="page">
+      <AppHeader
+        title="Brokers"
+        user={user}
+        onSignOut={session.handleLogout}
+        signingOut={session.busy === "logout"}
+      />
+
+      {checking ? (
+        <p className="muted">Checking session…</p>
+      ) : !user ? (
+        <SignInCard session={session} />
+      ) : (
+        <>
+          {loadError ? (
+            <p className="error" role="alert">
+              {loadError}
+            </p>
+          ) : null}
+          <section className="card">
+            <h2>Connected broker accounts</h2>
+            <p className="muted">
+              Paper mode uses simulated fills or a broker paper account. Live
+              mode sends real orders and needs the server live-trading flag.
+              Start with paper mode.
+            </p>
+            <div className="row">
+              <div className="field grow">
+                <label htmlFor="broker-workspace">Workspace</label>
+                <select
+                  id="broker-workspace"
+                  value={workspaceId}
+                  onChange={(event) => setWorkspaceId(event.target.value)}
+                >
+                  {workspaces.map((workspace) => (
+                    <option key={workspace.id} value={workspace.id}>
+                      {workspace.name} ({workspace.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {workspaces.length === 0 ? (
+              <p className="muted">
+                You are not a member of any workspace yet. Create one through
+                the workspaces API, then reload this page.
+              </p>
+            ) : null}
+          </section>
+
+          {workspaceId ? (
+            <>
+              {actionError ? (
+                <p className="error" role="alert">
+                  {actionError}
+                </p>
+              ) : null}
+              {message ? (
+                <p className="muted" role="status">
+                  {message}
+                </p>
+              ) : null}
+
+              <section className="card">
+                <h2>Add broker connection</h2>
+                <form onSubmit={handleCreateConnection}>
+                  <div className="grid">
+                    <div className="field">
+                      <label htmlFor="broker-name">Name</label>
+                      <input
+                        id="broker-name"
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="broker-provider">Provider</label>
+                      <select
+                        id="broker-provider"
+                        value={provider}
+                        onChange={(event) => setProvider(event.target.value)}
+                      >
+                        <option value="simulated">Simulated (local)</option>
+                        <option value="alpaca">Alpaca</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="broker-mode">Mode</label>
+                      <select
+                        id="broker-mode"
+                        value={mode}
+                        onChange={(event) => setMode(event.target.value)}
+                      >
+                        <option value="paper">Paper</option>
+                        <option value="live">Live</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="broker-base-url">
+                        Base URL (optional)
+                      </label>
+                      <input
+                        id="broker-base-url"
+                        value={baseUrl}
+                        onChange={(event) => setBaseUrl(event.target.value)}
+                        placeholder="Provider default"
+                      />
+                    </div>
+                    {provider === "simulated" ? (
+                      <div className="field">
+                        <label htmlFor="broker-cash">Starting cash</label>
+                        <input
+                          id="broker-cash"
+                          value={startingCash}
+                          onChange={(event) =>
+                            setStartingCash(event.target.value)
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <div className="field">
+                          <label htmlFor="broker-key">Alpaca API key</label>
+                          <input
+                            id="broker-key"
+                            value={apiKey}
+                            onChange={(event) => setApiKey(event.target.value)}
+                            autoComplete="off"
+                            required
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="broker-secret">
+                            Alpaca API secret
+                          </label>
+                          <input
+                            id="broker-secret"
+                            type="password"
+                            value={apiSecret}
+                            onChange={(event) =>
+                              setApiSecret(event.target.value)
+                            }
+                            autoComplete="off"
+                            required
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                  <button type="submit" disabled={busy === "create"}>
+                    {busy === "create" ? "Saving…" : "Add connection"}
+                  </button>
+                </form>
+              </section>
+
+              <section className="card">
+                <h2>Broker connections</h2>
+                {connections.length === 0 ? (
+                  <p className="muted">No broker connections yet.</p>
+                ) : (
+                  <>
+                    <div className="row">
+                      <div className="field grow">
+                        <label htmlFor="broker-connection">Connection</label>
+                        <select
+                          id="broker-connection"
+                          value={connectionId}
+                          onChange={(event) =>
+                            setConnectionId(event.target.value)
+                          }
+                        >
+                          {connections.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} — {item.provider} ({item.mode}) —{" "}
+                              {item.is_active ? item.status : "disabled"}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {selected?.is_active ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleVerify}
+                            disabled={busy === "verify"}
+                          >
+                            {busy === "verify" ? "Checking…" : "Verify"}
+                          </button>{" "}
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={handleDisable}
+                            disabled={busy === "disable"}
+                          >
+                            Disable
+                          </button>
+                        </>
+                      ) : null}
+                    </div>
+                    {selected?.last_error ? (
+                      <p className="error" role="alert">
+                        {selected.last_error}
+                      </p>
+                    ) : null}
+                  </>
+                )}
+              </section>
+
+              {selected?.is_active ? (
+                <>
+                  <section className="card">
+                    <h2>Account</h2>
+                    {snapshot ? (
+                      <>
+                        <div className="metrics">
+                          <div className="metric">
+                            <span className="muted">Equity</span>
+                            <strong>{snapshot.account.equity}</strong>
+                          </div>
+                          <div className="metric">
+                            <span className="muted">Cash</span>
+                            <strong>{snapshot.account.cash}</strong>
+                          </div>
+                          <div className="metric">
+                            <span className="muted">Buying power</span>
+                            <strong>{snapshot.account.buying_power}</strong>
+                          </div>
+                          <div className="metric">
+                            <span className="muted">Status</span>
+                            <strong>{snapshot.account.status}</strong>
+                          </div>
+                        </div>
+                        <h3>Positions</h3>
+                        {snapshot.positions.length === 0 ? (
+                          <p className="muted">No open positions.</p>
+                        ) : (
+                          <div className="table-wrap">
+                            <table className="table">
+                              <thead>
+                                <tr>
+                                  <th>Symbol</th>
+                                  <th>Qty</th>
+                                  <th>Avg price</th>
+                                  <th>Market value</th>
+                                  <th>Unrealized P/L</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {snapshot.positions.map((position) => (
+                                  <tr key={position.symbol}>
+                                    <td>{position.symbol}</td>
+                                    <td>{position.qty}</td>
+                                    <td>{position.avg_entry_price}</td>
+                                    <td>{position.market_value}</td>
+                                    <td>{position.unrealized_pl}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <p className="muted">Loading account…</p>
+                    )}
+                  </section>
+
+                  <section className="card">
+                    <h2>Order ticket</h2>
+                    <form onSubmit={handlePlaceOrder}>
+                      <div className="grid">
+                        <div className="field">
+                          <label htmlFor="broker-symbol">Symbol</label>
+                          <input
+                            id="broker-symbol"
+                            list="broker-symbol-options"
+                            value={symbol}
+                            onChange={(event) => setSymbol(event.target.value)}
+                            required
+                          />
+                          <datalist id="broker-symbol-options">
+                            {instruments.map((instrument) => (
+                              <option
+                                key={instrument.id}
+                                value={instrument.symbol}
+                              />
+                            ))}
+                          </datalist>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="broker-side">Side</label>
+                          <select
+                            id="broker-side"
+                            value={side}
+                            onChange={(event) => setSide(event.target.value)}
+                          >
+                            <option value="buy">Buy</option>
+                            <option value="sell">Sell</option>
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="broker-order-type">Type</label>
+                          <select
+                            id="broker-order-type"
+                            value={orderType}
+                            onChange={(event) =>
+                              setOrderType(event.target.value)
+                            }
+                          >
+                            <option value="market">Market</option>
+                            <option value="limit">Limit</option>
+                          </select>
+                        </div>
+                        <div className="field">
+                          <label htmlFor="broker-quantity">Quantity</label>
+                          <input
+                            id="broker-quantity"
+                            value={quantity}
+                            onChange={(event) =>
+                              setQuantity(event.target.value)
+                            }
+                            required
+                          />
+                        </div>
+                        {orderType === "limit" ? (
+                          <div className="field">
+                            <label htmlFor="broker-limit">Limit price</label>
+                            <input
+                              id="broker-limit"
+                              value={limitPrice}
+                              onChange={(event) =>
+                                setLimitPrice(event.target.value)
+                              }
+                              required
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                      <button type="submit" disabled={busy === "order"}>
+                        {busy === "order" ? "Sending…" : "Send order"}
+                      </button>
+                    </form>
+                  </section>
+
+                  <section className="card">
+                    <h2>Orders</h2>
+                    {orders.length === 0 ? (
+                      <p className="muted">No broker orders yet.</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Symbol</th>
+                              <th>Side</th>
+                              <th>Type</th>
+                              <th>Qty</th>
+                              <th>Filled</th>
+                              <th>Status</th>
+                              <th>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {orders.map((order) => (
+                              <tr key={order.id}>
+                                <td>{order.symbol}</td>
+                                <td>{order.side}</td>
+                                <td>{order.order_type}</td>
+                                <td>{order.quantity}</td>
+                                <td>
+                                  {order.filled_quantity}
+                                  {order.filled_price
+                                    ? ` @ ${order.filled_price}`
+                                    : ""}
+                                </td>
+                                <td>
+                                  {order.status}
+                                  {order.error ? ` — ${order.error}` : ""}
+                                </td>
+                                <td>
+                                  {order.status === "submitted" ? (
+                                    <button
+                                      type="button"
+                                      className="secondary"
+                                      disabled={busy === `cancel-${order.id}`}
+                                      onClick={() => handleCancel(order.id)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                </>
+              ) : null}
+            </>
+          ) : null}
+        </>
+      )}
+    </main>
+  );
+}
