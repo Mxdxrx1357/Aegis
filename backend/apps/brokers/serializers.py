@@ -78,6 +78,10 @@ class BrokerConnectionCreateSerializer(serializers.Serializer):
 class BrokerOrderSerializer(serializers.ModelSerializer):
     connection_id = serializers.UUIDField(read_only=True)
     instrument_id = serializers.UUIDField(read_only=True, allow_null=True)
+    replayed = serializers.SerializerMethodField()
+
+    def get_replayed(self, obj) -> bool:
+        return bool(getattr(obj, "idempotent_replay", False))
 
     class Meta:
         model = BrokerOrder
@@ -93,6 +97,8 @@ class BrokerOrderSerializer(serializers.ModelSerializer):
             "limit_price",
             "status",
             "broker_order_id",
+            "client_order_id",
+            "replayed",
             "filled_quantity",
             "filled_price",
             "error",
@@ -106,6 +112,9 @@ class BrokerOrderSerializer(serializers.ModelSerializer):
 
 
 class BrokerOrderCreateSerializer(serializers.Serializer):
+    client_order_id = serializers.CharField(
+        max_length=120, required=False, allow_blank=True
+    )
     instrument_id = serializers.UUIDField(required=False, allow_null=True)
     symbol = serializers.CharField(required=False, allow_blank=True, max_length=40)
     side = serializers.ChoiceField(choices=BrokerOrder.SIDE_CHOICES)

@@ -4,6 +4,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.markets.models import (
@@ -178,6 +179,7 @@ class BrokerOrder(models.Model):
         max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING
     )
     broker_order_id = models.CharField(max_length=120, blank=True)
+    client_order_id = models.CharField(max_length=120, blank=True)
     filled_quantity = models.DecimalField(
         max_digits=QUANTITY_MAX_DIGITS,
         decimal_places=QUANTITY_DECIMAL_PLACES,
@@ -205,6 +207,13 @@ class BrokerOrder(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["connection", "client_order_id"],
+                condition=~Q(client_order_id=""),
+                name="broker_order_unique_client_order_id",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.side} {self.quantity} {self.symbol} ({self.status})"

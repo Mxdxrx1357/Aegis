@@ -503,6 +503,7 @@ export default function BacktestsPage() {
                       </strong>{" "}
                       <span className="muted">
                         — {run.status}
+                        {run.cached ? ", cached" : ""}
                         {typeof run.metrics.total_return === "number"
                           ? `, return ${percent(run.metrics.total_return)}`
                           : ""}
@@ -517,6 +518,7 @@ export default function BacktestsPage() {
                   <h2>
                     {selectedRun.strategy_name} v{selectedRun.version} on{" "}
                     {selectedRun.instrument_symbol}
+                    {selectedRun.cached ? " (cached result)" : ""}
                   </h2>
                   {selectedRun.status === "pending" || selectedRun.status === "running" ? (
                     <p className="muted">

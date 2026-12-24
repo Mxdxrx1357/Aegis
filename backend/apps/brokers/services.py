@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.backtesting.engine import MAX_BACKTEST_CANDLES
@@ -211,8 +211,21 @@ def place_broker_order(
     quantity,
     limit_price=None,
     instrument=None,
+    client_order_id: str | None = None,
     actor=None,
 ) -> BrokerOrder:
+    client_order_id = str(client_order_id or "").strip()
+    if len(client_order_id) > 120:
+        raise ValidationError(
+            {"client_order_id": "Client order id must be 120 characters or less."}
+        )
+    if client_order_id:
+        existing = BrokerOrder.objects.filter(
+            connection=connection, client_order_id=client_order_id
+        ).first()
+        if existing is not None:
+            existing.idempotent_replay = True
+            return existing
     if not connection.is_active:
         raise ValidationError({"connection": "This connection is disabled."})
     if (
@@ -250,18 +263,28 @@ def place_broker_order(
         )
     except BrokerError as exc:
         raise ValidationError({"detail": str(exc)}) from exc
-    order = BrokerOrder.objects.create(
-        connection=connection,
-        instrument=instrument,
-        symbol=symbol,
-        broker_symbol=broker_symbol,
-        side=side,
-        order_type=order_type,
-        quantity=quantity,
-        limit_price=limit_price,
-        created_by=actor,
-        submitted_at=timezone.now(),
-    )
+    try:
+        order = BrokerOrder.objects.create(
+            connection=connection,
+            instrument=instrument,
+            symbol=symbol,
+            broker_symbol=broker_symbol,
+            side=side,
+            order_type=order_type,
+            quantity=quantity,
+            limit_price=limit_price,
+            client_order_id=client_order_id,
+            created_by=actor,
+            submitted_at=timezone.now(),
+        )
+    except IntegrityError:
+        existing = BrokerOrder.objects.filter(
+            connection=connection, client_order_id=client_order_id
+        ).first()
+        if existing is None:
+            raise
+        existing.idempotent_replay = True
+        return existing
     try:
         result = adapter.submit_order(order)
     except BrokerError as exc:
@@ -575,6 +598,9 @@ def _process_broker_link_candle(
                 side=BrokerOrder.SIDE_BUY,
                 order_type=BrokerOrder.TYPE_MARKET,
                 quantity=target - held,
+                client_order_id=(
+                    f"link:{locked.id}:{candle_timestamp.isoformat()}:buy"
+                ),
                 actor=None,
             )
         elif target < held:
@@ -585,6 +611,9 @@ def _process_broker_link_candle(
                 side=BrokerOrder.SIDE_SELL,
                 order_type=BrokerOrder.TYPE_MARKET,
                 quantity=held - target,
+                client_order_id=(
+                    f"link:{locked.id}:{candle_timestamp.isoformat()}:sell"
+                ),
                 actor=None,
             )
     except (ValidationError, BrokerError) as exc:

@@ -298,3 +298,63 @@ class OIDCSSOTests(TestCase):
                 format="json",
             )
         self.assertEqual(response.status_code, 400)
+
+
+class OIDCSecretStorageTests(OIDCSSOTests):
+    def test_settings_patch_encrypts_secret_and_exchange_decrypts_it(self):
+        from apps.workspaces.secrets import decrypt_secret, secret_is_encrypted
+
+        issuer = "https://idp.example.com"
+        discovery = self.discovery(issuer)
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.patch(
+            f"/api/v1/workspaces/{self.workspace.id}/sso/",
+            {
+                "provider": "oidc",
+                "domain": "example.com",
+                "client_id": "oidc-client",
+                "issuer": issuer,
+                "client_secret": "hidden-secret",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        sso = WorkspaceSSOSettings.objects.get(workspace=self.workspace)
+        self.assertNotEqual(sso.client_secret, "hidden-secret")
+        self.assertNotIn("hidden-secret", sso.client_secret)
+        self.assertTrue(secret_is_encrypted(sso.client_secret))
+        self.assertEqual(decrypt_secret(sso.client_secret), "hidden-secret")
+        from apps.workspaces.models import AuditLog
+
+        self.assertTrue(
+            AuditLog.objects.filter(
+                workspace=self.workspace, action="workspace.sso_updated"
+            ).exists()
+        )
+        token = self.make_token(
+            {
+                "iss": issuer,
+                "aud": "oidc-client",
+                "email": "encrypted@example.com",
+                "exp": int(timezone.now().timestamp()) + 600,
+            }
+        )
+        recorded = []
+        self.client.force_authenticate(user=None)
+        with self.provider_patch(
+            discovery, token_response={"id_token": token}, recorded=recorded
+        ):
+            login = self.client.post(
+                "/api/v1/auth/sso/oidc/",
+                {
+                    "code": "auth-code",
+                    "redirect_uri": "http://localhost:3000/sso/callback",
+                    "workspace_slug": self.workspace.slug,
+                },
+                format="json",
+            )
+        self.assertEqual(login.status_code, 200, login.data)
+        form = parse_qs(
+            next(data for url, data in recorded if url.endswith("/token")).decode()
+        )
+        self.assertEqual(form["client_secret"], ["hidden-secret"])

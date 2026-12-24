@@ -407,6 +407,9 @@ BROKER_ENCRYPTION_KEY = os.environ.get("AEGIS_BROKER_ENCRYPTION_KEY", "")
 # Comma-separated rotation keys. The first key encrypts new credentials; the
 # other keys only decrypt old data until it is rotated.
 BROKER_ENCRYPTION_KEYS = os.environ.get("AEGIS_BROKER_ENCRYPTION_KEYS", "")
+# Comma-separated rotation keys for workspace secrets such as OIDC client
+# secrets. Falls back to the broker keys or SECRET_KEY when empty.
+SECRET_ENCRYPTION_KEYS = os.environ.get("AEGIS_SECRET_ENCRYPTION_KEYS", "")
 BROKER_HTTP_TIMEOUT_SECONDS = float(
     os.environ.get("AEGIS_BROKER_HTTP_TIMEOUT_SECONDS", "10")
 )

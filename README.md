@@ -172,6 +172,9 @@ process. Aegis separates them:
 - Credential key rotation with `AEGIS_BROKER_ENCRYPTION_KEYS` and
   `python manage.py rotate_broker_credentials`. Withdrawal or transfer
   permission on credentials is rejected.
+- Broker order idempotency with an optional `client_order_id`, plus
+  deterministic order keys for automatic broker strategy links. Retries return
+  the original order instead of sending a second live order.
 - Scheduled connection monitoring and reconciliation reports, workspace alerts
   and incidents with acknowledge and resolve actions.
 - Legal and compliance checklist in
@@ -478,6 +481,7 @@ development only.
 | `AEGIS_ALLOW_LIVE_TRADING` | `false` | Set to `true` to allow live broker connections and orders. |
 | `AEGIS_BROKER_ENCRYPTION_KEY` | Django secret key | Key for encrypting broker credentials at rest. Set it in production. |
 | `AEGIS_BROKER_ENCRYPTION_KEYS` | unset | Comma-separated rotation keys. The first key encrypts new data; old keys decrypt old data until rotation. |
+| `AEGIS_SECRET_ENCRYPTION_KEYS` | unset | Rotation keys for workspace secrets such as SSO client secrets. Falls back to broker keys or `DJANGO_SECRET_KEY`. |
 | `AEGIS_BROKER_REQUIRE_LIVE_APPROVAL` | `true` | Live mode needs approval by a second workspace member. |
 | `AEGIS_BROKER_ENFORCE_TRADING_HOURS` | `true` | Block orders when the instrument market session is closed. |
 | `AEGIS_BROKER_HTTP_TIMEOUT_SECONDS` | `10` | Broker HTTP request timeout in seconds. |
@@ -649,7 +653,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/incidents/` | List broker incidents |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/incidents/{incident_id}/{acknowledge,resolve}/` | Acknowledge or resolve an incident |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | List broker orders |
-| POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | Send a broker order |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | Send a broker order. Optional `client_order_id` makes retries return the original order with `replayed: true` |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/{order_id}/cancel/` | Cancel an open broker order |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/strategies/` | List automatic broker strategy links |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/strategies/` | Link a strategy version to a broker account |

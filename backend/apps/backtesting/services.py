@@ -249,6 +249,7 @@ def create_backtest_run(
         market_impact_bps=market_impact_bps,
         parameters=parameters,
         batch_id=batch_id,
+        candle_fingerprint=_candle_fingerprint(instrument, timeframe, start, end),
     )
     if status == BacktestRun.Status.PENDING:
         cached = (
@@ -310,6 +311,7 @@ def _backtest_cache_key(
     market_impact_bps: Decimal,
     parameters: dict,
     batch_id=None,
+    candle_fingerprint: str = "",
 ) -> str:
     payload = {
         "workspace": str(workspace.id),
@@ -329,9 +331,39 @@ def _backtest_cache_key(
         "market_impact_bps": format(Decimal(market_impact_bps).normalize(), "f"),
         "parameters": _normalise_parameter(parameters or {}),
         "batch_id": str(batch_id) if batch_id else "",
+        "candles": candle_fingerprint,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _candle_fingerprint(instrument, timeframe: str, start, end) -> str:
+    """Hash the candle rows used by a run so data repairs bust the cache."""
+    digest = hashlib.sha256()
+    rows = (
+        Candle.objects.filter(
+            instrument=instrument,
+            timeframe=timeframe,
+            timestamp__gte=start,
+            timestamp__lte=end,
+        )
+        .order_by("timestamp")
+        .values_list("timestamp", "open", "high", "low", "close", "volume")
+    )
+    for timestamp, open_price, high, low, close, volume in rows.iterator():
+        line = "|".join(
+            (
+                _serialise_timestamp(timestamp),
+                format(Decimal(open_price).normalize(), "f"),
+                format(Decimal(high).normalize(), "f"),
+                format(Decimal(low).normalize(), "f"),
+                format(Decimal(close).normalize(), "f"),
+                format(Decimal(volume).normalize(), "f"),
+            )
+        )
+        digest.update(line.encode("utf-8"))
+        digest.update(b"\n")
+    return digest.hexdigest()
 
 
 def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:

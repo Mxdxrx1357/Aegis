@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .access import get_membership_or_404, require_write_role
+from .secrets import encrypt_secret
 from apps.accounts.models import User
 
 from .models import (
@@ -43,6 +44,7 @@ from .services import (
     assign_alert,
     create_api_token,
     create_workspace,
+    record_audit_event,
     resolve_alert,
     revoke_api_token,
     service_health,
@@ -469,13 +471,26 @@ class WorkspaceSSOSettingsView(APIView):
         if "client_secret" in request.data:
             secret = request.data.get("client_secret")
             if secret not in (None, ""):
-                settings_row.client_secret = str(secret)
+                settings_row.client_secret = encrypt_secret(str(secret))
             elif request.data.get("clear_client_secret"):
                 settings_row.client_secret = ""
         if "client_id" in request.data:
             settings_row.client_id = str(request.data.get("client_id") or "").strip()
         settings_row.updated_by = request.user
         settings_row.save()
+        record_audit_event(
+            workspace=membership.workspace,
+            action="workspace.sso_updated",
+            actor=request.user,
+            target_type="workspace_sso_settings",
+            target_id=str(settings_row.id),
+            metadata={
+                "provider": settings_row.provider,
+                "domain": settings_row.domain,
+                "client_id": settings_row.client_id,
+                "has_client_secret": bool(settings_row.client_secret),
+            },
+        )
         return Response(self._payload(settings_row))
 
 

@@ -73,6 +73,7 @@ export type BacktestRunSummary = {
   slippage_bps: string;
   parameters: Record<string, unknown>;
   status: string;
+  cached?: boolean;
   error_message: string;
   metrics: Partial<BacktestMetrics>;
   created_by_id: string | null;

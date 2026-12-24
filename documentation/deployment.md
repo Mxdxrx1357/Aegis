@@ -247,7 +247,11 @@ Live mode is refused unless `AEGIS_ALLOW_LIVE_TRADING=true`. A live connection
 starts as pending and needs approval by a second workspace owner or admin
 through `POST .../live-approval/approve/` with `accept_risk=true`. Orders go
 through `POST .../brokers/{connection_id}/orders/` and pass symbol mapping,
-minimums, lot and tick size, buying power and trading-hour checks first.
+minimums, lot and tick size, buying power and trading-hour checks first. Send
+an optional `client_order_id` to make retries safe. A repeated key on the same
+connection returns the original order with status 200 and `replayed: true`.
+Automatic broker strategy links send a deterministic key per link, candle and
+side.
 Positions and orders stream to the page over
 `GET .../brokers/{connection_id}/stream/` (server-sent events).
 
@@ -314,10 +318,12 @@ breaches. It never places orders. The **Rebalance simulation** panel on
 
 Repeated backtest requests with the same workspace, strategy version,
 instrument, timeframe, range, initial capital, fee rate, slippage,
-participation rate, market impact and parameters reuse the latest completed
-run. The response returns status 200 with `cached: true`, and the strategy
-runner is not called again. Failed or pending runs are not reused, and batch
-runs include the batch ID in the cache key.
+participation rate, market impact, parameters and candle data reuse the latest
+completed run. The cache key hashes the candle rows in the range, so corrected,
+deleted or backfilled bars start a fresh run. The response returns status 200
+with `cached: true`, and the strategy runner is not called again. Failed or
+pending runs are not reused, and batch runs include the batch ID in the cache
+key.
 
 ### Single sign-on
 
@@ -325,7 +331,9 @@ The **Single sign-on** panel on `/operations` configures Google, Microsoft,
 generic OpenID Connect or Okta. Microsoft uses
 `https://login.microsoftonline.com/{tenant_id}/v2.0` discovery and a tenant ID
 (default `common`). Generic OIDC needs an HTTPS issuer URL. The client secret
-is write-only and is never returned by the API. Login endpoints accept an ID
+is write-only, encrypted at rest with `AEGIS_SECRET_ENCRYPTION_KEYS` (falling
+back to the broker keys or `DJANGO_SECRET_KEY`), and never returned by the API.
+Login endpoints accept an ID
 token (`POST /api/v1/auth/sso/microsoft/` or `/auth/sso/oidc/`) or an
 authorization code. For redirect sign-in, the frontend calls
 `GET /api/v1/auth/sso/authorize/`, the provider redirects to `/sso/callback`,

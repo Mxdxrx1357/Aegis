@@ -23,6 +23,8 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
+from apps.workspaces.secrets import decrypt_secret
+
 from .models import EmailVerificationToken, TwoFactorChallenge, User
 from .totp import (
     generate_secret,
@@ -311,7 +313,7 @@ def login_with_oidc(
             code=code.strip(),
             redirect_uri=redirect_uri,
             client_id=sso.client_id,
-            client_secret=sso.client_secret,
+            client_secret=decrypt_secret(sso.client_secret),
         )
     claims = _verify_oidc_id_token(
         token, discovery=discovery, client_id=sso.client_id

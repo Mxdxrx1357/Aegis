@@ -59,6 +59,8 @@ export type BrokerOrder = {
   limit_price: string | null;
   status: string;
   broker_order_id: string;
+  client_order_id: string;
+  replayed?: boolean;
   filled_quantity: string;
   filled_price: string | null;
   error: string;

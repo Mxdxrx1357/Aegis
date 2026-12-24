@@ -488,3 +488,41 @@ class BacktestCacheTests(BacktestingTestCase):
         ok = self.submit(fake)
         self.assertEqual(ok.status_code, status.HTTP_202_ACCEPTED)
         self.assertFalse(ok.data["cached"])
+
+
+class BacktestCacheInvalidationTests(BacktestingTestCase):
+    def test_changed_candle_busts_the_cache(self):
+        fake = FakeStrategyRunner()
+        first = self.submit(fake)
+        self.assertEqual(first.status_code, status.HTTP_202_ACCEPTED)
+        cached = self.submit(fake)
+        self.assertEqual(cached.status_code, status.HTTP_200_OK)
+        self.assertTrue(cached.data["cached"])
+        candle = (
+            Candle.objects.filter(instrument=self.instrument, timeframe="1h")
+            .order_by("timestamp")
+            .first()
+        )
+        candle.high = Decimal("105")
+        candle.close = Decimal("105")
+        candle.save(update_fields=["high", "close"])
+        changed = self.submit(fake)
+        self.assertEqual(changed.status_code, status.HTTP_202_ACCEPTED)
+        self.assertFalse(changed.data["cached"])
+        self.assertNotEqual(changed.data["id"], first.data["id"])
+        self.assertEqual(BacktestRun.objects.count(), 2)
+
+    def test_new_candle_in_range_busts_the_cache(self):
+        fake = FakeStrategyRunner()
+        first = self.submit(fake)
+        self.assertEqual(first.status_code, status.HTTP_202_ACCEPTED)
+        make_candles(
+            self.instrument,
+            count=1,
+            start=datetime(2025, 1, 1, 5, tzinfo=dt_timezone.utc),
+            prices=[104],
+        )
+        changed = self.submit(fake)
+        self.assertEqual(changed.status_code, status.HTTP_202_ACCEPTED)
+        self.assertFalse(changed.data["cached"])
+        self.assertNotEqual(changed.data["id"], first.data["id"])

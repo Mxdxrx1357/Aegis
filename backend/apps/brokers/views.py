@@ -179,11 +179,17 @@ class BrokerOrderListCreateView(APIView):
                 order_type=serializer.validated_data["order_type"],
                 quantity=serializer.validated_data["quantity"],
                 limit_price=serializer.validated_data.get("limit_price"),
+                client_order_id=serializer.validated_data.get("client_order_id") or None,
                 actor=request.user,
             )
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
-        return Response(BrokerOrderSerializer(order).data, status=status.HTTP_201_CREATED)
+        response_status = (
+            status.HTTP_200_OK
+            if getattr(order, "idempotent_replay", False)
+            else status.HTTP_201_CREATED
+        )
+        return Response(BrokerOrderSerializer(order).data, status=response_status)
 
 
 class BrokerOrderCancelView(APIView):

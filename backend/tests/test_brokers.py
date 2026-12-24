@@ -484,3 +484,103 @@ class BrokerStrategyLinkTests(BrokerTestCase):
         link.refresh_from_db()
         self.assertIn("Live trading is disabled", link.last_error)
         self.assertEqual(BrokerOrder.objects.count(), 0)
+
+
+class BrokerOrderIdempotencyTests(BrokerTestCase):
+    def setUp(self):
+        super().setUp()
+        self.instrument = make_instrument()
+        add_candle(self.instrument, close="100")
+        response = self.client.post(
+            self.broker_url(),
+            {
+                "name": "Sim broker",
+                "provider": "simulated",
+                "mode": "paper",
+                "credentials": {"starting_cash": "50000"},
+            },
+            format="json",
+        )
+        self.connection_id = response.json()["id"]
+        self.orders_url = self.broker_url(f"{self.connection_id}/orders/")
+
+    def order_payload(self, **overrides):
+        payload = {
+            "instrument_id": str(self.instrument.id),
+            "side": "buy",
+            "order_type": "market",
+            "quantity": "2",
+            "client_order_id": "desk-order-1",
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_repeated_client_order_id_returns_original_order(self):
+        first = self.client.post(
+            self.orders_url, self.order_payload(), format="json"
+        )
+        self.assertEqual(first.status_code, 201)
+        self.assertFalse(first.json()["replayed"])
+        self.assertEqual(first.json()["client_order_id"], "desk-order-1")
+        second = self.client.post(
+            self.orders_url, self.order_payload(), format="json"
+        )
+        self.assertEqual(second.status_code, 200)
+        self.assertTrue(second.json()["replayed"])
+        self.assertEqual(second.json()["id"], first.json()["id"])
+        self.assertEqual(BrokerOrder.objects.count(), 1)
+        account = self.client.get(self.broker_url(f"{self.connection_id}/account/"))
+        self.assertEqual(account.json()["account"]["cash"], "49800.00")
+
+    def test_no_client_order_id_and_other_keys_create_new_orders(self):
+        first = self.client.post(
+            self.orders_url, self.order_payload(client_order_id="key-a"), format="json"
+        )
+        other = self.client.post(
+            self.orders_url, self.order_payload(client_order_id="key-b"), format="json"
+        )
+        unkeyed = self.client.post(
+            self.orders_url,
+            self.order_payload(client_order_id=""),
+            format="json",
+        )
+        unkeyed_again = self.client.post(
+            self.orders_url,
+            self.order_payload(client_order_id=""),
+            format="json",
+        )
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(other.status_code, 201)
+        self.assertEqual(unkeyed.status_code, 201)
+        self.assertEqual(unkeyed_again.status_code, 201)
+        self.assertEqual(BrokerOrder.objects.count(), 4)
+        too_long = self.client.post(
+            self.orders_url,
+            self.order_payload(client_order_id="x" * 121),
+            format="json",
+        )
+        self.assertEqual(too_long.status_code, 400)
+
+    def test_same_key_on_another_connection_is_separate(self):
+        first = self.client.post(
+            self.orders_url, self.order_payload(), format="json"
+        )
+        response = self.client.post(
+            self.broker_url(),
+            {
+                "name": "Second broker",
+                "provider": "simulated",
+                "mode": "paper",
+                "credentials": {"starting_cash": "50000"},
+            },
+            format="json",
+        )
+        other_connection = response.json()["id"]
+        other = self.client.post(
+            self.broker_url(f"{other_connection}/orders/"),
+            self.order_payload(),
+            format="json",
+        )
+        self.assertEqual(other.status_code, 201)
+        self.assertNotEqual(other.json()["id"], first.json()["id"])
+        self.assertEqual(BrokerOrder.objects.count(), 2)

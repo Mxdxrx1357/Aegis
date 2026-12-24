@@ -7,6 +7,18 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Backtest cache keys now include a fingerprint of the candle rows in the
+  requested range. Corrected, deleted or backfilled candles cause a fresh run
+  instead of a stale cached result.
+- SSO client secrets are encrypted at rest with `AEGIS_SECRET_ENCRYPTION_KEYS`
+  (falling back to broker keys or `DJANGO_SECRET_KEY`). A data migration
+  encrypts existing values, legacy plain values still decrypt, and SSO
+  settings changes write an audit event.
+- Broker order idempotency: `POST .../brokers/{connection_id}/orders/` accepts
+  an optional `client_order_id` (up to 120 characters). A repeated key on the
+  same connection returns the original order with status 200 and
+  `replayed: true`. Automatic broker strategy link orders use deterministic
+  keys for each link and candle. Orders now include `client_order_id`.
 - API token expiry and last-used controls in the operations UI. Operators can
   set an expiry when they create a token, see active, expired or revoked
   status, extend expiry by 30 days, clear expiry and see the last-used time.

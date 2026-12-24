@@ -506,7 +506,7 @@ class WorkspaceSSOSettings(models.Model):
     client_id = models.CharField(max_length=255, blank=True)
     tenant_id = models.CharField(max_length=120, blank=True)
     issuer = models.CharField(max_length=500, blank=True)
-    client_secret = models.CharField(max_length=255, blank=True)
+    client_secret = models.CharField(max_length=512, blank=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
