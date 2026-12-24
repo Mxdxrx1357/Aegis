@@ -113,6 +113,11 @@ class BacktestListCreateView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
 
+        if getattr(run, "cache_hit", False):
+            return Response(
+                BacktestRunDetailSerializer(run).data, status=status.HTTP_200_OK
+            )
+
         try:
             enqueue_backtest(run)
         except BacktestQueueError as exc:

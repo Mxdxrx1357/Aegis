@@ -134,28 +134,65 @@ export type PortfolioLimits = {
   max_daily_loss: string | null;
 };
 
+export type PortfolioExposure = {
+  gross: string;
+  net: string;
+  instruments: {
+    instrument_id: string;
+    symbol: string;
+    exposure: string;
+  }[];
+  accounts: {
+    account_id: string;
+    name: string;
+    exposure: string;
+  }[];
+  links: {
+    link_id: string;
+    strategy_name: string;
+    instrument_symbol: string;
+    exposure: string;
+  }[];
+};
+
 export type PortfolioSnapshot = {
   limits: PortfolioLimits;
-  exposure: {
-    gross: string;
-    net: string;
-    instruments: {
-      instrument_id: string;
-      symbol: string;
-      exposure: string;
-    }[];
-    accounts: {
-      account_id: string;
-      name: string;
-      exposure: string;
-    }[];
-    links: {
-      link_id: string;
-      strategy_name: string;
-      instrument_symbol: string;
-      exposure: string;
-    }[];
-  };
+  exposure: PortfolioExposure;
+};
+
+export type RebalanceTarget = {
+  instrument_id: string;
+  target_weight: string;
+};
+
+export type RebalanceSimulation = {
+  equity: string;
+  cash: string;
+  cash_weight: string;
+  current: PortfolioExposure;
+  simulated: PortfolioExposure;
+  trades: {
+    instrument_id: string;
+    symbol: string;
+    account_id: string | null;
+    target_weight: string;
+    current_quantity: string;
+    target_quantity: string;
+    delta_quantity: string;
+    side: string;
+    price: string;
+    notional: string;
+  }[];
+  breaches: {
+    limit: string;
+    code: string;
+    value: string;
+    limit_value: string;
+    symbol?: string;
+    name?: string;
+  }[];
+  within_limits: boolean;
+  limits: PortfolioLimits;
 };
 
 export type LinkPerformancePaper = {

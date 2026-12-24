@@ -191,8 +191,9 @@ process. Aegis separates them:
     versions for automatic broker execution
   - `/operations` — account security (2FA setup and disable), alert settings,
     test send, alert deliveries, runner health, market data quality, service
-    health, alert actions, market data incidents, API tokens, scheduled
-    reports, workspace alerts and recent audit events
+    health, alert actions, market data incident triage, single sign-on
+    settings, API token expiry controls, scheduled reports, workspace alerts
+    and recent audit events
   - `/reset-password` — request a reset link and set a new password
   - `/verify-email` — verify an email address from a link
 - The Next.js server proxies `/api/v1/*` to Django, so the session cookie works
@@ -627,8 +628,14 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/assign/` | Assign an alert (`assigned_to`) or clear it |
 | GET | `/api/v1/workspaces/{workspace_id}/system-health/` | Service heartbeats and queue backlog health |
 | GET | `/api/v1/workspaces/{workspace_id}/api-tokens/` | List workspace API tokens |
-| POST | `/api/v1/workspaces/{workspace_id}/api-tokens/` | Create an API token with `read` and optional `write` scopes. The raw token shows once |
+| POST | `/api/v1/workspaces/{workspace_id}/api-tokens/` | Create an API token with `read` and optional `write` scopes and expiry. The raw token shows once |
+| PATCH | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/` | Set or clear the token expiry (`expires_at`) |
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/` | Revoke an API token |
+| GET/PATCH | `/api/v1/workspaces/{workspace_id}/sso/` | Read or update single sign-on settings (provider, domain, client ID, Microsoft tenant, OIDC issuer, write-only client secret) |
+| POST | `/api/v1/auth/sso/microsoft/` | Sign in with a Microsoft ID token or authorization code |
+| POST | `/api/v1/auth/sso/oidc/` | Sign in with a generic OpenID Connect ID token or authorization code |
+| GET | `/api/v1/auth/sso/authorize/` | Build the provider authorization URL and signed state for redirect SSO |
+| POST | `/api/v1/auth/sso/callback/` | Complete an authorization code SSO login |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/` | List broker connections |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/` | Add a simulated, Alpaca, Binance, Interactive Brokers or MT5 bridge connection |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/` | One broker connection (no credentials) |
@@ -661,7 +668,9 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/notifications/test/` | Send a test alert through enabled channels |
 | GET | `/api/v1/instruments/` | List instruments. Filters: `market`, `exchange`, `search` |
 | GET | `/api/v1/instruments/quality/` | Quality status per market and instrument |
-| GET | `/api/v1/instruments/quality/incidents/` | Market quality incidents. Query: `status` (`open`, `resolved`, `all`) |
+| GET | `/api/v1/instruments/quality/incidents/` | Market quality incidents. Query: `status` (`open`, `muted`, `resolved`, `all`) |
+| POST | `/api/v1/instruments/quality/incidents/{incident_id}/resolve/` | Close a quality incident with an optional note |
+| POST | `/api/v1/instruments/quality/incidents/{incident_id}/mute/` | Mute a quality incident (`minutes`, 1 to 10080) |
 | GET | `/api/v1/instruments/{id}/` | One instrument |
 | GET | `/api/v1/instruments/{id}/candles/` | Candles. Query: `timeframe` (required), `start`, `end`, `limit` |
 | GET | `/api/v1/instruments/{id}/corporate-actions/` | Corporate actions for one instrument |
@@ -675,7 +684,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/` | One version |
 | POST | `/api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/run/` | Run a version in the sandbox |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/` | List backtest runs |
-| POST | `/api/v1/workspaces/{workspace_id}/backtests/` | Queue a backtest and return a pending run |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/` | Queue a backtest and return a pending run. Identical completed runs return `cached: true` |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/sweeps/` | List parameter sweep and walk-forward batches |
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/sweeps/` | Queue a parameter sweep (`parameter_grid`) or walk-forward (`kind`, `train_bars`, `test_bars`) |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/sweeps/{batch_id}/` | One batch with runs and ranking |
@@ -701,6 +710,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/portfolio/` | Read workspace portfolio limits and exposures |
 | PATCH | `/api/v1/workspaces/{workspace_id}/paper/portfolio/` | Set workspace portfolio limits |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/portfolio/simulate/` | Simulate target weights and report limit breaches without placing orders |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List orders with fills |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/` | Cancel a pending order |

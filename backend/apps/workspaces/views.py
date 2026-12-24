@@ -31,6 +31,7 @@ from .serializers import (
     AlertSnoozeSerializer,
     ApiTokenCreateSerializer,
     ApiTokenSerializer,
+    ApiTokenUpdateSerializer,
     AuditLogSerializer,
     NotificationSettingsSerializer,
     NotificationSettingsUpdateSerializer,
@@ -47,6 +48,7 @@ from .services import (
     service_health,
     snooze_alert,
     test_alert_delivery,
+    update_api_token_expiry,
     update_notification_settings,
 )
 
@@ -403,39 +405,78 @@ class ApiTokenRevokeView(APIView):
         return Response(ApiTokenSerializer(token).data)
 
 
+class ApiTokenUpdateView(APIView):
+    """Set or clear the expiry time of one workspace API token."""
+
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, workspace_id, token_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        token = ApiToken.objects.filter(workspace_id=workspace_id, pk=token_id).first()
+        if token is None:
+            raise NotFound("API token not found.")
+        serializer = ApiTokenUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            token = update_api_token_expiry(
+                token=token,
+                expires_at=serializer.validated_data["expires_at"],
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(
+                getattr(exc, "message_dict", {"detail": exc.messages})
+            ) from exc
+        return Response(ApiTokenSerializer(token).data)
+
+
 class WorkspaceSSOSettingsView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def _payload(self, settings_row):
+        return {
+            "provider": settings_row.provider,
+            "domain": settings_row.domain,
+            "client_id": settings_row.client_id,
+            "tenant_id": settings_row.tenant_id,
+            "issuer": settings_row.issuer,
+            "has_client_secret": bool(settings_row.client_secret),
+        }
 
     def get(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
         settings_row, _ = WorkspaceSSOSettings.objects.get_or_create(workspace=membership.workspace)
-        return Response(
-            {
-                "provider": settings_row.provider,
-                "domain": settings_row.domain,
-                "client_id": settings_row.client_id,
-            }
-        )
+        return Response(self._payload(settings_row))
 
     def patch(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)
         settings_row, _ = WorkspaceSSOSettings.objects.get_or_create(workspace=membership.workspace)
         if "provider" in request.data:
-            settings_row.provider = str(request.data.get("provider") or "none").strip().lower()
+            provider = str(request.data.get("provider") or "none").strip().lower()
+            if provider not in WorkspaceSSOSettings.Provider.values:
+                raise DRFValidationError(
+                    {"provider": "Provider must be one of: " + ", ".join(WorkspaceSSOSettings.Provider.values) + "."}
+                )
+            settings_row.provider = provider
         if "domain" in request.data:
-            settings_row.domain = str(request.data.get("domain") or "").strip()
+            settings_row.domain = str(request.data.get("domain") or "").strip().lower()
+        if "tenant_id" in request.data:
+            settings_row.tenant_id = str(request.data.get("tenant_id") or "").strip()
+        if "issuer" in request.data:
+            settings_row.issuer = str(request.data.get("issuer") or "").strip().rstrip("/")
+        if "client_secret" in request.data:
+            secret = request.data.get("client_secret")
+            if secret not in (None, ""):
+                settings_row.client_secret = str(secret)
+            elif request.data.get("clear_client_secret"):
+                settings_row.client_secret = ""
         if "client_id" in request.data:
             settings_row.client_id = str(request.data.get("client_id") or "").strip()
         settings_row.updated_by = request.user
         settings_row.save()
-        return Response(
-            {
-                "provider": settings_row.provider,
-                "domain": settings_row.domain,
-                "client_id": settings_row.client_id,
-            }
-        )
+        return Response(self._payload(settings_row))
 
 
 class WorkspaceUsageView(APIView):

@@ -108,10 +108,45 @@ export function listWorkspaces(): Promise<Workspace[]> {
   return apiFetch<Workspace[]>("/workspaces/");
 }
 
-export function getWorkspaceSsoSettings(workspaceId: string): Promise<{ provider: string; client_id: string; domain: string }> {
-  return apiFetch<{ provider: string; client_id: string; domain: string }>(
-    `/workspaces/${workspaceId}/sso/`,
+export function getWorkspaceSsoSettings(workspaceId: string): Promise<{
+  provider: string;
+  client_id: string;
+  domain: string;
+  tenant_id?: string;
+  issuer?: string;
+  has_client_secret?: boolean;
+}> {
+  return apiFetch<{
+    provider: string;
+    client_id: string;
+    domain: string;
+    tenant_id?: string;
+    issuer?: string;
+    has_client_secret?: boolean;
+  }>(`/workspaces/${workspaceId}/sso/`);
+}
+
+export function getSsoAuthorizeUrl(
+  workspaceSlug: string,
+  redirectUri: string,
+): Promise<{ authorize_url: string; state: string }> {
+  const params = new URLSearchParams({
+    workspace_slug: workspaceSlug,
+    redirect_uri: redirectUri,
+  });
+  return apiFetch<{ authorize_url: string; state: string }>(
+    `/auth/sso/authorize/?${params.toString()}`,
   );
+}
+
+export function completeSsoCallback(
+  code: string,
+  state: string,
+): Promise<User> {
+  return apiFetch<User>("/auth/sso/callback/", {
+    method: "POST",
+    body: JSON.stringify({ code, state }),
+  });
 }
 
 export function createWorkspace(name: string): Promise<Workspace> {

@@ -263,7 +263,11 @@ connection failures open incidents and workspace alerts. See
 ### Data quality incidents and second provider
 
 `GET /api/v1/instruments/quality/incidents/` lists market quality incidents.
-The Operations page shows open incidents in **Market data incidents**. The
+The Operations page shows open incidents in **Market data incidents**, with
+**Close**, **Mute 1h** and **Mute 24h** actions. `POST .../incidents/{id}/resolve/`
+closes an incident with an optional note. `POST .../incidents/{id}/mute/`
+accepts `minutes` from 1 to 10080, hides the incident while the problem
+persists, and reopens it when the mute expires. The
 scheduled repair task fixes gaps and bad bars. The cross-check task compares
 Binance and Kraken closes and opens an incident when the difference exceeds
 `MARKET_DATA_CROSS_CHECK_TOLERANCE`. Set `MARKET_DATA_REPAIR_ENABLED` or
@@ -296,6 +300,37 @@ shows the last drift check per strategy link. Drift alerts use kind
 `backtest_drift`; set `PAPER_DRIFT_AUTO_PAUSE_ENABLED=true` to auto-pause on
 drift. Set `PAPER_DRIFT_MAX_RETURN_GAP`, `PAPER_DRIFT_MAX_DRAWDOWN_GAP` and
 `PAPER_DRIFT_MIN_TRADES` to tune the checks.
+
+### Portfolio rebalance simulation
+
+`POST /api/v1/workspaces/{workspace_id}/paper/portfolio/simulate/` accepts
+`targets` with `instrument_id`, `target_weight` (0 to 1, total at most 1) and
+an optional `account_id`. It uses the existing workspace exposure and limit
+helpers to return target trades, current and simulated exposures, and limit
+breaches. It never places orders. The **Rebalance simulation** panel on
+`/paper` calls this endpoint.
+
+### Backtest result cache
+
+Repeated backtest requests with the same workspace, strategy version,
+instrument, timeframe, range, initial capital, fee rate, slippage,
+participation rate, market impact and parameters reuse the latest completed
+run. The response returns status 200 with `cached: true`, and the strategy
+runner is not called again. Failed or pending runs are not reused, and batch
+runs include the batch ID in the cache key.
+
+### Single sign-on
+
+The **Single sign-on** panel on `/operations` configures Google, Microsoft,
+generic OpenID Connect or Okta. Microsoft uses
+`https://login.microsoftonline.com/{tenant_id}/v2.0` discovery and a tenant ID
+(default `common`). Generic OIDC needs an HTTPS issuer URL. The client secret
+is write-only and is never returned by the API. Login endpoints accept an ID
+token (`POST /api/v1/auth/sso/microsoft/` or `/auth/sso/oidc/`) or an
+authorization code. For redirect sign-in, the frontend calls
+`GET /api/v1/auth/sso/authorize/`, the provider redirects to `/sso/callback`,
+and the page posts the code and signed state to `/api/v1/auth/sso/callback/`.
+The provider must allow the redirect URI `<frontend origin>/sso/callback`.
 
 ### Account security
 

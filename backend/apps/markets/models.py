@@ -14,6 +14,7 @@ Design notes
 import uuid
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -263,6 +264,7 @@ class MarketQualityIncident(models.Model):
 
     class Status(models.TextChoices):
         OPEN = "open", "Open"
+        MUTED = "muted", "Muted"
         RESOLVED = "resolved", "Resolved"
 
     class Reason(models.TextChoices):
@@ -287,13 +289,22 @@ class MarketQualityIncident(models.Model):
     opened_at = models.DateTimeField(auto_now_add=True, db_index=True)
     last_seen_at = models.DateTimeField(default=timezone.now)
     resolved_at = models.DateTimeField(null=True, blank=True)
+    muted_until = models.DateTimeField(null=True, blank=True)
+    muted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="muted_market_quality_incidents",
+    )
+    triage_note = models.CharField(max_length=250, blank=True)
 
     class Meta:
         ordering = ["-opened_at", "-id"]
         constraints = [
             models.UniqueConstraint(
                 fields=["instrument", "timeframe", "reason"],
-                condition=Q(status="open"),
+                condition=Q(status__in=["open", "muted"]),
                 name="market_quality_unique_open_incident",
             ),
         ]

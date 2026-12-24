@@ -61,6 +61,9 @@ export type QualityIncident = {
   summary: string;
   opened_at: string;
   resolved_at: string | null;
+  muted_until: string | null;
+  muted_by_email?: string | null;
+  triage_note?: string;
 };
 
 export type ApiToken = {
@@ -68,12 +71,22 @@ export type ApiToken = {
   name: string;
   prefix: string;
   scopes: string[];
+  status?: string;
   token?: string;
   created_by_email?: string | null;
   last_used_at: string | null;
   expires_at: string | null;
   revoked_at: string | null;
   created_at: string;
+};
+
+export type SsoSettings = {
+  provider: string;
+  domain: string;
+  client_id: string;
+  tenant_id: string;
+  issuer: string;
+  has_client_secret: boolean;
 };
 
 export type ScheduledReport = {

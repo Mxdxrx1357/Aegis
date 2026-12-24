@@ -7,6 +7,8 @@ from .views import (
     InstrumentDetailView,
     InstrumentListView,
     MarketQualityIncidentListView,
+    MarketQualityIncidentMuteView,
+    MarketQualityIncidentResolveView,
     MarketQualityView,
 )
 
@@ -19,6 +21,16 @@ urlpatterns = [
         "quality/incidents/",
         MarketQualityIncidentListView.as_view(),
         name="market-quality-incidents",
+    ),
+    path(
+        "quality/incidents/<uuid:pk>/resolve/",
+        MarketQualityIncidentResolveView.as_view(),
+        name="market-quality-incident-resolve",
+    ),
+    path(
+        "quality/incidents/<uuid:pk>/mute/",
+        MarketQualityIncidentMuteView.as_view(),
+        name="market-quality-incident-mute",
     ),
     path("<uuid:pk>/", InstrumentDetailView.as_view(), name="instrument-detail"),
     path("<uuid:pk>/candles/", CandleListView.as_view(), name="candle-list"),

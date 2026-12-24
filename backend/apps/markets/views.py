@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.exceptions import ValidationError as DRFValidationError
@@ -139,39 +142,122 @@ class MarketQualityView(APIView):
         return Response(market_quality_status())
 
 
+def _serialize_quality_incident(item: MarketQualityIncident) -> dict:
+    return {
+        "id": str(item.id),
+        "instrument_id": str(item.instrument_id),
+        "symbol": item.instrument.symbol,
+        "exchange": item.instrument.exchange,
+        "timeframe": item.timeframe,
+        "reason": item.reason,
+        "status": item.status,
+        "summary": item.summary,
+        "details": item.details,
+        "opened_at": item.opened_at.isoformat(),
+        "last_seen_at": item.last_seen_at.isoformat(),
+        "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
+        "muted_until": item.muted_until.isoformat() if item.muted_until else None,
+        "muted_by_email": item.muted_by.email if item.muted_by else None,
+        "triage_note": item.triage_note,
+    }
+
+
 class MarketQualityIncidentListView(APIView):
-    """List quality incidents. Use ``?status=open|resolved|all``."""
+    """List quality incidents. Use ``?status=open|muted|resolved|all``."""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = MarketQualityIncident.objects.select_related("instrument")
+        queryset = MarketQualityIncident.objects.select_related("instrument", "muted_by")
         status_filter = (request.query_params.get("status") or "open").lower()
         if status_filter == "open":
             queryset = queryset.filter(status=MarketQualityIncident.Status.OPEN)
+        elif status_filter == "muted":
+            queryset = queryset.filter(status=MarketQualityIncident.Status.MUTED)
         elif status_filter == "resolved":
             queryset = queryset.filter(status=MarketQualityIncident.Status.RESOLVED)
         elif status_filter != "all":
-            raise DRFValidationError({"status": "Status must be open, resolved or all."})
+            raise DRFValidationError(
+                {"status": "Status must be open, muted, resolved or all."}
+            )
         return Response(
-            [
-                {
-                    "id": str(item.id),
-                    "instrument_id": str(item.instrument_id),
-                    "symbol": item.instrument.symbol,
-                    "exchange": item.instrument.exchange,
-                    "timeframe": item.timeframe,
-                    "reason": item.reason,
-                    "status": item.status,
-                    "summary": item.summary,
-                    "details": item.details,
-                    "opened_at": item.opened_at.isoformat(),
-                    "last_seen_at": item.last_seen_at.isoformat(),
-                    "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
-                }
-                for item in queryset[:200]
+            [_serialize_quality_incident(item) for item in queryset[:200]]
+        )
+
+
+class MarketQualityIncidentResolveView(APIView):
+    """Close one quality incident as resolved."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        incident = (
+            MarketQualityIncident.objects.select_related("instrument", "muted_by")
+            .filter(pk=pk)
+            .first()
+        )
+        if incident is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        note = str(request.data.get("note") or "").strip()
+        if len(note) > 250:
+            raise DRFValidationError({"note": "Note must be 250 characters or less."})
+        incident.status = MarketQualityIncident.Status.RESOLVED
+        incident.resolved_at = timezone.now()
+        incident.muted_until = None
+        incident.muted_by = None
+        incident.triage_note = note
+        incident.save(
+            update_fields=[
+                "status",
+                "resolved_at",
+                "muted_until",
+                "muted_by",
+                "triage_note",
             ]
         )
+        return Response(_serialize_quality_incident(incident))
+
+
+class MarketQualityIncidentMuteView(APIView):
+    """Mute one quality incident for a number of minutes."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        incident = (
+            MarketQualityIncident.objects.select_related("instrument", "muted_by")
+            .filter(pk=pk)
+            .first()
+        )
+        if incident is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        raw_minutes = request.data.get("minutes", 60)
+        try:
+            minutes = int(raw_minutes)
+        except (TypeError, ValueError):
+            raise DRFValidationError({"minutes": "Minutes must be a whole number."})
+        if minutes < 1 or minutes > 10080:
+            raise DRFValidationError(
+                {"minutes": "Minutes must be between 1 and 10080 (7 days)."}
+            )
+        note = str(request.data.get("note") or "").strip()
+        if len(note) > 250:
+            raise DRFValidationError({"note": "Note must be 250 characters or less."})
+        incident.status = MarketQualityIncident.Status.MUTED
+        incident.muted_until = timezone.now() + timedelta(minutes=minutes)
+        incident.muted_by = request.user
+        incident.resolved_at = None
+        incident.triage_note = note
+        incident.save(
+            update_fields=[
+                "status",
+                "muted_until",
+                "muted_by",
+                "resolved_at",
+                "triage_note",
+            ]
+        )
+        return Response(_serialize_quality_incident(incident))
 
 
 class CandleQualityView(APIView):

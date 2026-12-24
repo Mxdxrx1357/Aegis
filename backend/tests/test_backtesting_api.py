@@ -452,3 +452,39 @@ class BacktestRunModelTests(TestCase):
         self.workspace.delete()
 
         self.assertEqual(BacktestRun.objects.count(), 0)
+
+
+class BacktestCacheTests(BacktestingTestCase):
+    def test_repeated_identical_run_returns_cached_result(self):
+        fake = FakeStrategyRunner()
+        first = self.submit(fake)
+        self.assertEqual(first.status_code, status.HTTP_202_ACCEPTED)
+        self.assertFalse(first.data["cached"])
+        calls_after_first = len(fake.calls)
+        second = self.submit(fake)
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertTrue(second.data["cached"])
+        self.assertEqual(second.data["id"], first.data["id"])
+        self.assertEqual(len(fake.calls), calls_after_first)
+        self.assertEqual(BacktestRun.objects.count(), 1)
+        self.assertEqual(
+            WorkspaceUsage.objects.get(workspace=self.workspace).backtests_used, 1
+        )
+
+    def test_different_inputs_are_not_cached(self):
+        fake = FakeStrategyRunner()
+        first = self.submit(fake)
+        self.assertEqual(first.status_code, status.HTTP_202_ACCEPTED)
+        changed = self.submit(fake, payload=self.payload(fee_rate="0.002"))
+        self.assertEqual(changed.status_code, status.HTTP_202_ACCEPTED)
+        self.assertFalse(changed.data["cached"])
+        self.assertNotEqual(changed.data["id"], first.data["id"])
+        self.assertEqual(BacktestRun.objects.count(), 2)
+
+    def test_failed_run_is_not_reused(self):
+        fake = FakeStrategyRunner()
+        failed = self.submit(fake, payload=self.payload(slippage_bps="-1"))
+        self.assertEqual(failed.status_code, status.HTTP_400_BAD_REQUEST)
+        ok = self.submit(fake)
+        self.assertEqual(ok.status_code, status.HTTP_202_ACCEPTED)
+        self.assertFalse(ok.data["cached"])

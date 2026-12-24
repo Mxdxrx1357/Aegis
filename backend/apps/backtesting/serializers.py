@@ -17,6 +17,10 @@ class BacktestRunListSerializer(serializers.ModelSerializer):
     version_id = serializers.UUIDField(source="strategy_version_id", read_only=True)
     instrument_id = serializers.UUIDField(read_only=True)
     instrument_symbol = serializers.CharField(source="instrument.symbol", read_only=True)
+    cached = serializers.SerializerMethodField()
+
+    def get_cached(self, obj) -> bool:
+        return bool(getattr(obj, "cache_hit", False))
 
     class Meta:
         model = BacktestRun
@@ -42,6 +46,7 @@ class BacktestRunListSerializer(serializers.ModelSerializer):
             "status",
             "error_message",
             "metrics",
+            "cached",
             "created_by_id",
             "created_at",
             "updated_at",

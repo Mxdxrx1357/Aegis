@@ -491,6 +491,7 @@ class WorkspaceSSOSettings(models.Model):
         GOOGLE = "google", "Google"
         MICROSOFT = "microsoft", "Microsoft"
         OKTA = "okta", "Okta"
+        OIDC = "oidc", "Generic OpenID Connect"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.OneToOneField(
@@ -503,6 +504,9 @@ class WorkspaceSSOSettings(models.Model):
     )
     domain = models.CharField(max_length=255, blank=True)
     client_id = models.CharField(max_length=255, blank=True)
+    tenant_id = models.CharField(max_length=120, blank=True)
+    issuer = models.CharField(max_length=500, blank=True)
+    client_secret = models.CharField(max_length=255, blank=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

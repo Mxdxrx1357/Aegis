@@ -39,6 +39,7 @@ import {
   placeOrder,
   setAccountControl,
   setPaperControl,
+  simulateRebalance,
   updateAccountRiskLimits,
   updatePortfolio,
   updateStrategyLink,
@@ -51,6 +52,8 @@ import type {
   PaperOrder,
   PaperStrategyLink,
   PortfolioSnapshot,
+  RebalanceSimulation,
+  RebalanceTarget,
 } from "./types";
 
 const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1mo"];
@@ -211,6 +214,10 @@ export default function PaperPage() {
   const [portfolio, setPortfolio] = useState<PortfolioSnapshot | null>(null);
   const [portfolioForm, setPortfolioForm] = useState(EMPTY_PORTFOLIO_FORM);
   const [portfolioMessage, setPortfolioMessage] = useState<string | null>(null);
+  const [rebalanceTargets, setRebalanceTargets] = useState<RebalanceTarget[]>([]);
+  const [rebalanceInstrumentId, setRebalanceInstrumentId] = useState("");
+  const [rebalanceWeight, setRebalanceWeight] = useState("10");
+  const [rebalance, setRebalance] = useState<RebalanceSimulation | null>(null);
   const [performance, setPerformance] = useState<Record<string, LinkPerformance>>({});
 
   const [accountName, setAccountName] = useState("Paper account");
@@ -400,6 +407,8 @@ export default function PaperPage() {
     setPortfolio(null);
     setPortfolioMessage(null);
     setPortfolioForm(EMPTY_PORTFOLIO_FORM);
+    setRebalanceTargets([]);
+    setRebalance(null);
     if (!user || !workspaceId) return;
     let active = true;
     getPortfolio(workspaceId)
@@ -588,6 +597,32 @@ export default function PaperPage() {
       setPortfolio(updated);
       setPortfolioForm(portfolioFormFrom(updated));
       setPortfolioMessage("Portfolio limits saved.");
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function handleAddRebalanceTarget() {
+    if (!rebalanceInstrumentId) return;
+    const weight = Number(rebalanceWeight);
+    if (!Number.isFinite(weight) || weight < 0 || weight > 100) return;
+    setRebalanceTargets((current) => [
+      ...current.filter((item) => item.instrument_id !== rebalanceInstrumentId),
+      {
+        instrument_id: rebalanceInstrumentId,
+        target_weight: (weight / 100).toFixed(6),
+      },
+    ]);
+  }
+
+  async function handleSimulateRebalance() {
+    if (!workspaceId || rebalanceTargets.length === 0) return;
+    setBusy("rebalance");
+    setActionError(null);
+    try {
+      setRebalance(await simulateRebalance(workspaceId, rebalanceTargets));
     } catch (error) {
       setActionError(errorMessage(error));
     } finally {
@@ -829,6 +864,145 @@ export default function PaperPage() {
                         </div>
                       </>
                     ) : null}
+                  </>
+                ) : null}
+              </section>
+
+              <section className="card">
+                <h2>Rebalance simulation</h2>
+                <p className="muted">
+                  Simulate target weights and check workspace risk limits. This
+                  does not place orders.
+                </p>
+                <div className="row">
+                  <div className="field grow">
+                    <label htmlFor="rebalance-instrument">Instrument</label>
+                    <select
+                      id="rebalance-instrument"
+                      value={rebalanceInstrumentId}
+                      onChange={(event) => setRebalanceInstrumentId(event.target.value)}
+                    >
+                      <option value="">Select instrument</option>
+                      {instruments.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.symbol} ({item.exchange})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rebalance-weight">Target weight %</label>
+                    <input
+                      id="rebalance-weight"
+                      value={rebalanceWeight}
+                      onChange={(event) => setRebalanceWeight(event.target.value)}
+                    />
+                  </div>
+                  <button type="button" className="secondary" onClick={handleAddRebalanceTarget}>
+                    Add target
+                  </button>
+                </div>
+                {rebalanceTargets.length > 0 ? (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr><th>Instrument</th><th>Target weight</th><th>Action</th></tr>
+                      </thead>
+                      <tbody>
+                        {rebalanceTargets.map((target) => (
+                          <tr key={target.instrument_id}>
+                            <td>
+                              {instruments.find((item) => item.id === target.instrument_id)?.symbol ||
+                                target.instrument_id}
+                            </td>
+                            <td>{(Number(target.target_weight) * 100).toFixed(2)}%</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="secondary"
+                                onClick={() =>
+                                  setRebalanceTargets((current) =>
+                                    current.filter((item) => item.instrument_id !== target.instrument_id),
+                                  )
+                                }
+                              >
+                                Remove
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={busy === "rebalance" || rebalanceTargets.length === 0}
+                  onClick={handleSimulateRebalance}
+                >
+                  {busy === "rebalance" ? "Simulating…" : "Run simulation"}
+                </button>
+                {rebalance ? (
+                  <>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Workspace equity</span>
+                        <strong>{amount(rebalance.equity)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Simulated gross exposure</span>
+                        <strong>{amount(rebalance.simulated.gross)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Simulated net exposure</span>
+                        <strong>{amount(rebalance.simulated.net)}</strong>
+                      </div>
+                    </div>
+                    <p className={rebalance.within_limits ? "muted" : "error"} role="status">
+                      {rebalance.within_limits
+                        ? "The simulated portfolio is within workspace limits."
+                        : `The simulated portfolio breaks ${rebalance.breaches.length} workspace limit(s).`}
+                    </p>
+                    {rebalance.breaches.length > 0 ? (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr><th>Limit</th><th>Simulated value</th><th>Limit value</th></tr>
+                          </thead>
+                          <tbody>
+                            {rebalance.breaches.map((breach) => (
+                              <tr key={breach.code}>
+                                <td>
+                                  {breach.limit}
+                                  {breach.symbol ? ` (${breach.symbol})` : ""}
+                                  {breach.name ? ` (${breach.name})` : ""}
+                                </td>
+                                <td>{amount(breach.value)}</td>
+                                <td>{amount(breach.limit_value)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : null}
+                    <h3>Simulated trades</h3>
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr><th>Symbol</th><th>Side</th><th>Delta quantity</th><th>Notional</th></tr>
+                        </thead>
+                        <tbody>
+                          {rebalance.trades.map((trade) => (
+                            <tr key={trade.instrument_id}>
+                              <td>{trade.symbol}</td>
+                              <td>{trade.side}</td>
+                              <td>{trade.delta_quantity}</td>
+                              <td>{amount(trade.notional)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </>
                 ) : null}
               </section>

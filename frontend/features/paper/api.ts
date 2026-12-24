@@ -11,6 +11,8 @@ import type {
   PaperTradingControl,
   PortfolioLimits,
   PortfolioSnapshot,
+  RebalanceSimulation,
+  RebalanceTarget,
 } from "./types";
 
 export type CreateAccountInput = {
@@ -143,6 +145,16 @@ export function updatePortfolio(
   return apiFetch<PortfolioSnapshot>(
     `/workspaces/${workspaceId}/paper/portfolio/`,
     { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function simulateRebalance(
+  workspaceId: string,
+  targets: RebalanceTarget[],
+): Promise<RebalanceSimulation> {
+  return apiFetch<RebalanceSimulation>(
+    `/workspaces/${workspaceId}/paper/portfolio/simulate/`,
+    { method: "POST", body: JSON.stringify({ targets }) },
   );
 }
 

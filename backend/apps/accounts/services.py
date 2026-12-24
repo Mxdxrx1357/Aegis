@@ -1,11 +1,17 @@
 """Authentication business rules."""
 
+import base64
 import hashlib
 import json
 import logging
 import secrets
+import urllib.parse
 import urllib.request
 from datetime import timedelta
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from django.core import signing
 
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
@@ -94,6 +100,286 @@ def login_with_google(
     if not Membership.objects.filter(workspace=workspace, user=user).exists():
         Membership.objects.create(workspace=workspace, user=user, role=Membership.Role.MEMBER)
     return user
+
+
+def _provision_sso_user(workspace, *, email: str, full_name: str = "") -> User:
+    user = User.objects.filter(email=email).first()
+    if user is None:
+        user = User.objects.create_user(
+            email=email,
+            password=secrets.token_urlsafe(32),
+            full_name=full_name,
+        )
+    if not user.email_verified:
+        user.email_verified = True
+        user.email_verified_at = timezone.now()
+        user.save(update_fields=["email_verified", "email_verified_at", "updated_at"])
+    from apps.workspaces.models import Membership
+
+    if not Membership.objects.filter(workspace=workspace, user=user).exists():
+        Membership.objects.create(workspace=workspace, user=user, role=Membership.Role.MEMBER)
+    return user
+
+
+def _b64url_decode(part: str) -> bytes:
+    padded = part + "=" * (-len(part) % 4)
+    return base64.urlsafe_b64decode(padded.encode("ascii"))
+
+
+def _sso_json(url: str, *, form: dict | None = None) -> dict:
+    try:
+        if form is None:
+            request = urllib.request.Request(url)
+        else:
+            request = urllib.request.Request(
+                url,
+                data=urllib.parse.urlencode(form).encode("utf-8"),
+                method="POST",
+            )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise ValidationError(
+            {"id_token": "Could not read the identity provider configuration."}
+        ) from exc
+
+
+def _sso_issuer_url(sso) -> str:
+    if sso.provider == "microsoft":
+        tenant = (sso.tenant_id or "common").strip() or "common"
+        return f"https://login.microsoftonline.com/{tenant}/v2.0"
+    issuer = (sso.issuer or "").strip().rstrip("/")
+    if not issuer.startswith(("https://", "http://")):
+        raise ValidationError(
+            {"issuer": "Configure an HTTPS issuer URL for OpenID Connect."}
+        )
+    return issuer
+
+
+def _fetch_oidc_discovery(issuer_url: str) -> dict:
+    discovery = _sso_json(issuer_url.rstrip("/") + "/.well-known/openid-configuration")
+    if not discovery.get("jwks_uri") or not discovery.get("issuer"):
+        raise ValidationError(
+            {"issuer": "The identity provider discovery document is incomplete."}
+        )
+    return discovery
+
+
+def _verify_oidc_id_token(
+    id_token: str,
+    *,
+    discovery: dict,
+    client_id: str,
+) -> dict:
+    token = (id_token or "").strip()
+    if not token:
+        raise ValidationError({"id_token": "ID token is required."})
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise ValidationError({"id_token": "ID token is invalid."})
+    try:
+        header = json.loads(_b64url_decode(parts[0]))
+        claims = json.loads(_b64url_decode(parts[1]))
+        signature = _b64url_decode(parts[2])
+    except Exception as exc:  # noqa: BLE001
+        raise ValidationError({"id_token": "ID token is invalid."}) from exc
+    algorithms = {
+        "RS256": hashes.SHA256(),
+        "RS384": hashes.SHA384(),
+        "RS512": hashes.SHA512(),
+    }
+    algorithm = header.get("alg")
+    if algorithm not in algorithms:
+        raise ValidationError({"id_token": "ID token algorithm is not supported."})
+    jwks = _sso_json(discovery["jwks_uri"])
+    kid = header.get("kid")
+    key_data = None
+    for key in jwks.get("keys", []):
+        if key.get("kty") == "RSA" and (kid is None or key.get("kid") == kid):
+            key_data = key
+            break
+    if key_data is None:
+        raise ValidationError({"id_token": "ID token signing key was not found."})
+    try:
+        n = int.from_bytes(_b64url_decode(key_data["n"]), "big")
+        e = int.from_bytes(_b64url_decode(key_data["e"]), "big")
+        public_key = rsa.RSAPublicNumbers(e, n).public_key()
+        public_key.verify(
+            signature,
+            f"{parts[0]}.{parts[1]}".encode("ascii"),
+            padding.PKCS1v15(),
+            algorithms[algorithm],
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise ValidationError({"id_token": "ID token signature is invalid."}) from exc
+
+    now = timezone.now().timestamp()
+    expires_at = claims.get("exp")
+    if not isinstance(expires_at, (int, float)) or expires_at <= now - 60:
+        raise ValidationError({"id_token": "ID token has expired."})
+    not_before = claims.get("nbf")
+    if isinstance(not_before, (int, float)) and not_before > now + 60:
+        raise ValidationError({"id_token": "ID token is not valid yet."})
+    issuer_claim = str(claims.get("iss") or "").rstrip("/")
+    expected_issuer = str(discovery.get("issuer") or "").rstrip("/")
+    if "{tenantid}" in expected_issuer:
+        tenant_id = str(claims.get("tid") or "")
+        if not tenant_id or issuer_claim != expected_issuer.replace("{tenantid}", tenant_id):
+            raise ValidationError({"id_token": "ID token issuer does not match."})
+    elif not issuer_claim or issuer_claim != expected_issuer:
+        raise ValidationError({"id_token": "ID token issuer does not match."})
+    audience = claims.get("aud")
+    if isinstance(audience, (list, tuple)):
+        audience_ok = client_id in audience
+    else:
+        audience_ok = audience == client_id
+    if not client_id or not audience_ok:
+        raise ValidationError({"id_token": "ID token audience does not match."})
+    return claims
+
+
+def _exchange_oidc_code(
+    discovery: dict,
+    *,
+    code: str,
+    redirect_uri: str,
+    client_id: str,
+    client_secret: str,
+) -> str:
+    token_endpoint = discovery.get("token_endpoint")
+    if not token_endpoint:
+        raise ValidationError(
+            {"code": "The identity provider has no token endpoint."}
+        )
+    form = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": redirect_uri,
+        "client_id": client_id,
+    }
+    if client_secret:
+        form["client_secret"] = client_secret
+    response = _sso_json(token_endpoint, form=form)
+    id_token = response.get("id_token")
+    if not id_token:
+        raise ValidationError({"id_token": "The token response has no ID token."})
+    return id_token
+
+
+def login_with_oidc(
+    *,
+    provider: str,
+    id_token: str | None = None,
+    code: str | None = None,
+    redirect_uri: str | None = None,
+    workspace_id=None,
+    workspace_slug: str | None = None,
+):
+    """Sign in through Microsoft Entra ID or a generic OpenID Connect provider."""
+    from apps.workspaces.models import Workspace, WorkspaceSSOSettings
+
+    if workspace_id is not None:
+        workspace = Workspace.objects.filter(pk=workspace_id).first()
+    else:
+        workspace = Workspace.objects.filter(slug=workspace_slug).first() if workspace_slug else None
+    if workspace is None:
+        raise ValidationError({"workspace": "Workspace is required for SSO."})
+    sso = WorkspaceSSOSettings.objects.filter(workspace=workspace).first()
+    allowed = {"oidc", "okta"} if provider == "oidc" else {provider}
+    if sso is None or sso.provider not in allowed:
+        label = "Microsoft" if provider == "microsoft" else "OpenID Connect"
+        raise ValidationError(
+            {"workspace": f"{label} SSO is not configured for this workspace."}
+        )
+    if not sso.client_id:
+        raise ValidationError({"workspace": "SSO client ID is not configured."})
+    if not (sso.domain or "").strip():
+        raise ValidationError({"workspace": "SSO email domain is not configured."})
+    discovery = _fetch_oidc_discovery(_sso_issuer_url(sso))
+    token = (id_token or "").strip()
+    if not token:
+        if not (code or "").strip():
+            raise ValidationError(
+                {"id_token": "Provide an ID token or an authorization code."}
+            )
+        if not redirect_uri:
+            raise ValidationError(
+                {"redirect_uri": "Redirect URI is required for code exchange."}
+            )
+        token = _exchange_oidc_code(
+            discovery,
+            code=code.strip(),
+            redirect_uri=redirect_uri,
+            client_id=sso.client_id,
+            client_secret=sso.client_secret,
+        )
+    claims = _verify_oidc_id_token(
+        token, discovery=discovery, client_id=sso.client_id
+    )
+    if claims.get("email_verified") in (False, "false"):
+        raise ValidationError({"email": "Email is not verified by the identity provider."})
+    email = str(
+        claims.get("email")
+        or claims.get("preferred_username")
+        or claims.get("upn")
+        or ""
+    ).strip().lower()
+    if "@" not in email:
+        raise ValidationError({"email": "The identity provider did not return an email address."})
+    domain = email.split("@")[-1]
+    if domain != (sso.domain or "").strip().lower():
+        raise ValidationError({"email": "Email domain is not allowed for this workspace."})
+    full_name = str(claims.get("name") or "").strip()
+    return _provision_sso_user(workspace, email=email, full_name=full_name)
+
+
+def build_sso_authorize_url(*, workspace, redirect_uri: str, provider: str | None = None) -> dict:
+    """Build the provider authorization URL and signed state for a redirect flow."""
+    from apps.workspaces.models import WorkspaceSSOSettings
+
+    sso = WorkspaceSSOSettings.objects.filter(workspace=workspace).first()
+    if sso is None:
+        raise ValidationError({"workspace": "SSO is not configured for this workspace."})
+    provider = (provider or sso.provider or "").strip().lower()
+    if provider not in {"microsoft", "oidc", "okta"}:
+        raise ValidationError(
+            {"provider": "Redirect SSO is available for Microsoft and OpenID Connect."}
+        )
+    if not redirect_uri or not redirect_uri.startswith(("https://", "http://")):
+        raise ValidationError({"redirect_uri": "A valid redirect URI is required."})
+    if not sso.client_id:
+        raise ValidationError({"workspace": "SSO client ID is not configured."})
+    discovery = _fetch_oidc_discovery(_sso_issuer_url(sso))
+    authorize_endpoint = discovery.get("authorization_endpoint")
+    if not authorize_endpoint:
+        raise ValidationError(
+            {"issuer": "The identity provider has no authorization endpoint."}
+        )
+    state = signing.dumps(
+        {
+            "workspace_id": str(workspace.id),
+            "provider": provider,
+            "redirect_uri": redirect_uri,
+        },
+        salt="aegis-sso",
+        compress=True,
+    )
+    query = urllib.parse.urlencode(
+        {
+            "response_type": "code",
+            "client_id": sso.client_id,
+            "redirect_uri": redirect_uri,
+            "response_mode": "query",
+            "scope": "openid email profile",
+            "state": state,
+            "nonce": secrets.token_urlsafe(16),
+        }
+    )
+    separator = "&" if "?" in authorize_endpoint else "?"
+    return {
+        "authorize_url": f"{authorize_endpoint}{separator}{query}",
+        "state": state,
+    }
 
 
 def register_user(*, email: str, password: str, full_name: str = "") -> User:

@@ -5,7 +5,9 @@ task then calls ``execute_backtest_run``, which loads candles, runs the
 strategy version through the runner, simulates fills and stores the result.
 """
 
+import hashlib
 import itertools
+import json
 import logging
 import uuid
 from decimal import Decimal
@@ -233,6 +235,35 @@ def create_backtest_run(
         market_impact_bps=market_impact_bps,
         parameters=parameters,
     )
+    cache_key = _backtest_cache_key(
+        workspace=workspace,
+        strategy_version=strategy_version,
+        instrument=instrument,
+        timeframe=timeframe,
+        start=start,
+        end=end,
+        initial_capital=initial_capital,
+        fee_rate=fee_rate,
+        slippage_bps=slippage_bps,
+        max_participation_rate=max_participation_rate,
+        market_impact_bps=market_impact_bps,
+        parameters=parameters,
+        batch_id=batch_id,
+    )
+    if status == BacktestRun.Status.PENDING:
+        cached = (
+            BacktestRun.objects.filter(
+                workspace=workspace,
+                cache_key=cache_key,
+                status=BacktestRun.Status.COMPLETED,
+            )
+            .select_related("strategy_version__strategy", "instrument")
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        if cached is not None:
+            cached.cache_hit = True
+            return cached
     increment_workspace_usage(workspace=workspace, metric="backtests", amount=1)
     return BacktestRun.objects.create(
         workspace=workspace,
@@ -250,7 +281,57 @@ def create_backtest_run(
         status=status,
         created_by=created_by,
         batch_id=batch_id,
+        cache_key=cache_key,
     )
+
+
+def _normalise_parameter(value):
+    if isinstance(value, dict):
+        return {str(key): _normalise_parameter(item) for key, item in sorted(value.items())}
+    if isinstance(value, (list, tuple)):
+        return [_normalise_parameter(item) for item in value]
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    return value
+
+
+def _backtest_cache_key(
+    *,
+    workspace: Workspace,
+    strategy_version: StrategyVersion,
+    instrument: Instrument,
+    timeframe: str,
+    start,
+    end,
+    initial_capital: Decimal,
+    fee_rate: Decimal,
+    slippage_bps: Decimal,
+    max_participation_rate: Decimal | None,
+    market_impact_bps: Decimal,
+    parameters: dict,
+    batch_id=None,
+) -> str:
+    payload = {
+        "workspace": str(workspace.id),
+        "strategy_version": str(strategy_version.id),
+        "instrument": str(instrument.id),
+        "timeframe": timeframe,
+        "start": _serialise_timestamp(start),
+        "end": _serialise_timestamp(end),
+        "initial_capital": format(Decimal(initial_capital).normalize(), "f"),
+        "fee_rate": format(Decimal(fee_rate).normalize(), "f"),
+        "slippage_bps": format(Decimal(slippage_bps).normalize(), "f"),
+        "max_participation_rate": (
+            format(Decimal(max_participation_rate).normalize(), "f")
+            if max_participation_rate is not None
+            else None
+        ),
+        "market_impact_bps": format(Decimal(market_impact_bps).normalize(), "f"),
+        "parameters": _normalise_parameter(parameters or {}),
+        "batch_id": str(batch_id) if batch_id else "",
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:

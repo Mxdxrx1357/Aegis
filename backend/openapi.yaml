@@ -260,10 +260,54 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/v1/auth/sso/authorize/:
+    get:
+      operationId: v1_auth_sso_authorize_retrieve
+      description: Return the identity provider authorization URL for workspace SSO.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/sso/callback/:
+    post:
+      operationId: v1_auth_sso_callback_create
+      description: Complete an authorization-code SSO login from a signed state.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
   /api/v1/auth/sso/google/:
     post:
       operationId: v1_auth_sso_google_create
       description: Sign in with a verified Google ID token.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/sso/microsoft/:
+    post:
+      operationId: v1_auth_sso_microsoft_create
+      description: Sign in with a Microsoft or generic OpenID Connect token or code.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/sso/oidc/:
+    post:
+      operationId: v1_auth_sso_oidc_create
+      description: Sign in with a Microsoft or generic OpenID Connect token or code.
       tags:
       - v1
       security:
@@ -421,7 +465,43 @@ paths:
   /api/v1/instruments/quality/incidents/:
     get:
       operationId: v1_instruments_quality_incidents_retrieve
-      description: List quality incidents. Use ``?status=open|resolved|all``.
+      description: List quality incidents. Use ``?status=open|muted|resolved|all``.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/instruments/quality/incidents/{id}/mute/:
+    post:
+      operationId: v1_instruments_quality_incidents_mute_create
+      description: Mute one quality incident for a number of minutes.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/instruments/quality/incidents/{id}/resolve/:
+    post:
+      operationId: v1_instruments_quality_incidents_resolve_create
+      description: Close one quality incident as resolved.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          format: uuid
+        required: true
       tags:
       - v1
       security:
@@ -594,6 +674,30 @@ paths:
       operationId: v1_workspaces_api_tokens_create
       description: List active and revoked workspace API tokens and create a new one.
       parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/:
+    patch:
+      operationId: v1_workspaces_api_tokens_partial_update
+      description: Set or clear the expiry time of one workspace API token.
+      parameters:
+      - in: path
+        name: token_id
+        schema:
+          type: string
+          format: uuid
+        required: true
       - in: path
         name: workspace_id
         schema:
@@ -2019,6 +2123,25 @@ paths:
     patch:
       operationId: v1_workspaces_paper_portfolio_partial_update
       description: Read or update workspace portfolio limits and current exposures.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/paper/portfolio/simulate/:
+    post:
+      operationId: v1_workspaces_paper_portfolio_simulate_create
+      description: Simulate a portfolio rebalance and report limit breaches without
+        trading.
       parameters:
       - in: path
         name: workspace_id

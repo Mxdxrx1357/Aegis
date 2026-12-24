@@ -10,6 +10,7 @@ import type {
   QualityIncident,
   RunnerHealth,
   ScheduledReport,
+  SsoSettings,
   Severity,
   SystemHealth,
   WorkspaceAlert,
@@ -128,6 +129,27 @@ export function listQualityIncidents(status = "open"): Promise<QualityIncident[]
   return apiFetch<QualityIncident[]>(`/instruments/quality/incidents/?status=${status}`);
 }
 
+export function resolveQualityIncident(
+  incidentId: string,
+  note = "",
+): Promise<QualityIncident> {
+  return apiFetch<QualityIncident>(
+    `/instruments/quality/incidents/${incidentId}/resolve/`,
+    { method: "POST", body: JSON.stringify({ note }) },
+  );
+}
+
+export function muteQualityIncident(
+  incidentId: string,
+  minutes: number,
+  note = "",
+): Promise<QualityIncident> {
+  return apiFetch<QualityIncident>(
+    `/instruments/quality/incidents/${incidentId}/mute/`,
+    { method: "POST", body: JSON.stringify({ minutes, note }) },
+  );
+}
+
 export function listApiTokens(workspaceId: string): Promise<ApiToken[]> {
   return apiFetch<ApiToken[]>(`/workspaces/${workspaceId}/api-tokens/`);
 }
@@ -136,9 +158,20 @@ export function createApiToken(
   workspaceId: string,
   name: string,
   scopes: string[] = ["read"],
+  expiresAt: string | null = null,
 ): Promise<ApiToken> {
   return apiFetch<ApiToken>(`/workspaces/${workspaceId}/api-tokens/`, {
-    method: "POST", body: JSON.stringify({ name, scopes }),
+    method: "POST", body: JSON.stringify({ name, scopes, expires_at: expiresAt }),
+  });
+}
+
+export function updateApiTokenExpiry(
+  workspaceId: string,
+  tokenId: string,
+  expiresAt: string | null,
+): Promise<ApiToken> {
+  return apiFetch<ApiToken>(`/workspaces/${workspaceId}/api-tokens/${tokenId}/`, {
+    method: "PATCH", body: JSON.stringify({ expires_at: expiresAt }),
   });
 }
 
@@ -147,6 +180,28 @@ export function revokeApiToken(workspaceId: string, tokenId: string) {
     `/workspaces/${workspaceId}/api-tokens/${tokenId}/revoke/`,
     { method: "POST" },
   );
+}
+
+export function getSsoSettings(workspaceId: string): Promise<SsoSettings> {
+  return apiFetch<SsoSettings>(`/workspaces/${workspaceId}/sso/`);
+}
+
+export type SsoSettingsInput = {
+  provider: string;
+  domain: string;
+  client_id: string;
+  tenant_id: string;
+  issuer: string;
+  client_secret?: string;
+};
+
+export function updateSsoSettings(
+  workspaceId: string,
+  input: SsoSettingsInput,
+): Promise<SsoSettings> {
+  return apiFetch<SsoSettings>(`/workspaces/${workspaceId}/sso/`, {
+    method: "PATCH", body: JSON.stringify(input),
+  });
 }
 
 export function listScheduledReports(workspaceId: string): Promise<ScheduledReport[]> {

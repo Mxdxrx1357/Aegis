@@ -7,6 +7,31 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- API token expiry and last-used controls in the operations UI. Operators can
+  set an expiry when they create a token, see active, expired or revoked
+  status, extend expiry by 30 days, clear expiry and see the last-used time.
+  `PATCH /api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/` updates the
+  expiry. Past expiry times are rejected and expired tokens stop working.
+- Microsoft Entra ID and generic OpenID Connect single sign-on. Workspace SSO
+  settings accept an issuer, Microsoft tenant ID and write-only client secret.
+  Login supports ID tokens verified with provider discovery and JWKS keys, or
+  an authorization code redirect through `/auth/sso/authorize/`,
+  `/auth/sso/callback/` and the `/sso/callback` page. The Operations page has a
+  **Single sign-on** settings panel.
+- Data quality incident triage: close an incident with an optional note, or
+  mute it for 1 hour or 24 hours (API accepts 1 to 10080 minutes). Muted
+  incidents stay hidden while the problem persists and reopen when the mute
+  expires. The Operations page adds **Close**, **Mute 1h** and **Mute 24h**
+  buttons.
+- Portfolio rebalance simulation at
+  `POST /api/v1/workspaces/{workspace_id}/paper/portfolio/simulate/`. It uses
+  the existing exposure and limit helpers to compute target trades, simulated
+  exposures and workspace limit breaches without placing orders. The
+  `/paper` page has a **Rebalance simulation** panel.
+- Backtest result caching: repeated requests with identical strategy version,
+  instrument, timeframe, range, capital, fees, slippage, participation, impact
+  and parameters reuse the latest completed run. The response includes
+  `cached: true` and the run is not executed again.
 - Route automatic paper strategy links to a broker connection, so the same
   strategy links on `/paper` can trade a live or paper broker account.
 - Server-sent event stream for broker account, positions and orders. The

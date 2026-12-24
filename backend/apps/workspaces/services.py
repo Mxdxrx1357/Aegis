@@ -927,6 +927,27 @@ def revoke_api_token(*, token: ApiToken, actor: User | None = None) -> ApiToken:
     return token
 
 
+def update_api_token_expiry(
+    *, token: ApiToken, expires_at, actor: User | None = None
+) -> ApiToken:
+    """Set or clear the expiry time of an active API token."""
+    if token.revoked_at is not None:
+        raise ValidationError({"detail": "A revoked token cannot be changed."})
+    if expires_at is not None and expires_at <= timezone.now():
+        raise ValidationError({"expires_at": "Expiry must be in the future."})
+    token.expires_at = expires_at
+    token.save(update_fields=["expires_at", "updated_at"])
+    record_audit_event(
+        workspace=token.workspace,
+        action="api_token.expiry_updated",
+        actor=actor,
+        target_type="api_token",
+        target_id=str(token.id),
+        metadata={"expires_at": expires_at.isoformat() if expires_at else None},
+    )
+    return token
+
+
 def clean_portfolio_limits(limits: dict) -> dict:
     """Validate workspace portfolio limits. Empty values clear a limit."""
     cleaned = {}

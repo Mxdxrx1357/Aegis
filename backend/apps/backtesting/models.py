@@ -92,6 +92,7 @@ class BacktestRun(models.Model):
         help_text="Caller parameter overrides for this run.",
     )
     batch_id = models.UUIDField(null=True, blank=True, db_index=True)
+    cache_key = models.CharField(max_length=64, blank=True, default="", db_index=True)
     status = models.CharField(
         max_length=10,
         choices=Status.choices,

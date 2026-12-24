@@ -394,7 +394,10 @@ def record_quality_result(instrument, timeframe: str, result: dict, *, now=None)
             instrument=instrument,
             timeframe=timeframe,
             reason=reason,
-            status=MarketQualityIncident.Status.OPEN,
+            status__in=[
+                MarketQualityIncident.Status.OPEN,
+                MarketQualityIncident.Status.MUTED,
+            ],
         ).order_by("-opened_at", "-id").first()
         if incident is None:
             MarketQualityIncident.objects.create(
@@ -405,6 +408,17 @@ def record_quality_result(instrument, timeframe: str, result: dict, *, now=None)
                 details=data["details"],
                 last_seen_at=now,
             )
+        elif incident.status == MarketQualityIncident.Status.MUTED:
+            if incident.muted_until is not None and incident.muted_until <= now:
+                incident.status = MarketQualityIncident.Status.OPEN
+                incident.muted_until = None
+                incident.resolved_at = None
+                incident.last_seen_at = now
+                incident.save(
+                    update_fields=["status", "muted_until", "resolved_at", "last_seen_at"]
+                )
+            else:
+                MarketQualityIncident.objects.filter(pk=incident.pk).update(last_seen_at=now)
         elif incident.summary != data["summary"][:250] or incident.details != data["details"]:
             incident.summary = data["summary"][:250]
             incident.details = data["details"]

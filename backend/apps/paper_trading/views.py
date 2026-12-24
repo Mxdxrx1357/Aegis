@@ -35,6 +35,7 @@ from .serializers import (
     PaperStrategyLinkSerializer,
     PaperStrategyLinkUpdateSerializer,
     PortfolioLimitsUpdateSerializer,
+    RebalanceSimulationSerializer,
 )
 from .services import (
     account_snapshot,
@@ -49,6 +50,7 @@ from .services import (
     place_order,
     portfolio_snapshot,
     reset_account,
+    simulate_rebalance,
     set_account_archived,
     set_account_trading_paused,
     set_auto_trading_paused,
@@ -634,6 +636,25 @@ class PaperPortfolioView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(portfolio_snapshot(membership.workspace))
+
+
+class PaperPortfolioSimulationView(APIView):
+    """Simulate a portfolio rebalance and report limit breaches without trading."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        serializer = RebalanceSimulationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            payload = simulate_rebalance(
+                workspace=membership.workspace,
+                targets=serializer.validated_data["targets"],
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(payload)
 
 
 class PaperOrderCancelView(APIView):

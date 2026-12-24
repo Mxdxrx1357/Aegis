@@ -172,6 +172,16 @@ class ApiTokenSerializer(serializers.ModelSerializer):
     created_by_email = serializers.EmailField(
         source="created_by.email", read_only=True, allow_null=True
     )
+    status = serializers.SerializerMethodField()
+
+    def get_status(self, obj) -> str:
+        from django.utils import timezone
+
+        if obj.revoked_at is not None:
+            return "revoked"
+        if obj.expires_at is not None and obj.expires_at <= timezone.now():
+            return "expired"
+        return "active"
 
     class Meta:
         model = ApiToken
@@ -181,6 +191,7 @@ class ApiTokenSerializer(serializers.ModelSerializer):
             "name",
             "prefix",
             "scopes",
+            "status",
             "expires_at",
             "revoked_at",
             "last_used_at",
@@ -198,6 +209,24 @@ class ApiTokenCreateSerializer(serializers.Serializer):
         allow_empty=False,
     )
     expires_at = serializers.DateTimeField(required=False, allow_null=True)
+
+    def validate_expires_at(self, value):
+        from django.utils import timezone
+
+        if value is not None and value <= timezone.now():
+            raise serializers.ValidationError("Expiry must be in the future.")
+        return value
+
+
+class ApiTokenUpdateSerializer(serializers.Serializer):
+    expires_at = serializers.DateTimeField(required=True, allow_null=True)
+
+    def validate_expires_at(self, value):
+        from django.utils import timezone
+
+        if value is not None and value <= timezone.now():
+            raise serializers.ValidationError("Expiry must be in the future.")
+        return value
 
 
 class ServiceHeartbeatSerializer(serializers.ModelSerializer):

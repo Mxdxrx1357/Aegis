@@ -9,6 +9,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.workspaces.views import (
     ApiTokenListCreateView,
     ApiTokenRevokeView,
+    ApiTokenUpdateView,
     WorkspaceAlertAcknowledgeView,
     WorkspaceAlertAssignView,
     WorkspaceAlertDeliveryListView,
@@ -71,6 +72,11 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/api-tokens/",
         ApiTokenListCreateView.as_view(),
         name="workspace-api-tokens",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/api-tokens/<uuid:token_id>/",
+        ApiTokenUpdateView.as_view(),
+        name="workspace-api-token-update",
     ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/api-tokens/<uuid:token_id>/revoke/",

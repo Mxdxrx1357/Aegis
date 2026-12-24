@@ -21,11 +21,13 @@ from .serializers import (
     UserSerializer,
 )
 from .services import (
+    build_sso_authorize_url,
     confirm_password_reset,
     create_two_factor_challenge,
     disable_two_factor,
     enable_two_factor,
     login_with_google,
+    login_with_oidc,
     register_user,
     request_email_verification,
     request_password_reset,
@@ -232,6 +234,88 @@ class GoogleSSOLoginView(APIView):
                 id_token=id_token,
                 workspace_id=workspace_id,
                 workspace_slug=workspace_slug,
+            )
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        login(request, user)
+        return Response(UserSerializer(user).data)
+
+
+class OIDCSSOLoginView(APIView):
+    """Sign in with a Microsoft or generic OpenID Connect token or code."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+    provider = "oidc"
+
+    def post(self, request):
+        try:
+            user = login_with_oidc(
+                provider=self.provider,
+                id_token=request.data.get("id_token"),
+                code=request.data.get("code"),
+                redirect_uri=request.data.get("redirect_uri"),
+                workspace_id=request.data.get("workspace_id"),
+                workspace_slug=request.data.get("workspace_slug"),
+            )
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        login(request, user)
+        return Response(UserSerializer(user).data)
+
+
+class MicrosoftSSOLoginView(OIDCSSOLoginView):
+    provider = "microsoft"
+
+
+class SSOAuthorizeView(APIView):
+    """Return the identity provider authorization URL for workspace SSO."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from apps.workspaces.models import Workspace
+
+        workspace_slug = request.query_params.get("workspace_slug") or ""
+        workspace = Workspace.objects.filter(slug=workspace_slug).first()
+        if workspace is None:
+            raise DRFValidationError({"workspace": "Workspace was not found."})
+        try:
+            payload = build_sso_authorize_url(
+                workspace=workspace,
+                redirect_uri=request.query_params.get("redirect_uri") or "",
+            )
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        return Response(payload)
+
+
+class SSOCallbackView(APIView):
+    """Complete an authorization-code SSO login from a signed state."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from django.core import signing
+
+        state = request.data.get("state") or ""
+        code = request.data.get("code") or ""
+        if not code:
+            raise DRFValidationError({"code": "Authorization code is required."})
+        try:
+            state_data = signing.loads(state, salt="aegis-sso", max_age=600)
+        except Exception as exc:  # noqa: BLE001
+            raise DRFValidationError(
+                {"state": "SSO state is invalid or expired. Start sign-in again."}
+            ) from exc
+        try:
+            user = login_with_oidc(
+                provider=state_data["provider"],
+                code=code,
+                redirect_uri=state_data["redirect_uri"],
+                workspace_id=state_data["workspace_id"],
             )
         except DjangoValidationError as exc:
             raise _as_drf_error(exc) from exc

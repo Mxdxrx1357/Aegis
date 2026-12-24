@@ -290,3 +290,32 @@ class PortfolioLimitsUpdateSerializer(serializers.Serializer):
         if not attrs:
             raise serializers.ValidationError("Provide at least one portfolio limit field.")
         return attrs
+
+
+class RebalanceTargetSerializer(serializers.Serializer):
+    instrument_id = serializers.UUIDField()
+    target_weight = serializers.DecimalField(
+        max_digits=10, decimal_places=6, min_value=Decimal("0"), max_value=Decimal("1")
+    )
+    account_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class RebalanceSimulationSerializer(serializers.Serializer):
+    targets = RebalanceTargetSerializer(many=True, allow_empty=False)
+
+    def validate_targets(self, targets):
+        seen = set()
+        total = Decimal("0")
+        for target in targets:
+            instrument_id = target["instrument_id"]
+            if instrument_id in seen:
+                raise serializers.ValidationError(
+                    "Each instrument can appear only once in a rebalance simulation."
+                )
+            seen.add(instrument_id)
+            total += target["target_weight"]
+        if total > Decimal("1"):
+            raise serializers.ValidationError(
+                "Target weights cannot add up to more than 1 (100%)."
+            )
+        return targets

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
+import SsoSignInButton from "@/components/SsoSignInButton";
 import { getWorkspaceSsoSettings, listWorkspaces } from "@/features/strategies/api";
 import type { Session } from "@/hooks/useSession";
 import type { Workspace } from "@/features/strategies/types";
@@ -25,6 +26,7 @@ export default function SignInCard({ session }: { session: Session }) {
   const [workspaceSlug, setWorkspaceSlug] = useState("");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [clientId, setClientId] = useState("");
+  const [provider, setProvider] = useState<string>("");
   const buttonRef = useRef<HTMLDivElement | null>(null);
   const isSignup = mode === "signup";
 
@@ -36,15 +38,22 @@ export default function SignInCard({ session }: { session: Session }) {
     const workspace = workspaces.find((item) => item.slug === workspaceSlug);
     if (!workspace) {
       setClientId("");
+      setProvider("");
       return;
     }
     getWorkspaceSsoSettings(workspace.id)
-      .then((settings) => setClientId(settings.client_id || ""))
-      .catch(() => setClientId(""));
+      .then((settings) => {
+        setProvider(settings.provider || "");
+        setClientId(settings.provider === "google" ? settings.client_id || "" : "");
+      })
+      .catch(() => {
+        setProvider("");
+        setClientId("");
+      });
   }, [workspaceSlug, workspaces]);
 
   useEffect(() => {
-    if (!clientId || !buttonRef.current) return;
+    if (!clientId || provider !== "google" || !buttonRef.current) return;
     const script = document.createElement("script");
     script.src = "https://accounts.google.com/gsi/client";
     script.async = true;
@@ -69,7 +78,7 @@ export default function SignInCard({ session }: { session: Session }) {
     return () => {
       script.remove();
     };
-  }, [clientId, workspaceSlug, session]);
+  }, [clientId, provider, workspaceSlug, session]);
 
   if (session.twoFactorChallenge) {
     return (
@@ -166,12 +175,15 @@ export default function SignInCard({ session }: { session: Session }) {
       </form>
       {!isSignup ? (
         <div className="field">
-          <label htmlFor="workspace-slug">Workspace slug for Google SSO</label>
+          <label htmlFor="workspace-slug">Workspace slug for SSO</label>
           <input
             id="workspace-slug"
             value={workspaceSlug}
             onChange={(event) => setWorkspaceSlug(event.target.value)}
           />
+          {provider === "microsoft" || provider === "oidc" || provider === "okta" ? (
+            <SsoSignInButton workspaceSlug={workspaceSlug} provider={provider} />
+          ) : null}
           <div ref={buttonRef} />
         </div>
       ) : null}

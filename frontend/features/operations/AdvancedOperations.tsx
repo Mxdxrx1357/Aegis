@@ -10,18 +10,24 @@ import {
   assignAlert,
   createApiToken,
   createScheduledReport,
+  getSsoSettings,
   getSystemHealth,
   listApiTokens,
   listQualityIncidents,
   listScheduledReports,
+  muteQualityIncident,
+  resolveQualityIncident,
   revokeApiToken,
   runScheduledReport,
   snoozeAlert,
+  updateApiTokenExpiry,
+  updateSsoSettings,
 } from "./api";
 import type {
   ApiToken,
   QualityIncident,
   ScheduledReport,
+  SsoSettings,
   SystemHealth,
   WorkspaceAlert,
 } from "./types";
@@ -46,6 +52,14 @@ export default function AdvancedOperations({
   const [newToken, setNewToken] = useState<ApiToken | null>(null);
   const [tokenName, setTokenName] = useState("");
   const [tokenScope, setTokenScope] = useState("read");
+  const [tokenExpiresAt, setTokenExpiresAt] = useState("");
+  const [sso, setSso] = useState<SsoSettings | null>(null);
+  const [ssoProvider, setSsoProvider] = useState("none");
+  const [ssoDomain, setSsoDomain] = useState("");
+  const [ssoClientId, setSsoClientId] = useState("");
+  const [ssoTenantId, setSsoTenantId] = useState("");
+  const [ssoIssuer, setSsoIssuer] = useState("");
+  const [ssoClientSecret, setSsoClientSecret] = useState("");
   const [reportName, setReportName] = useState("");
   const [reportFrequency, setReportFrequency] = useState("daily");
   const [reportRecipients, setReportRecipients] = useState("");
@@ -56,16 +70,24 @@ export default function AdvancedOperations({
   const load = useCallback(async () => {
     if (!workspaceId) return;
     try {
-      const [healthData, incidentData, tokenData, reportData] = await Promise.all([
+      const [healthData, incidentData, tokenData, reportData, ssoData] = await Promise.all([
         getSystemHealth(workspaceId),
         listQualityIncidents("open"),
         listApiTokens(workspaceId),
         listScheduledReports(workspaceId),
+        getSsoSettings(workspaceId),
       ]);
       setHealth(healthData);
       setServices(incidentData);
       setTokens(tokenData);
       setReports(reportData);
+      setSso(ssoData);
+      setSsoProvider(ssoData.provider);
+      setSsoDomain(ssoData.domain);
+      setSsoClientId(ssoData.client_id);
+      setSsoTenantId(ssoData.tenant_id);
+      setSsoIssuer(ssoData.issuer);
+      setSsoClientSecret("");
     } catch (loadError) {
       setError(errorMessage(loadError));
     }
@@ -76,6 +98,7 @@ export default function AdvancedOperations({
     setServices([]);
     setTokens([]);
     setReports([]);
+    setSso(null);
     setNewToken(null);
     setMessage(null);
     setError(null);
@@ -115,13 +138,78 @@ export default function AdvancedOperations({
     setError(null);
     try {
       const scopes = tokenScope === "write" ? ["read", "write"] : ["read"];
-      const created = await createApiToken(workspaceId, tokenName.trim(), scopes);
+      const created = await createApiToken(
+        workspaceId,
+        tokenName.trim(),
+        scopes,
+        tokenExpiresAt ? new Date(tokenExpiresAt).toISOString() : null,
+      );
       setNewToken(created);
       setTokenName("");
       setTokenScope("read");
+      setTokenExpiresAt("");
       setTokens(await listApiTokens(workspaceId));
     } catch (tokenError) {
       setError(errorMessage(tokenError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleUpdateTokenExpiry(tokenId: string, expiresAt: string | null) {
+    setBusy(tokenId);
+    setError(null);
+    try {
+      await updateApiTokenExpiry(workspaceId, tokenId, expiresAt);
+      setTokens(await listApiTokens(workspaceId));
+    } catch (tokenError) {
+      setError(errorMessage(tokenError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleIncidentAction(
+    incidentId: string,
+    action: "resolve" | "mute1h" | "mute24h",
+  ) {
+    setBusy(incidentId);
+    setError(null);
+    try {
+      if (action === "resolve") {
+        await resolveQualityIncident(incidentId);
+        setMessage("Incident closed.");
+      } else {
+        await muteQualityIncident(incidentId, action === "mute1h" ? 60 : 1440);
+        setMessage("Incident muted.");
+      }
+      setServices(await listQualityIncidents("open"));
+    } catch (incidentError) {
+      setError(errorMessage(incidentError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSaveSso(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy("sso");
+    setError(null);
+    setMessage(null);
+    try {
+      const updated = await updateSsoSettings(workspaceId, {
+        provider: ssoProvider,
+        domain: ssoDomain.trim(),
+        client_id: ssoClientId.trim(),
+        tenant_id: ssoTenantId.trim(),
+        issuer: ssoIssuer.trim(),
+        ...(ssoClientSecret.trim() ? { client_secret: ssoClientSecret.trim() } : {}),
+      });
+      setSso(updated);
+      setSsoClientSecret("");
+      setMessage("Single sign-on settings saved.");
+    } catch (ssoError) {
+      setError(errorMessage(ssoError));
     } finally {
       setBusy(null);
     }
@@ -277,25 +365,144 @@ export default function AdvancedOperations({
 
       <section className="card">
         <h2>Market data incidents</h2>
+        <p className="muted">
+          Close an incident when the data is fixed. Mute an incident to hide it
+          for a set time while you investigate.
+        </p>
         {services.length === 0 ? (
           <p className="muted">No open market quality incidents.</p>
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr><th>Symbol</th><th>Timeframe</th><th>Reason</th><th>Opened</th></tr></thead>
+              <thead>
+                <tr><th>Symbol</th><th>Timeframe</th><th>Reason</th><th>Status</th><th>Opened</th><th>Actions</th></tr>
+              </thead>
               <tbody>
                 {services.map((incident) => (
                   <tr key={incident.id}>
                     <td>{incident.symbol}</td>
                     <td>{incident.timeframe}</td>
                     <td>{incident.reason}</td>
+                    <td>
+                      {incident.status === "muted" && incident.muted_until
+                        ? `Muted to ${new Date(incident.muted_until).toLocaleString()}`
+                        : incident.status}
+                    </td>
                     <td>{new Date(incident.opened_at).toLocaleString()}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === incident.id}
+                        onClick={() => handleIncidentAction(incident.id, "resolve")}
+                      >
+                        Close
+                      </button>{" "}
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === incident.id}
+                        onClick={() => handleIncidentAction(incident.id, "mute1h")}
+                      >
+                        Mute 1h
+                      </button>{" "}
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === incident.id}
+                        onClick={() => handleIncidentAction(incident.id, "mute24h")}
+                      >
+                        Mute 24h
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
+      </section>
+
+      <section className="card">
+        <h2>Single sign-on</h2>
+        <p className="muted">
+          Google uses an ID token in the browser. Microsoft and generic OpenID
+          Connect use the authorization code redirect flow. The client secret is
+          stored on the server and is never shown again.
+        </p>
+        <form onSubmit={handleSaveSso}>
+          <div className="grid">
+            <div className="field">
+              <label htmlFor="sso-provider">Provider</label>
+              <select
+                id="sso-provider"
+                value={ssoProvider}
+                onChange={(event) => setSsoProvider(event.target.value)}
+              >
+                <option value="none">None</option>
+                <option value="google">Google</option>
+                <option value="microsoft">Microsoft</option>
+                <option value="oidc">Generic OpenID Connect</option>
+                <option value="okta">Okta (OpenID Connect)</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="sso-domain">Allowed email domain</label>
+              <input
+                id="sso-domain"
+                value={ssoDomain}
+                onChange={(event) => setSsoDomain(event.target.value)}
+                placeholder="example.com"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="sso-client-id">Client ID</label>
+              <input
+                id="sso-client-id"
+                value={ssoClientId}
+                onChange={(event) => setSsoClientId(event.target.value)}
+              />
+            </div>
+            {ssoProvider === "microsoft" ? (
+              <div className="field">
+                <label htmlFor="sso-tenant-id">Microsoft tenant ID</label>
+                <input
+                  id="sso-tenant-id"
+                  value={ssoTenantId}
+                  onChange={(event) => setSsoTenantId(event.target.value)}
+                  placeholder="common"
+                />
+              </div>
+            ) : null}
+            {ssoProvider === "oidc" || ssoProvider === "okta" ? (
+              <div className="field">
+                <label htmlFor="sso-issuer">Issuer URL</label>
+                <input
+                  id="sso-issuer"
+                  value={ssoIssuer}
+                  onChange={(event) => setSsoIssuer(event.target.value)}
+                  placeholder="https://idp.example.com"
+                />
+              </div>
+            ) : null}
+            {ssoProvider === "microsoft" || ssoProvider === "oidc" || ssoProvider === "okta" ? (
+              <div className="field">
+                <label htmlFor="sso-client-secret">Client secret</label>
+                <input
+                  id="sso-client-secret"
+                  type="password"
+                  value={ssoClientSecret}
+                  onChange={(event) => setSsoClientSecret(event.target.value)}
+                  placeholder={sso?.has_client_secret ? "Saved. Leave blank to keep." : "Optional"}
+                  autoComplete="new-password"
+                />
+              </div>
+            ) : null}
+          </div>
+          <button type="submit" disabled={busy === "sso"}>
+            {busy === "sso" ? "Saving…" : "Save single sign-on settings"}
+          </button>
+        </form>
       </section>
 
       <section className="card">
@@ -321,6 +528,15 @@ export default function AdvancedOperations({
               <option value="write">Read and write</option>
             </select>
           </div>
+          <div className="field">
+            <label htmlFor="api-token-expires">Expires (optional)</label>
+            <input
+              id="api-token-expires"
+              type="datetime-local"
+              value={tokenExpiresAt}
+              onChange={(event) => setTokenExpiresAt(event.target.value)}
+            />
+          </div>
           <button type="submit" disabled={busy === "token"}>Create token</button>
         </form>
         {newToken?.token ? (
@@ -330,29 +546,74 @@ export default function AdvancedOperations({
         ) : null}
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Name</th><th>Prefix</th><th>Access</th><th>Status</th><th>Last used</th><th>Action</th></tr></thead>
+            <thead>
+              <tr>
+                <th>Name</th><th>Prefix</th><th>Access</th><th>Status</th><th>Expires</th><th>Last used</th><th>Action</th>
+              </tr>
+            </thead>
             <tbody>
-              {tokens.map((token) => (
-                <tr key={token.id}>
-                  <td>{token.name}</td>
-                  <td>{token.prefix}</td>
-                  <td>{token.scopes.join(", ")}</td>
-                  <td>{token.revoked_at ? "Revoked" : "Active"}</td>
-                  <td>{token.last_used_at ? new Date(token.last_used_at).toLocaleString() : "Never"}</td>
-                  <td>
-                    {token.revoked_at ? "—" : (
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={busy === token.id}
-                        onClick={() => handleRevokeToken(token.id)}
-                      >
-                        Revoke
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {tokens.map((token) => {
+                const expired =
+                  !token.revoked_at &&
+                  Boolean(token.expires_at) &&
+                  new Date(token.expires_at as string).getTime() <= Date.now();
+                const statusLabel = token.revoked_at
+                  ? "Revoked"
+                  : expired || token.status === "expired"
+                    ? "Expired"
+                    : "Active";
+                return (
+                  <tr key={token.id}>
+                    <td>{token.name}</td>
+                    <td>{token.prefix}</td>
+                    <td>{token.scopes.join(", ")}</td>
+                    <td>{statusLabel}</td>
+                    <td>
+                      {token.expires_at
+                        ? new Date(token.expires_at).toLocaleString()
+                        : "Never"}
+                    </td>
+                    <td>{token.last_used_at ? new Date(token.last_used_at).toLocaleString() : "Never"}</td>
+                    <td>
+                      {token.revoked_at ? "—" : (
+                        <>
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={busy === token.id}
+                            onClick={() =>
+                              handleUpdateTokenExpiry(
+                                token.id,
+                                new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+                              )
+                            }
+                          >
+                            Extend 30 days
+                          </button>{" "}
+                          {token.expires_at ? (
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled={busy === token.id}
+                              onClick={() => handleUpdateTokenExpiry(token.id, null)}
+                            >
+                              Clear expiry
+                            </button>
+                          ) : null}{" "}
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={busy === token.id}
+                            onClick={() => handleRevokeToken(token.id)}
+                          >
+                            Revoke
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

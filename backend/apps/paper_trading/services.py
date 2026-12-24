@@ -16,6 +16,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from apps.analytics.risk import rebalance_deltas
 from apps.backtesting.engine import MAX_BACKTEST_CANDLES
 from apps.markets.models import Candle, Instrument
 from apps.markets.quality import paper_data_quality_error
@@ -851,6 +852,279 @@ def portfolio_snapshot(workspace: Workspace) -> dict:
                     totals["by_link"].items(), key=lambda item: str(item[0])
                 )
             ],
+        },
+    }
+
+
+def _exposure_view(totals: dict) -> dict:
+    instruments = {
+        item.id: item
+        for item in Instrument.objects.filter(pk__in=totals["by_instrument"])
+    }
+    accounts = {
+        item.id: item
+        for item in PaperAccount.objects.filter(pk__in=totals["by_account"])
+    }
+    links = {
+        item.id: item
+        for item in PaperStrategyLink.objects.filter(pk__in=totals["by_link"]).select_related(
+            "strategy_version__strategy", "instrument"
+        )
+    }
+    return {
+        "gross": _format_money(Decimal(totals["gross"])),
+        "net": _format_money(Decimal(totals["net"])),
+        "instruments": [
+            {
+                "instrument_id": str(instrument_id),
+                "symbol": instruments[instrument_id].symbol
+                if instrument_id in instruments
+                else "",
+                "exposure": _format_money(Decimal(totals["by_instrument"][instrument_id])),
+            }
+            for instrument_id in sorted(totals["by_instrument"], key=str)
+        ],
+        "accounts": [
+            {
+                "account_id": str(account_id),
+                "name": accounts[account_id].name if account_id in accounts else "",
+                "exposure": _format_money(Decimal(totals["by_account"][account_id])),
+            }
+            for account_id in sorted(totals["by_account"], key=str)
+        ],
+        "links": [
+            {
+                "link_id": str(link_id),
+                "strategy_name": links[link_id].strategy_version.strategy.name
+                if link_id in links
+                else "",
+                "instrument_symbol": links[link_id].instrument.symbol
+                if link_id in links
+                else "",
+                "exposure": _format_money(Decimal(totals["by_link"][link_id])),
+            }
+            for link_id in sorted(totals["by_link"], key=str)
+        ],
+    }
+
+
+def _rebalance_breaches(workspace: Workspace, limits, totals: dict, accounts) -> list[dict]:
+    if limits is None:
+        return []
+    breaches = []
+    gross = Decimal(totals["gross"])
+    net = abs(Decimal(totals["net"]))
+    if limits.max_gross_exposure is not None and gross > limits.max_gross_exposure:
+        breaches.append(
+            {
+                "limit": "max_gross_exposure",
+                "code": "portfolio_gross",
+                "value": _format_money(gross),
+                "limit_value": _format_money(limits.max_gross_exposure),
+            }
+        )
+    if limits.max_net_exposure is not None and net > limits.max_net_exposure:
+        breaches.append(
+            {
+                "limit": "max_net_exposure",
+                "code": "portfolio_net",
+                "value": _format_money(net),
+                "limit_value": _format_money(limits.max_net_exposure),
+            }
+        )
+    if limits.max_instrument_exposure is not None:
+        worst_id, worst_value = None, Decimal("0")
+        for instrument_id, value in totals["by_instrument"].items():
+            amount = Decimal(value)
+            if amount > worst_value:
+                worst_id, worst_value = instrument_id, amount
+        if worst_value > limits.max_instrument_exposure:
+            instrument = Instrument.objects.filter(pk=worst_id).first()
+            breaches.append(
+                {
+                    "limit": "max_instrument_exposure",
+                    "code": "portfolio_instrument",
+                    "instrument_id": str(worst_id) if worst_id else None,
+                    "symbol": instrument.symbol if instrument else "",
+                    "value": _format_money(worst_value),
+                    "limit_value": _format_money(limits.max_instrument_exposure),
+                }
+            )
+    if limits.max_account_exposure is not None:
+        worst_id, worst_value = None, Decimal("0")
+        for account_id, value in totals["by_account"].items():
+            amount = Decimal(value)
+            if amount > worst_value:
+                worst_id, worst_value = account_id, amount
+        if worst_value > limits.max_account_exposure:
+            bonuses = {account.id: account.name for account in accounts}
+            breaches.append(
+                {
+                    "limit": "max_account_exposure",
+                    "code": "portfolio_account",
+                    "account_id": str(worst_id) if worst_id else None,
+                    "name": bonuses.get(worst_id, ""),
+                    "value": _format_money(worst_value),
+                    "limit_value": _format_money(limits.max_account_exposure),
+                }
+            )
+    if limits.max_link_exposure is not None:
+        worst_id, worst_value = None, Decimal("0")
+        for link_id, value in totals["by_link"].items():
+            amount = Decimal(value)
+            if amount > worst_value:
+                worst_id, worst_value = link_id, amount
+        if worst_value > limits.max_link_exposure:
+            breaches.append(
+                {
+                    "limit": "max_link_exposure",
+                    "code": "portfolio_link",
+                    "link_id": str(worst_id) if worst_id else None,
+                    "value": _format_money(worst_value),
+                    "limit_value": _format_money(limits.max_link_exposure),
+                }
+            )
+    if limits.max_daily_loss is not None:
+        workspace_loss = sum(
+            (_daily_loss(item) for item in accounts), Decimal("0")
+        )
+        if workspace_loss >= limits.max_daily_loss:
+            breaches.append(
+                {
+                    "limit": "max_daily_loss",
+                    "code": "portfolio_daily_loss",
+                    "value": _format_money(workspace_loss),
+                    "limit_value": _format_money(limits.max_daily_loss),
+                }
+            )
+    return breaches
+
+
+def _format_money(value: Decimal) -> str:
+    return format(Decimal(value).quantize(MONEY_QUANT), "f")
+
+
+def simulate_rebalance(*, workspace: Workspace, targets: list[dict]) -> dict:
+    """Simulate target weights and report exposures and risk-limit breaches.
+
+    No orders are placed. The current exposure helpers value the hypothetical
+    portfolio after the rebalance deltas.
+    """
+    if not targets:
+        raise ValidationError({"targets": "Provide at least one target weight."})
+    instrument_ids = [target["instrument_id"] for target in targets]
+    instruments = {item.id: item for item in Instrument.objects.filter(pk__in=instrument_ids)}
+    missing = [str(item) for item in instrument_ids if item not in instruments]
+    if missing:
+        raise ValidationError({"targets": f"Unknown instrument: {missing[0]}."})
+    accounts = list(
+        PaperAccount.objects.filter(workspace=workspace).order_by("created_at", "id")
+    )
+    if not accounts:
+        raise ValidationError(
+            {"accounts": "Create a paper account before you simulate a rebalance."}
+        )
+    account_by_id = {account.id: account for account in accounts}
+    quantities_ai, quantities_li, prices = _workspace_exposure_inputs(workspace.id)
+    prices = dict(prices)
+    for target in targets:
+        instrument = instruments[target["instrument_id"]]
+        account_id = target.get("account_id")
+        if account_id is not None and account_id not in account_by_id:
+            raise ValidationError(
+                {"account_id": "The paper account does not belong to this workspace."}
+            )
+        price = prices.get(instrument.id)
+        if price is None:
+            price = latest_price(instrument)
+        if price is None or price <= 0:
+            raise ValidationError(
+                {"targets": f"No market price is available for {instrument.symbol}."}
+            )
+        prices[instrument.id] = price
+    current_by_instrument: dict = {}
+    for (_account_id, instrument_id), quantity in quantities_ai.items():
+        current_by_instrument[instrument_id] = (
+            current_by_instrument.get(instrument_id, Decimal("0")) + quantity
+        )
+    cash = sum((account.cash for account in accounts), Decimal("0"))
+    positions_value = sum(
+        (
+            quantity * prices.get(instrument_id, Decimal("0"))
+            for instrument_id, quantity in current_by_instrument.items()
+        ),
+        Decimal("0"),
+    )
+    equity = cash + positions_value
+    if equity <= 0:
+        raise ValidationError(
+            {"accounts": "Workspace equity must be greater than zero to simulate a rebalance."}
+        )
+    current_totals = _exposure_totals(quantities_ai, quantities_li, prices)
+    simulated_ai = dict(quantities_ai)
+    trades = []
+    for target in targets:
+        instrument = instruments[target["instrument_id"]]
+        price = prices[instrument.id]
+        current_quantity = current_by_instrument.get(instrument.id, Decimal("0"))
+        target_quantity = (
+            (target["target_weight"] * equity / price).quantize(QUANTITY_QUANT)
+            if price > 0
+            else Decimal("0")
+        )
+        delta = Decimal(
+            str(rebalance_deltas([current_quantity], [target_quantity])[0])
+        ).quantize(QUANTITY_QUANT)
+        account = None
+        if delta != 0:
+            requested_account = target.get("account_id")
+            if requested_account is not None:
+                account = account_by_id[requested_account]
+            else:
+                best_quantity = Decimal("-1")
+                for candidate in accounts:
+                    held = quantities_ai.get((candidate.id, instrument.id), Decimal("0"))
+                    if abs(held) > best_quantity:
+                        best_quantity = abs(held)
+                        account = candidate
+                account = account or accounts[0]
+            key = (account.id, instrument.id)
+            simulated_ai[key] = simulated_ai.get(key, Decimal("0")) + delta
+        trades.append(
+            {
+                "instrument_id": str(instrument.id),
+                "symbol": instrument.symbol,
+                "account_id": str(account.id) if account else None,
+                "target_weight": format(target["target_weight"], "f"),
+                "current_quantity": format(current_quantity, "f"),
+                "target_quantity": format(target_quantity, "f"),
+                "delta_quantity": format(delta, "f"),
+                "side": "buy" if delta > 0 else "sell" if delta < 0 else "none",
+                "price": _format_money(price),
+                "notional": _format_money(abs(delta) * price),
+            }
+        )
+    simulated_totals = _exposure_totals(simulated_ai, quantities_li, prices)
+    limits = WorkspacePortfolioLimits.objects.filter(workspace=workspace).first()
+    breaches = _rebalance_breaches(workspace, limits, simulated_totals, accounts)
+    return {
+        "equity": _format_money(equity),
+        "cash": _format_money(cash),
+        "cash_weight": format(Decimal("1") - sum(
+            (target["target_weight"] for target in targets), Decimal("0")
+        ), "f"),
+        "current": _exposure_view(current_totals),
+        "simulated": _exposure_view(simulated_totals),
+        "trades": trades,
+        "breaches": breaches,
+        "within_limits": len(breaches) == 0,
+        "limits": {
+            field: (
+                _format_money(getattr(limits, field))
+                if limits is not None and getattr(limits, field) is not None
+                else None
+            )
+            for field in PORTFOLIO_LIMIT_FIELDS
         },
     }
 
