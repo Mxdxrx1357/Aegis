@@ -19,7 +19,7 @@ Mathematics
 
 from __future__ import annotations
 
-from copy import replace
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Iterable

@@ -75,7 +75,8 @@ jobs:
       AEGIS_FAST_PASSWORD_HASHER: "1"
       # In-memory broker accepts queued jobs without a Redis container.
       CELERY_BROKER_URL: "memory://"
-      # Browser tests sign in several times with the demo account.
+      # Browser tests sign in several times from 127.0.0.1 in one minute.
+      AUTH_LOGIN_IP_RATE: "100/min"
       AUTH_LOGIN_EMAIL_RATE: "100/min"
     steps:
       - name: Check out repository

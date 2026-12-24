@@ -606,8 +606,9 @@ invitations (invite, resend, revoke), signed-in password change, the
 accept-invite page, and sweep, walk-forward and portfolio backtests. Set
 `AEGIS_FAST_PASSWORD_HASHER=1` on the backend to
 use the fast MD5 hasher for test accounts, set `CELERY_BROKER_URL=memory://` so
-queued studies do not need Redis, and set `AUTH_LOGIN_EMAIL_RATE=100/min` so
-repeated demo logins do not hit the login rate limit. See ADR 0026, ADR 0038
+queued studies do not need Redis, and set `AUTH_LOGIN_IP_RATE=100/min` and
+`AUTH_LOGIN_EMAIL_RATE=100/min` so repeated demo logins do not hit the login
+rate limits. See ADR 0026, ADR 0038
 and ADR 0039.
 
 Focused tests for the newer features:
