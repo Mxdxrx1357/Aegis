@@ -10,11 +10,15 @@ import { errorMessage } from "@/lib/api";
 
 import {
   createStrategy,
+  approveVersionLiveApproval,
   createVersion,
   createWorkspace,
   listStrategies,
+  getVersionDiff,
   listVersions,
   listWorkspaces,
+  rejectVersionLiveApproval,
+  requestVersionLiveApproval,
   runVersion,
 } from "./api";
 import type { Strategy, StrategyVersion, Workspace } from "./types";
@@ -63,6 +67,11 @@ export default function StrategiesPage() {
   const [runParametersText, setRunParametersText] = useState("");
   const [runError, setRunError] = useState<string | null>(null);
   const [signals, setSignals] = useState<number[] | null>(null);
+  const [baseVersionId, setBaseVersionId] = useState("");
+  const [diffText, setDiffText] = useState<string | null>(null);
+  const [diffError, setDiffError] = useState<string | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -223,6 +232,90 @@ export default function StrategiesPage() {
       setRunError(errorMessage(error));
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function handleLoadDiff() {
+    if (!workspaceId || !strategyId || !versionId || !baseVersionId) return;
+    setDiffError(null);
+    setDiffText(null);
+    setBusy("diff");
+    try {
+      const result = await getVersionDiff(
+        workspaceId,
+        strategyId,
+        versionId,
+        baseVersionId,
+      );
+      setDiffText(`${result.code_diff}
+
+${result.parameters_diff}`);
+    } catch (error) {
+      setDiffError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRequestApproval() {
+    if (!workspaceId || !strategyId || !versionId) return;
+    setApprovalError(null);
+    setApprovalBusy("request");
+    try {
+      const updated = await requestVersionLiveApproval(
+        workspaceId,
+        strategyId,
+        versionId,
+      );
+      setVersions((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch (error) {
+      setApprovalError(errorMessage(error));
+    } finally {
+      setApprovalBusy(null);
+    }
+  }
+
+  async function handleApproveApproval() {
+    if (!workspaceId || !strategyId || !versionId) return;
+    setApprovalError(null);
+    setApprovalBusy("approve");
+    try {
+      const updated = await approveVersionLiveApproval(
+        workspaceId,
+        strategyId,
+        versionId,
+        true,
+      );
+      setVersions((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch (error) {
+      setApprovalError(errorMessage(error));
+    } finally {
+      setApprovalBusy(null);
+    }
+  }
+
+  async function handleRejectApproval() {
+    if (!workspaceId || !strategyId || !versionId) return;
+    setApprovalError(null);
+    setApprovalBusy("reject");
+    try {
+      const updated = await rejectVersionLiveApproval(
+        workspaceId,
+        strategyId,
+        versionId,
+        "Rejected from strategy page",
+      );
+      setVersions((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch (error) {
+      setApprovalError(errorMessage(error));
+    } finally {
+      setApprovalBusy(null);
     }
   }
 
@@ -433,6 +526,7 @@ export default function StrategiesPage() {
                   </section>
 
                   {selectedVersion ? (
+                    <>
                     <section className="card">
                       <h2>Run version {selectedVersion.version}</h2>
                       <form onSubmit={handleRun}>
@@ -492,6 +586,100 @@ export default function StrategiesPage() {
                         </div>
                       ) : null}
                     </section>
+
+                    <section className="card">
+                      <h2>Version approval and diff</h2>
+                      {approvalError ? (
+                        <p className="error" role="alert">
+                          {approvalError}
+                        </p>
+                      ) : null}
+                      <p className="muted">
+                        Live approval status:{" "}
+                        {selectedVersion.live_approval_status || "not requested"}
+                      </p>
+                      {selectedVersion.live_approval_requested_by_email ? (
+                        <p className="muted">
+                          Requested by{" "}
+                          {selectedVersion.live_approval_requested_by_email}
+                        </p>
+                      ) : null}
+                      {selectedVersion.live_approval_approved_by_email ? (
+                        <p className="muted">
+                          Approved by{" "}
+                          {selectedVersion.live_approval_approved_by_email}
+                        </p>
+                      ) : null}
+                      <div className="row">
+                        <button
+                          type="button"
+                          onClick={handleRequestApproval}
+                          disabled={approvalBusy === "request"}
+                        >
+                          {approvalBusy === "request"
+                            ? "Requesting…"
+                            : "Request live approval"}
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={handleApproveApproval}
+                          disabled={approvalBusy === "approve"}
+                        >
+                          {approvalBusy === "approve"
+                            ? "Approving…"
+                            : "Approve"}
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={handleRejectApproval}
+                          disabled={approvalBusy === "reject"}
+                        >
+                          {approvalBusy === "reject"
+                            ? "Rejecting…"
+                            : "Reject"}
+                        </button>
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor="base-version">Compare to version</label>
+                        <select
+                          id="base-version"
+                          value={baseVersionId}
+                          onChange={(event) =>
+                            setBaseVersionId(event.target.value)
+                          }
+                        >
+                          <option value="">Select a version</option>
+                          {versions
+                            .filter((item) => item.id !== versionId)
+                            .map((item) => (
+                              <option key={item.id} value={item.id}>
+                                Version {item.version}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleLoadDiff}
+                        disabled={
+                          busy === "diff" || !baseVersionId
+                        }
+                      >
+                        {busy === "diff" ? "Loading…" : "Show diff"}
+                      </button>
+                      {diffError ? (
+                        <p className="error" role="alert">
+                          {diffError}
+                        </p>
+                      ) : null}
+                      {diffText ? (
+                        <pre className="code-block">{diffText}</pre>
+                      ) : null}
+                    </section>
+                    </>
                   ) : null}
                 </>
               ) : null}
