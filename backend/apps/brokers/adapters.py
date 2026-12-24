@@ -168,6 +168,30 @@ class SimulatedBrokerAdapter:
     def cancel_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
         return {"broker_order_id": broker_order_id, "status": "canceled"}
 
+    def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
+        order = self.connection.orders.filter(broker_order_id=broker_order_id).first()
+        if order is None:
+            raise BrokerError("Simulated order was not found.")
+        status = order.status
+        filled_quantity = order.filled_quantity
+        filled_price = order.filled_price
+        if status == "submitted" and order.order_type == "limit":
+            price = self._order_price(order)
+            marketable = price is not None and (
+                (order.side == "buy" and order.limit_price >= price)
+                or (order.side == "sell" and order.limit_price <= price)
+            )
+            if marketable:
+                status = "filled"
+                filled_quantity = order.quantity
+                filled_price = price
+        return {
+            "broker_order_id": broker_order_id,
+            "status": status,
+            "filled_quantity": filled_quantity,
+            "filled_price": filled_price,
+        }
+
 
 class AlpacaBrokerAdapter:
     """Alpaca REST adapter. Paper and live accounts use different base URLs."""
@@ -284,6 +308,28 @@ class AlpacaBrokerAdapter:
     def cancel_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
         self._request("DELETE", f"/v2/orders/{broker_order_id}")
         return {"broker_order_id": broker_order_id, "status": "canceled"}
+
+    def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
+        raw = self._request("GET", f"/v2/orders/{broker_order_id}")
+        status = raw.get("status", "new")
+        if status == "filled":
+            mapped = "filled"
+        elif status in {"canceled", "expired", "pending_cancel"}:
+            mapped = "canceled"
+        elif status in {"rejected", "done_for_day"}:
+            mapped = "rejected"
+        else:
+            mapped = "submitted"
+        return {
+            "broker_order_id": str(raw.get("id", broker_order_id)),
+            "status": mapped,
+            "filled_quantity": _decimal(raw.get("filled_qty")),
+            "filled_price": (
+                _decimal(raw.get("filled_avg_price"))
+                if raw.get("filled_avg_price")
+                else None
+            ),
+        }
 
 
 class BinanceBrokerAdapter:
@@ -416,6 +462,31 @@ class BinanceBrokerAdapter:
         )
         return {"broker_order_id": broker_order_id, "status": "canceled"}
 
+    def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
+        if not symbol:
+            raise BrokerError("Binance needs the symbol to check an order.")
+        raw = self._request(
+            "GET", "/api/v3/order", {"symbol": symbol, "orderId": broker_order_id}
+        )
+        status = str(raw.get("status", "NEW"))
+        if status == "FILLED":
+            mapped = "filled"
+        elif status in {"CANCELED", "EXPIRED"}:
+            mapped = "canceled"
+        elif status == "REJECTED":
+            mapped = "rejected"
+        else:
+            mapped = "submitted"
+        executed = _decimal(raw.get("executedQty"))
+        quote = _decimal(raw.get("cummulativeQuoteQty"))
+        average = (quote / executed) if executed > 0 and quote > 0 else None
+        return {
+            "broker_order_id": str(raw.get("orderId", broker_order_id)),
+            "status": mapped,
+            "filled_quantity": executed,
+            "filled_price": average or (_decimal(raw.get("price")) if raw.get("price") else None),
+        }
+
 
 class InteractiveBrokersAdapter:
     """Interactive Brokers Client Portal Web API adapter.
@@ -542,13 +613,39 @@ class InteractiveBrokersAdapter:
         )
         return {"broker_order_id": broker_order_id, "status": "canceled"}
 
+    def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
+        raw = self._request(
+            "GET", f"/iserver/account/order/status/{broker_order_id}"
+        )
+        if not isinstance(raw, dict):
+            raw = {}
+        raw_status = str(raw.get("order_status") or raw.get("status") or "").lower()
+        if "filled" in raw_status:
+            mapped = "filled"
+        elif "cancel" in raw_status:
+            mapped = "canceled"
+        elif "reject" in raw_status or "inactive" in raw_status:
+            mapped = "rejected"
+        else:
+            mapped = "submitted"
+        filled_price = raw.get("averagePrice") or raw.get("avgPrice") or raw.get("price")
+        return {
+            "broker_order_id": broker_order_id,
+            "status": mapped,
+            "filled_quantity": _decimal(
+                raw.get("filledQuantity") or raw.get("filled_quantity") or raw.get("filled_qty")
+            ),
+            "filled_price": _decimal(filled_price) if filled_price is not None else None,
+        }
+
 
 class MT5BridgeAdapter:
     """Generic HTTP bridge for a MetaTrader 5 terminal or gateway.
 
     The bridge must expose: ``GET /account``, ``GET /positions``,
-    ``POST /orders`` and ``DELETE /orders/{id}?symbol=...``. Each returns JSON
-    with the same field names as the other broker adapters.
+    ``POST /orders``, ``GET /orders/{id}?symbol=...`` and
+    ``DELETE /orders/{id}?symbol=...``. Each returns JSON with the same field
+    names as the other broker adapters.
     """
 
     def __init__(self, connection, credentials: dict):
@@ -650,6 +747,21 @@ class MT5BridgeAdapter:
         query = f"?symbol={urllib.parse.quote(symbol)}" if symbol else ""
         self._request("DELETE", f"/orders/{broker_order_id}{query}")
         return {"broker_order_id": broker_order_id, "status": "canceled"}
+
+    def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
+        query = f"?symbol={urllib.parse.quote(symbol)}" if symbol else ""
+        raw = self._request("GET", f"/orders/{broker_order_id}{query}")
+        if not isinstance(raw, dict):
+            raw = {}
+        status = str(raw.get("status", "submitted"))
+        if status not in {"filled", "canceled", "rejected", "submitted", "pending"}:
+            status = "submitted"
+        return {
+            "broker_order_id": str(raw.get("broker_order_id") or raw.get("id") or broker_order_id),
+            "status": status,
+            "filled_quantity": _decimal(raw.get("filled_quantity")),
+            "filled_price": _decimal(raw.get("filled_price")) if raw.get("filled_price") else None,
+        }
 
 
 def get_adapter(connection):

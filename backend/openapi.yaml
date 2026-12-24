@@ -1249,6 +1249,30 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/sync/:
+    post:
+      operationId: v1_workspaces_brokers_orders_sync_create
+      description: Refresh open broker orders from the provider and store fills.
+      parameters:
+      - in: path
+        name: connection_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
   /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/reconciliation/:
     get:
       operationId: v1_workspaces_brokers_reconciliation_retrieve

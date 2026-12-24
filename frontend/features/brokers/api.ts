@@ -200,6 +200,15 @@ export function cancelBrokerOrder(
   );
 }
 
+export function syncBrokerOrders(
+  workspaceId: string,
+  connectionId: string,
+): Promise<{ checked: number; updated: number; errors: number }> {
+  return apiFetch(`${base(workspaceId)}/${connectionId}/orders/sync/`, {
+    method: "POST",
+  });
+}
+
 export function listBrokerStrategyLinks(
   workspaceId: string,
   connectionId: string,

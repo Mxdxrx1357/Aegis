@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     "apps.paper_trading.apps.PaperTradingConfig",
     "apps.brokers.apps.BrokersConfig",
     "apps.reporting.apps.ReportingConfig",
+    "apps.mailer.apps.MailerConfig",
 ]
 
 MIDDLEWARE = [
@@ -198,6 +199,14 @@ CELERY_BEAT_SCHEDULE = {
     "monitor-broker-connections": {
         "task": "apps.brokers.tasks.monitor_broker_connections_task",
         "schedule": 5 * 60.0,
+    },
+    "sync-broker-orders": {
+        "task": "apps.brokers.tasks.sync_broker_orders_task",
+        "schedule": 60.0,
+    },
+    "deliver-queued-emails": {
+        "task": "apps.mailer.tasks.deliver_queued_emails_task",
+        "schedule": 60.0,
     },
     "reconcile-broker-connections": {
         "task": "apps.brokers.tasks.reconcile_broker_connections_task",
@@ -342,6 +351,14 @@ ALERT_WEBHOOK_TIMEOUT_SECONDS = float(os.environ.get("ALERT_WEBHOOK_TIMEOUT_SECO
 ALERT_DELIVERY_MAX_ATTEMPTS = int(os.environ.get("ALERT_DELIVERY_MAX_ATTEMPTS", "4"))
 ALERT_RETRY_BASE_SECONDS = int(os.environ.get("ALERT_RETRY_BASE_SECONDS", "60"))
 ALERT_RETRY_MAX_SECONDS = int(os.environ.get("ALERT_RETRY_MAX_SECONDS", "3600"))
+EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "10"))
+EMAIL_OUTBOX_MAX_ATTEMPTS = int(os.environ.get("EMAIL_OUTBOX_MAX_ATTEMPTS", "5"))
+EMAIL_OUTBOX_RETRY_BASE_SECONDS = int(
+    os.environ.get("EMAIL_OUTBOX_RETRY_BASE_SECONDS", "60")
+)
+EMAIL_OUTBOX_RETRY_MAX_SECONDS = int(
+    os.environ.get("EMAIL_OUTBOX_RETRY_MAX_SECONDS", "3600")
+)
 
 # --- Paper safety and data quality -------------------------------------------
 # Paper fills are blocked when recent candle data is bad. The recent window is

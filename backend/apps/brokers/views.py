@@ -13,7 +13,7 @@ from apps.workspaces.access import get_membership_or_404, require_write_role
 from apps.strategies.models import StrategyVersion
 
 from .models import BrokerConnection, BrokerOrder, BrokerStrategyLink
-from .broker_ops import update_broker_connection
+from .broker_ops import sync_broker_orders, update_broker_connection
 from .serializers import (
     BrokerConnectionCreateSerializer,
     BrokerConnectionSerializer,
@@ -209,6 +209,19 @@ class BrokerOrderCancelView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(BrokerOrderSerializer(order).data)
+
+
+class BrokerOrderSyncView(APIView):
+    """Refresh open broker orders from the provider and store fills."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, connection_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        connection = _get_connection_or_404(workspace_id, connection_id)
+        stats = sync_broker_orders(connection, actor=request.user)
+        return Response({"connection_id": str(connection.id), **stats})
 
 
 class BrokerStrategyLinkListCreateView(APIView):

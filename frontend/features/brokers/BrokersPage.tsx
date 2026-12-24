@@ -35,6 +35,7 @@ import {
   placeBrokerOrder,
   runBrokerReconciliation,
   setBrokerKillSwitch,
+  syncBrokerOrders,
   updateBrokerConnection,
   updateBrokerStrategyLink,
   verifyBrokerConnection,
@@ -471,6 +472,25 @@ export default function BrokersPage() {
           : action === "reject"
             ? "Live trading rejected."
             : "Live approval requested.",
+      );
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSyncOrders() {
+    if (!connectionId) return;
+    setBusy("sync-orders");
+    setActionError(null);
+    setMessage(null);
+    try {
+      const result = await syncBrokerOrders(workspaceId, connectionId);
+      setOrders(await listBrokerOrders(workspaceId, connectionId));
+      setMessage(
+        `Order sync checked ${result.checked} open order(s) and updated ${result.updated}.` +
+          (result.errors > 0 ? ` ${result.errors} failed.` : ""),
       );
     } catch (error) {
       setActionError(errorMessage(error));
@@ -1074,6 +1094,18 @@ export default function BrokersPage() {
 
                   <section className="card">
                     <h2>Orders</h2>
+                    <p className="muted">
+                      Order sync checks open orders at the broker and stores
+                      fills and cancels. The server also syncs every minute.
+                    </p>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={handleSyncOrders}
+                      disabled={busy === "sync-orders"}
+                    >
+                      {busy === "sync-orders" ? "Syncing…" : "Sync open orders"}
+                    </button>
                     {orders.length === 0 ? (
                       <p className="muted">No broker orders yet.</p>
                     ) : (

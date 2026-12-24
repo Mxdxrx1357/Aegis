@@ -172,12 +172,123 @@ def monitor_broker_connections() -> dict:
     return results
 
 
+def _as_decimal(value, default=Decimal("0")) -> Decimal:
+    if value is None or value == "":
+        return default
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return default
+
+
+def _apply_broker_order_result(order, result, actor=None, now=None) -> bool:
+    """Store a broker order status change. Return True when a field changed."""
+    now = now or timezone.now()
+    previous = {
+        "status": order.status,
+        "filled_quantity": order.filled_quantity or Decimal("0"),
+        "filled_price": order.filled_price,
+    }
+    status = str(result.get("status") or order.status)
+    if status not in dict(BrokerOrder.STATUS_CHOICES):
+        status = order.status
+    if order.status in {
+        BrokerOrder.STATUS_FILLED,
+        BrokerOrder.STATUS_CANCELED,
+        BrokerOrder.STATUS_REJECTED,
+    }:
+        return False
+    filled_quantity = _as_decimal(result.get("filled_quantity"))
+    if status == BrokerOrder.STATUS_SUBMITTED and filled_quantity < previous["filled_quantity"]:
+        filled_quantity = previous["filled_quantity"]
+    filled_price = result.get("filled_price")
+    if filled_price not in (None, ""):
+        filled_price = _as_decimal(filled_price)
+    else:
+        filled_price = order.filled_price
+    order.status = status
+    order.filled_quantity = filled_quantity
+    order.filled_price = filled_price
+    fields = ["status", "filled_quantity", "filled_price", "updated_at"]
+    if status == BrokerOrder.STATUS_FILLED and order.filled_at is None:
+        order.filled_at = now
+        fields.append("filled_at")
+    if status == BrokerOrder.STATUS_CANCELED and order.canceled_at is None:
+        order.canceled_at = now
+        fields.append("canceled_at")
+    changed = (
+        status != previous["status"]
+        or filled_quantity != previous["filled_quantity"]
+        or filled_price != previous["filled_price"]
+    )
+    if not changed:
+        return False
+    order.save(update_fields=fields)
+    _audit(
+        order.connection,
+        "broker.order_synced",
+        actor,
+        {
+            "order_id": str(order.id),
+            "symbol": order.symbol,
+            "previous_status": previous["status"],
+            "status": order.status,
+            "filled_quantity": format(order.filled_quantity, "f"),
+            "filled_price": (
+                format(order.filled_price, "f") if order.filled_price is not None else None
+            ),
+        },
+    )
+    return True
+
+
+def _sync_connection_open_orders(connection, adapter, actor=None) -> dict:
+    stats = {"checked": 0, "updated": 0, "errors": 0}
+    orders = list(
+        connection.orders.filter(
+            status__in=[BrokerOrder.STATUS_PENDING, BrokerOrder.STATUS_SUBMITTED]
+        ).exclude(broker_order_id="")
+    )
+    for order in orders:
+        stats["checked"] += 1
+        try:
+            result = adapter.get_order(
+                order.broker_order_id,
+                symbol=order.broker_symbol or order.symbol,
+            )
+        except BrokerError:
+            stats["errors"] += 1
+            continue
+        if _apply_broker_order_result(order, result, actor=actor):
+            stats["updated"] += 1
+    return stats
+
+
+def sync_broker_orders(connection: BrokerConnection, actor=None) -> dict:
+    """Refresh open local orders from the broker and store fills and cancels."""
+    try:
+        adapter = get_adapter(connection)
+    except BrokerError:
+        return {"checked": 0, "updated": 0, "errors": 1}
+    return _sync_connection_open_orders(connection, adapter, actor=actor)
+
+
+def sync_broker_connections() -> dict:
+    totals = {"checked": 0, "updated": 0, "errors": 0}
+    for connection in BrokerConnection.objects.filter(is_active=True):
+        stats = sync_broker_orders(connection)
+        for key in totals:
+            totals[key] += stats.get(key, 0)
+    return totals
+
+
 def reconcile_broker_connection(
     connection: BrokerConnection, actor=None
 ) -> BrokerReconciliationReport:
-    """Compare local broker orders with the broker account and store a report."""
+    """Sync open orders, compare broker positions and store a report."""
     try:
         adapter = get_adapter(connection)
+        order_sync = _sync_connection_open_orders(connection, adapter, actor=actor)
         account = adapter.get_account()
         positions = adapter.list_positions()
     except BrokerError as exc:
@@ -250,6 +361,7 @@ def reconcile_broker_connection(
         summary={
             "account": account,
             "positions": rows,
+            "orders_synced": order_sync,
             "open_orders": connection.orders.filter(
                 status__in=[BrokerOrder.STATUS_PENDING, BrokerOrder.STATUS_SUBMITTED]
             ).count(),

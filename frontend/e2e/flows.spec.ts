@@ -245,7 +245,7 @@ test("account security: enable 2FA, sign in with a code and disable 2FA", async 
 
   await page.goto("/operations");
   await expect(page.getByRole("heading", { name: "Account security" })).toBeVisible();
-  await page.getByLabel("Current password").fill(password);
+  await page.locator("#security-password").fill(password);
   await page.getByRole("button", { name: "Disable 2FA" }).click();
   await expect(page.getByText("Two-factor login is disabled.")).toBeVisible({
     timeout: 10000,
@@ -325,6 +325,87 @@ test("paper account controls: execution, cash, clone, archive, reset and bulk", 
   await expect(page.getByText("All accounts and links paused.")).toBeVisible({ timeout: 10000 });
   await page.getByRole("button", { name: "Resume all accounts and links" }).click();
   await expect(page.getByText("All accounts and links resumed.")).toBeVisible({ timeout: 10000 });
+});
+
+test("members panel invites, resends and revokes a pending member", async ({
+  page,
+}) => {
+  await signInDemo(page);
+  await page.goto("/operations");
+  const members = page.locator("section.card", {
+    has: page.getByRole("heading", { name: "Members", exact: true }),
+  });
+  await expect(members).toBeVisible({ timeout: 10000 });
+  await expect(
+    members.getByRole("combobox", { name: "Role for demo@aegis.test" }),
+  ).toHaveValue("owner");
+
+  const email = `e2e-invite-${Date.now()}@aegis.test`;
+  await members.locator("#invite-email").fill(email);
+  await members.locator("#invite-role").selectOption("viewer");
+  await members.getByRole("button", { name: "Send invitation" }).click();
+  await expect(page.getByText("Invitation sent.", { exact: true })).toBeVisible({
+    timeout: 10000,
+  });
+  const row = members.locator("tr", { hasText: email });
+  await expect(row).toBeVisible();
+  await expect(row.getByText("Viewer")).toBeVisible();
+
+  await row.getByRole("button", { name: "Resend" }).click();
+  await expect(page.getByText("Invitation sent again.")).toBeVisible({
+    timeout: 10000,
+  });
+  const refreshedRow = members.locator("tr", { hasText: email });
+  await refreshedRow.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByText("Invitation revoked.")).toBeVisible({
+    timeout: 10000,
+  });
+  await expect(members.locator("tr", { hasText: email })).toHaveCount(0);
+});
+
+test("account security: change password keeps the session and new password signs in", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const { email, password } = await signUpNewUser(page);
+  const newPassword = `New-Pass-${Date.now()}-Strong!9`;
+  await page.goto("/operations");
+  await expect(
+    page.getByRole("heading", { name: "Change password", exact: true }),
+  ).toBeVisible();
+
+  await page.locator("#change-current-password").fill(password);
+  await page.locator("#change-new-password").fill(newPassword);
+  await page.locator("#change-confirm-password").fill("Mismatch-Pass-2026!");
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByText("The new passwords do not match.")).toBeVisible();
+
+  await page.locator("#change-current-password").fill("Wrong-Current-2026!");
+  await page.locator("#change-confirm-password").fill(newPassword);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByText(/Current password is not correct/)).toBeVisible({
+    timeout: 10000,
+  });
+
+  await page.locator("#change-current-password").fill(password);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(
+    page.getByText("Password changed. Your session stays signed in."),
+  ).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(newPassword);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByText(email)).toBeVisible({ timeout: 20000 });
+});
+
+test("accept-invite page explains a missing token", async ({ page }) => {
+  await page.goto("/accept-invite");
+  await expect(
+    page.getByText("This invitation link has no token."),
+  ).toBeVisible();
 });
 
 test("parameter sweep, walk-forward and portfolio backtests", async ({ page }) => {

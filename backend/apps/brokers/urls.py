@@ -16,6 +16,7 @@ from .views import (
     BrokerConnectionVerifyView,
     BrokerOrderCancelView,
     BrokerOrderListCreateView,
+    BrokerOrderSyncView,
     BrokerStrategyLinkDetailView,
     BrokerStrategyLinkListCreateView,
 )
@@ -83,6 +84,11 @@ urlpatterns = [
         "<uuid:connection_id>/orders/",
         BrokerOrderListCreateView.as_view(),
         name="order-list-create",
+    ),
+    path(
+        "<uuid:connection_id>/orders/sync/",
+        BrokerOrderSyncView.as_view(),
+        name="order-sync",
     ),
     path(
         "<uuid:connection_id>/orders/<uuid:order_id>/cancel/",

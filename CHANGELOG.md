@@ -7,6 +7,28 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Broker open order sync. `POST /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/sync/`
+  and the **Sync open orders** button on `/brokers` refresh pending and
+  submitted orders from the provider, store fills, cancellations and status
+  changes, and write `broker.order_synced` audit events. A Celery Beat task
+  runs every 60 seconds, and reconciliation syncs open orders before it
+  compares positions.
+- Transactional email outbox (`apps.mailer`). Verification, password reset
+  and workspace invitation emails use `QueuedEmail`, send immediately, and
+  retry failed SMTP sends with exponential backoff through a Celery Beat task.
+  Configuration uses `EMAIL_TIMEOUT`, `EMAIL_OUTBOX_MAX_ATTEMPTS`,
+  `EMAIL_OUTBOX_RETRY_BASE_SECONDS` and `EMAIL_OUTBOX_RETRY_MAX_SECONDS`.
+  Invitations stay valid from the queued message when SMTP is down.
+- `python manage.py production_preflight` checks production environment
+  settings and exits non-zero on unsafe values. It checks debug mode, the
+  secret key, allowed hosts, HTTPS origins, PostgreSQL, broker, email backend,
+  sender domain, frontend URL and sandbox runner token.
+- Read-only load smoke script at `scripts/load_smoke.py`. It signs in once,
+  sends concurrent read requests and reports latency percentiles and requests
+  per second.
+- Browser tests for workspace member invitations, resend and revoke, the
+  signed-in password change flow, and the accept-invite missing-token message.
+- Fixed the Backtests page when corporate actions load from the paginated API.
 - Workspace member management and email invitations. Owner and admin members
   can list members, invite by email with a role, change roles, remove members,
   resend pending invitations and revoke pending invitations. Invitations expire

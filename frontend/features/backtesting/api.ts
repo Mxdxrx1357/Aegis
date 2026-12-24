@@ -16,8 +16,22 @@ type Paginated<T> = {
   results: T[];
 };
 
-export function listCorporateActions(instrumentId: string): Promise<CorporateAction[]> {
-  return apiFetch<CorporateAction[]>(`/instruments/${instrumentId}/corporate-actions/`);
+export async function listCorporateActions(
+  instrumentId: string,
+): Promise<CorporateAction[]> {
+  const actions: CorporateAction[] = [];
+  for (let page = 1; page <= 20; page += 1) {
+    const data = await apiFetch<CorporateAction[] | Paginated<CorporateAction>>(
+      `/instruments/${instrumentId}/corporate-actions/?page=${page}`,
+    );
+    if (Array.isArray(data)) {
+      actions.push(...data);
+      break;
+    }
+    actions.push(...data.results);
+    if (!data.next) break;
+  }
+  return actions;
 }
 
 export async function listAllInstruments(): Promise<Instrument[]> {

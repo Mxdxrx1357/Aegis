@@ -22,6 +22,7 @@ from apps.brokers.broker_ops import (
     monitor_broker_connections,
     reconcile_broker_connection,
     resolve_incident,
+    sync_broker_orders,
 )
 from apps.brokers.crypto import decrypt_credentials, encrypt_credentials, rotate_token
 from apps.brokers.models import (
@@ -367,6 +368,81 @@ class NewProviderAdapterTests(BrokerBase):
         self.assertEqual(positions[0]["symbol"], "AAPL")
         self.assertEqual(positions[0]["qty"], "2")
 
+    def test_alpaca_binance_ibkr_and_mt5_get_order_map_status(self):
+        alpaca = get_adapter(
+            self.make("alpaca", {"api_key": "k", "api_secret": "s"})
+        )
+        with patch(
+            "apps.brokers.adapters.urllib.request.urlopen",
+            return_value=FakeResponse(
+                {
+                    "id": "o1",
+                    "status": "filled",
+                    "filled_qty": "2",
+                    "filled_avg_price": "12.5",
+                }
+            ),
+        ):
+            result = alpaca.get_order("o1")
+        self.assertEqual(result["status"], "filled")
+        self.assertEqual(result["filled_quantity"], Decimal("2"))
+        self.assertEqual(result["filled_price"], Decimal("12.5"))
+
+        binance = get_adapter(
+            self.make("binance", {"api_key": "k", "api_secret": "s"})
+        )
+        with patch(
+            "apps.brokers.adapters.urllib.request.urlopen",
+            return_value=FakeResponse(
+                {
+                    "orderId": 9,
+                    "status": "FILLED",
+                    "executedQty": "2",
+                    "cummulativeQuoteQty": "25",
+                }
+            ),
+        ):
+            result = binance.get_order("9", symbol="BTCUSDT")
+        self.assertEqual(result["status"], "filled")
+        self.assertEqual(result["filled_price"], Decimal("12.5"))
+
+        ibkr = get_adapter(
+            self.make(
+                "interactive_brokers",
+                {"account_id": "U1"},
+                base_url="https://ibkr.local/v1/api",
+            )
+        )
+        with patch(
+            "apps.brokers.adapters.urllib.request.urlopen",
+            return_value=FakeResponse(
+                {
+                    "order_status": "Filled",
+                    "filledQuantity": "3",
+                    "averagePrice": "11",
+                }
+            ),
+        ):
+            result = ibkr.get_order("55")
+        self.assertEqual(result["status"], "filled")
+        self.assertEqual(result["filled_quantity"], Decimal("3"))
+
+        mt5 = get_adapter(
+            self.make("mt5_bridge", {"token": "t"}, base_url="https://mt5.local")
+        )
+        with patch(
+            "apps.brokers.adapters.urllib.request.urlopen",
+            return_value=FakeResponse(
+                {
+                    "id": "m1",
+                    "status": "canceled",
+                    "filled_quantity": "0",
+                }
+            ),
+        ):
+            result = mt5.get_order("m1", symbol="BTCUSDT")
+        self.assertEqual(result["status"], "canceled")
+
     def test_mt5_bridge_adapter_requires_url_and_maps_order(self):
         with self.assertRaises(ValidationError):
             self.make("mt5_bridge", {"token": "t"})
@@ -478,6 +554,96 @@ class RoutedPaperLinkTests(BrokerBase):
 
 
 class BrokerOperationsTests(BrokerBase):
+    class SyncAdapter:
+        def __init__(self, result):
+            self.result = result
+
+        def get_order(self, broker_order_id, symbol=None):
+            return self.result
+
+    def open_order(self, connection):
+        from django.utils import timezone
+
+        return BrokerOrder.objects.create(
+            connection=connection,
+            symbol="BTCUSDT",
+            broker_symbol="BTCUSDT",
+            side="buy",
+            order_type="limit",
+            quantity=Decimal("1"),
+            limit_price=Decimal("90"),
+            status=BrokerOrder.STATUS_SUBMITTED,
+            broker_order_id="broker-open-1",
+            submitted_at=timezone.now(),
+        )
+
+    def test_order_sync_stores_broker_fill_and_audit(self):
+        connection = self.sim()
+        order = self.open_order(connection)
+        adapter = self.SyncAdapter(
+            {
+                "broker_order_id": "broker-open-1",
+                "status": "filled",
+                "filled_quantity": Decimal("1"),
+                "filled_price": Decimal("100"),
+            }
+        )
+        with patch("apps.brokers.broker_ops.get_adapter", return_value=adapter):
+            stats = sync_broker_orders(connection, actor=self.user)
+        self.assertEqual(stats, {"checked": 1, "updated": 1, "errors": 0})
+        order.refresh_from_db()
+        self.assertEqual(order.status, BrokerOrder.STATUS_FILLED)
+        self.assertEqual(order.filled_quantity, Decimal("1"))
+        self.assertEqual(order.filled_price, Decimal("100"))
+        self.assertIsNotNone(order.filled_at)
+
+    def test_order_sync_endpoint_updates_orders(self):
+        connection = self.sim()
+        order = self.open_order(connection)
+        adapter = self.SyncAdapter(
+            {
+                "broker_order_id": "broker-open-1",
+                "status": "filled",
+                "filled_quantity": Decimal("1"),
+                "filled_price": Decimal("101"),
+            }
+        )
+        with patch("apps.brokers.broker_ops.get_adapter", return_value=adapter):
+            response = self.client.post(
+                self.url(f"{connection.id}/orders/sync/")
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["updated"], 1)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "filled")
+        self.assertEqual(order.filled_price, Decimal("101"))
+
+    def test_reconciliation_syncs_open_orders_before_compare(self):
+        connection = self.sim()
+        order = self.open_order(connection)
+
+        class ReconcileAdapter(self.SyncAdapter):
+            def get_account(self):
+                return {"cash": "900", "equity": "1000", "buying_power": "900"}
+
+            def list_positions(self):
+                return [{"symbol": "BTCUSDT", "qty": "1"}]
+
+        adapter = ReconcileAdapter(
+            {
+                "broker_order_id": "broker-open-1",
+                "status": "filled",
+                "filled_quantity": Decimal("1"),
+                "filled_price": Decimal("100"),
+            }
+        )
+        with patch("apps.brokers.broker_ops.get_adapter", return_value=adapter):
+            report = reconcile_broker_connection(connection, actor=self.user)
+        order.refresh_from_db()
+        self.assertEqual(order.status, "filled")
+        self.assertEqual(report.status, BrokerReconciliationReport.STATUS_OK)
+        self.assertEqual(report.summary["orders_synced"]["updated"], 1)
+
     def test_reconciliation_matches_and_detects_mismatch(self):
         connection = self.sim()
         instrument = make_instrument()

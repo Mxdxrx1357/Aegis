@@ -40,6 +40,10 @@ Edit `.env` and set at least:
 - `FRONTEND_URL=https://trade.example.com`.
 - `DEFAULT_FROM_EMAIL`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`,
   `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` for your SMTP server.
+- `EMAIL_TIMEOUT` (default `10`), `EMAIL_OUTBOX_MAX_ATTEMPTS` (default `5`),
+  `EMAIL_OUTBOX_RETRY_BASE_SECONDS` (default `60`) and
+  `EMAIL_OUTBOX_RETRY_MAX_SECONDS` (default `3600`) for transactional email
+  delivery and retries.
 - `SANDBOX_RUNNER_TOKEN`: a long random value shared by workers and the
   runner service. The runner service refuses to start without it.
 - `DOCKER_GID`: the group id from step 1 (Linux hosts). On Docker Desktop
@@ -118,6 +122,23 @@ curl -fsS -H 'X-Forwarded-Proto: https' -H 'Host: localhost' http://127.0.0.1:80
 
 Or through your HTTPS reverse proxy after step 5.
 
+### Production preflight
+
+After you build the images and before you start the stack, check the
+production settings inside the backend image:
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm --no-deps backend \
+  python manage.py production_preflight
+```
+
+The command prints `ERROR:` lines and exits non-zero for unsafe settings: debug
+mode, the example secret, wildcard hosts, non-HTTPS origins, SQLite, an
+in-memory broker, a console or file email backend, a localhost sender address,
+an HTTP frontend URL, a missing runner token or unchanged example passwords.
+It prints `WARN:` lines for localhost broker or mail hosts and a missing
+`sandbox runner URL`. Fix errors before you expose the site.
+
 ## 5. HTTPS reverse proxy
 
 Point your domain at the host and proxy HTTPS traffic to the frontend on
@@ -169,6 +190,8 @@ Celery Beat schedules:
 - Automatic strategy link catch-up every minute.
 - Safety pause evaluation every minute for daily loss and bad market data.
 - Due alert delivery retries and quiet-hour deferred deliveries every minute.
+- Queued transactional email retries every minute.
+- Broker open order sync every minute.
 - Daily equity snapshots.
 - Paper drift evaluation every 15 minutes.
 - Market data quality repair every 30 minutes and Kraken cross-check hourly.
@@ -266,7 +289,11 @@ connection returns the original order with status 200 and `replayed: true`.
 Automatic broker strategy links send a deterministic key per link, candle and
 side.
 Positions and orders stream to the page over
-`GET .../brokers/{connection_id}/stream/` (server-sent events).
+`GET .../brokers/{connection_id}/stream/` (server-sent events). Open orders
+refresh from the provider with **Sync open orders** on `/brokers` or
+`POST .../brokers/{connection_id}/orders/sync/`. Fills, cancellations and
+status changes are stored, and each change writes a `broker.order_synced`
+audit event. A scheduled task syncs open orders every 60 seconds.
 
 Automatic broker strategy links run on new candles through the strategy
 sandbox and send target-position changes as market orders. Paper strategy
@@ -424,14 +451,34 @@ Keep Redis only as a queue; do not rely on it for history. Stored market data,
 orders, audit events and alerts live in PostgreSQL. Test a restore on a copy
 before you need it.
 
-## 10. Password reset email
+## 10. Password reset and transactional email
 
-Set the SMTP variables in `.env` before users need password reset. Reset
-links use `FRONTEND_URL` and are valid once. Changing the password invalidates
-the link. Local development without SMTP prints reset emails to the backend
-console.
+Set the SMTP variables in `.env` before users need password reset or workspace
+invitations. Reset links use `FRONTEND_URL` and are valid once. Changing the
+password invalidates the link. Verification, password reset and invitation
+emails are stored in the `QueuedEmail` outbox and sent at once. When SMTP
+fails, the outbox keeps the message pending and retries it with exponential
+backoff from a Celery Beat task, up to `EMAIL_OUTBOX_MAX_ATTEMPTS` attempts.
+Inspect recent messages with Django admin or the `QueuedEmail` model if a
+mail server fails for a long time. Local development without SMTP prints
+emails to the backend console.
 
-## 11. Optional seed data
+## 11. Load smoke check
+
+Use a seeded test environment to check read latency after deployment:
+
+```bash
+python scripts/load_smoke.py --base-url https://trade.example.com \
+  --email demo@aegis.test --password 'change-me' --requests 200 --concurrency 20
+```
+
+The script signs in once and sends read-only GET requests. It prints failures,
+latency percentiles and requests per second, and exits with status 1 when any
+request fails. Do not use a demo account with a known password on a public
+site; create a test account instead. Raise `AUTH_LOGIN_EMAIL_RATE` only when
+repeated runs need it.
+
+## 12. Optional seed data
 
 For a demo or staging environment only:
 

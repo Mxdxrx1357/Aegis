@@ -24,6 +24,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 
 from apps.accounts.models import User
+from apps.mailer.services import send_email_reliably
 
 from .models import (
     PORTFOLIO_LIMIT_FIELDS,
@@ -1301,9 +1302,10 @@ def create_workspace_invitation(
                 expires_at=now + timedelta(days=ttl_days),
             )
             invite_url = f"{settings.FRONTEND_URL}/accept-invite?token={raw}"
-            send_mail(
-                f"Join {workspace.name} on Aegis",
-                "\n".join(
+            send_email_reliably(
+                to=[email],
+                subject=f"Join {workspace.name} on Aegis",
+                body="\n".join(
                     [
                         f"You are invited to join the workspace {workspace.name} on Aegis.",
                         f"Role: {role}",
@@ -1312,9 +1314,7 @@ def create_workspace_invitation(
                         "Sign in or create an account with this email address first.",
                     ]
                 ),
-                settings.DEFAULT_FROM_EMAIL,
-                [email],
-                fail_silently=False,
+                kind="workspace_invitation",
             )
             record_audit_event(
                 workspace=workspace,

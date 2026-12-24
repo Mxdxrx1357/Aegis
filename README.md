@@ -59,6 +59,9 @@ process. Aegis separates them:
 - Email-based authentication with secure session cookies and rate limits.
 - Self-service password reset by email with single-use tokens.
 - Workspace tenancy with owner, admin, member and viewer roles.
+- Transactional email outbox for verification, password reset and workspace
+  invitation messages. Emails send immediately, and failed SMTP attempts retry
+  with exponential backoff from a Celery Beat task.
 - Every workspace resource is filtered by the caller's workspace.
 - Append-only audit log for important events, such as `backtest.completed`
   and `paper_order.filled`, shown on the `/operations` page.
@@ -175,6 +178,11 @@ process. Aegis separates them:
 - Broker order idempotency with an optional `client_order_id`, plus
   deterministic order keys for automatic broker strategy links. Retries return
   the original order instead of sending a second live order.
+- Open broker order sync. The **Sync open orders** button on `/brokers` and
+  `POST /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/sync/`
+  refresh pending and submitted orders from the provider and store fills,
+  cancellations and status changes. A scheduled task does this every minute,
+  and reconciliation syncs open orders before it compares positions.
 - Workspace live broker kill switch at
   `GET/POST /api/v1/workspaces/{workspace_id}/brokers/kill-switch/`. Pausing
   blocks new live broker orders and cancels all open broker orders in the
@@ -255,6 +263,8 @@ Next.js dashboard ──HTTP──► Django + DRF ──► PostgreSQL
 | `strategies` | Strategy metadata, versions, runner, sandbox and runner service |
 | `backtesting` | Backtest runs, simulation, metrics and reports |
 | `paper_trading` | Accounts, orders, fills, risk limits, portfolio limits, links and performance |
+| `brokers` | Broker connections, adapters, orders, strategy links and account snapshots |
+| `mailer` | Transactional email outbox with delivery retries |
 
 Dependency rules: lower-level apps never import higher-level apps. `analytics`
 never imports trading apps or Django models. Apps call service functions
@@ -468,7 +478,11 @@ development only.
 | `EMAIL_HOST` / `EMAIL_PORT` | `localhost` / `587` | SMTP server. |
 | `EMAIL_USE_TLS` | `true` | Use TLS for SMTP. |
 | `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` | empty | SMTP credentials. |
-| `DEFAULT_FROM_EMAIL` | `Aegis <noreply@aegis.local>` | Sender address of reset emails. |
+| `DEFAULT_FROM_EMAIL` | `Aegis <noreply@aegis.local>` | Sender address of transactional emails. |
+| `EMAIL_TIMEOUT` | `10` | SMTP connection timeout in seconds. |
+| `EMAIL_OUTBOX_MAX_ATTEMPTS` | `5` | Attempts before a queued transaction email is marked failed. |
+| `EMAIL_OUTBOX_RETRY_BASE_SECONDS` | `60` | First retry delay for queued email; later attempts double it. |
+| `EMAIL_OUTBOX_RETRY_MAX_SECONDS` | `3600` | Maximum retry delay for queued email. |
 | `DOCKER_GID` | `999` | Docker socket group id for the Compose runner service. |
 | `SANDBOX_RUNNER_URL` | unset | Runner service URL. Compose sets `http://runner:8081`. |
 | `SANDBOX_RUNNER_TOKEN` | empty | Shared bearer token for runner requests. Required by the runner service. |
@@ -587,8 +601,10 @@ its kill switch, equity chart, order form, portfolio limits, link performance
 and account pause, and viewing a completed backtest. They also cover
 operations alert settings, test send, deliveries, runner health and market
 data quality, account security and 2FA, service health, alert actions, API
-tokens, scheduled reports, paper account controls, and sweep, walk-forward
-and portfolio backtests. Set `AEGIS_FAST_PASSWORD_HASHER=1` on the backend to
+tokens, scheduled reports, paper account controls, workspace member
+invitations (invite, resend, revoke), signed-in password change, the
+accept-invite page, and sweep, walk-forward and portfolio backtests. Set
+`AEGIS_FAST_PASSWORD_HASHER=1` on the backend to
 use the fast MD5 hasher for test accounts, set `CELERY_BROKER_URL=memory://` so
 queued studies do not need Redis, and set `AUTH_LOGIN_EMAIL_RATE=100/min` so
 repeated demo logins do not hit the login rate limit. See ADR 0026, ADR 0038
@@ -627,6 +643,29 @@ and on manual dispatch. It runs the live Binance stream test and starts the
 production Compose stack to verify one worker-to-sandbox paper order through
 `verify_compose_paper_link`. See
 [documentation/deployment.md](documentation/deployment.md).
+
+Check production settings before a deployment with:
+
+```bash
+python manage.py production_preflight
+```
+
+The command fails on unsafe settings such as `DJANGO_DEBUG=true`, the example
+secret, SQLite, an in-memory broker, a console email backend or an HTTP
+frontend URL. It also warns about localhost broker and mail settings and a
+missing sandbox runner URL.
+
+Run a read-only load smoke test against a seeded server with:
+
+```bash
+python scripts/load_smoke.py --base-url http://127.0.0.1:8000 \
+  --requests 200 --concurrency 20
+```
+
+The script signs in once, sends read requests with a fixed session cookie and
+prints p50, p95, maximum latency and requests per second. It exits with status
+1 when a request fails. Use a test account and `AUTH_LOGIN_EMAIL_RATE` above
+the default for repeated runs.
 
 Tests never run strategy code on the host. They use `FakeStrategyRunner` and
 saved Binance fixtures. Only the opt-in real-time test makes a network call.
@@ -714,6 +753,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | List broker orders |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | Send a broker order. Optional `client_order_id` makes retries return the original order with `replayed: true` |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/{order_id}/cancel/` | Cancel an open broker order |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/sync/` | Refresh open orders from the broker and store fills and cancels |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/strategies/` | List automatic broker strategy links |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/strategies/` | Link a strategy version to a broker account |
 | PATCH | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/strategies/{link_id}/` | Pause, resume or change quantity of a broker strategy link |
@@ -839,7 +879,8 @@ new instrument by hand; Beat keeps recent candles fresh after that.
 │   │   ├── strategies/      Versions, runner and Docker sandbox
 │   │   ├── backtesting/     Engine, metrics, API and Celery tasks
 │   │   ├── paper_trading/   Accounts, orders, risk limits, links, stream and tasks
-│   │   └── brokers/         Broker connections, adapters, orders, strategy links and account snapshots
+│   │   ├── brokers/         Broker connections, adapters, orders, strategy links and account snapshots
+│   │   └── mailer/          Transactional email outbox and retry worker
 │   ├── tests/               Backend test suite and fixtures
 │   └── manage.py
 ├── frontend/

@@ -17,7 +17,7 @@ from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
-from django.core.mail import send_mail
+from apps.mailer.services import send_email_reliably
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
@@ -474,16 +474,15 @@ def request_email_verification(user: User) -> str:
         expires_at=timezone.now() + timedelta(hours=24),
     )
     verify_url = f"{settings.FRONTEND_URL}/verify-email?token={raw}"
-    send_mail(
-        "Verify your Aegis email address",
-        (
+    send_email_reliably(
+        to=[user.email],
+        subject="Verify your Aegis email address",
+        body=(
             "Use this link to verify your email address for Aegis:\n\n"
             f"{verify_url}\n\n"
             "The link expires in 24 hours. If you did not sign up, ignore this email."
         ),
-        settings.DEFAULT_FROM_EMAIL,
-        [user.email],
-        fail_silently=False,
+        kind="email_verification",
     )
     return raw
 
@@ -615,19 +614,18 @@ def request_password_reset(*, email: str) -> bool:
     token = default_token_generator.make_token(user)
     reset_url = f"{settings.FRONTEND_URL}/reset-password?uid={uid}&token={token}"
     try:
-        send_mail(
-            "Reset your Aegis password",
-            (
+        send_email_reliably(
+            to=[user.email],
+            subject="Reset your Aegis password",
+            body=(
                 "Use this link to set a new password for Aegis:\n\n"
                 f"{reset_url}\n\n"
                 "If you did not ask for this, ignore this email."
             ),
-            settings.DEFAULT_FROM_EMAIL,
-            [user.email],
-            fail_silently=False,
+            kind="password_reset",
         )
     except Exception:  # noqa: BLE001 - email outage must not reveal account state.
-        logger.exception("Could not send password reset email for user %s", user.pk)
+        logger.exception("Could not queue password reset email for user %s", user.pk)
         return False
     return True
 
