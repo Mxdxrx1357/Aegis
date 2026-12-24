@@ -1,5 +1,8 @@
 import csv
 import json
+from datetime import datetime, time
+from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_datetime
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import F
@@ -282,6 +285,66 @@ class WorkspaceInvitationAcceptView(APIView):
         )
 
 
+
+
+def _parse_audit_boundary(value, *, end_of_day=False):
+    value = (value or "").strip()
+    if not value:
+        return None
+    parsed = parse_datetime(value)
+    if parsed is None:
+        parsed_date = parse_date(value)
+        if parsed_date is None:
+            raise DRFValidationError({"detail": f"Invalid date value: {value}"})
+        if end_of_day:
+            parsed = datetime.combine(parsed_date, time.max.replace(microsecond=999999))
+        else:
+            parsed = datetime.combine(parsed_date, time.min)
+    if timezone.is_naive(parsed):
+        parsed = timezone.make_aware(parsed)
+    return parsed
+
+
+def _filtered_audit_queryset(workspace, request):
+    queryset = AuditLog.objects.filter(workspace=workspace).select_related("actor")
+    action = (request.query_params.get("action") or "").strip()
+    if action:
+        queryset = queryset.filter(action=action)
+    target_type = (request.query_params.get("target_type") or "").strip()
+    if target_type:
+        queryset = queryset.filter(target_type=target_type)
+    actor = (request.query_params.get("actor") or "").strip()
+    if actor:
+        queryset = queryset.filter(actor__email__icontains=actor)
+    search = (request.query_params.get("q") or request.query_params.get("search") or "").strip()
+    if search:
+        from django.db.models import Q, TextField
+        from django.db.models.functions import Cast
+
+        queryset = queryset.annotate(
+            _metadata_text=Cast("metadata", output_field=TextField())
+        )
+        queryset = queryset.filter(
+            Q(action__icontains=search)
+            | Q(actor__email__icontains=search)
+            | Q(target_type__icontains=search)
+            | Q(target_id__icontains=search)
+            | Q(_metadata_text__icontains=search)
+        )
+    start = _parse_audit_boundary(
+        request.query_params.get("start") or request.query_params.get("from")
+    )
+    end = _parse_audit_boundary(
+        request.query_params.get("end") or request.query_params.get("to"),
+        end_of_day=True,
+    )
+    if start is not None:
+        queryset = queryset.filter(created_at__gte=start)
+    if end is not None:
+        queryset = queryset.filter(created_at__lte=end)
+    return queryset
+
+
 class WorkspaceAuditListView(APIView):
     """List recent audit events for one workspace, newest first."""
 
@@ -289,12 +352,10 @@ class WorkspaceAuditListView(APIView):
 
     def get(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        queryset = AuditLog.objects.filter(workspace=membership.workspace).select_related(
-            "actor"
-        )
-        action = (request.query_params.get("action") or "").strip()
-        if action:
-            queryset = queryset.filter(action=action)
+        try:
+            queryset = _filtered_audit_queryset(membership.workspace, request)
+        except DRFValidationError:
+            raise
         try:
             limit = int(request.query_params.get("limit", "100"))
         except (TypeError, ValueError):
@@ -311,10 +372,7 @@ class WorkspaceAuditExportView(APIView):
     def get(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)
-        queryset = AuditLog.objects.filter(workspace=membership.workspace).select_related("actor")
-        action = (request.query_params.get("action") or "").strip()
-        if action:
-            queryset = queryset.filter(action=action)
+        queryset = _filtered_audit_queryset(membership.workspace, request)
         response = HttpResponse(content_type="text/csv")
         response["Content-Disposition"] = f'attachment; filename="audit-{workspace_id}.csv"'
         writer = csv.writer(response)

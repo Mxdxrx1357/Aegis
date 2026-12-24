@@ -12,6 +12,7 @@ import { errorMessage } from "@/lib/api";
 import { listWorkspaces } from "@/features/strategies/api";
 import type { Workspace } from "@/features/strategies/types";
 
+import type { AuditFilters } from "./api";
 import {
   getMarketQuality,
   getNotificationSettings,
@@ -65,6 +66,15 @@ export default function OperationsPage() {
   const [alertFilter, setAlertFilter] = useState<AlertStatusFilter>("open");
   const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
   const [deliveryFilter, setDeliveryFilter] = useState("attention");
+  const [auditDraft, setAuditDraft] = useState({
+    action: "",
+    q: "",
+    actor: "",
+    targetType: "",
+    start: "",
+    end: "",
+  });
+  const [auditQuery, setAuditQuery] = useState<AuditFilters>({});
   const [runnerHealth, setRunnerHealth] = useState<RunnerHealth | null>(null);
   const [marketQuality, setMarketQuality] = useState<MarketQuality | null>(
     null,
@@ -129,7 +139,7 @@ export default function OperationsPage() {
     setLoadError(null);
     Promise.all([
       listAlerts(workspaceId, alertFilter),
-      listAuditEvents(workspaceId),
+      listAuditEvents(workspaceId, auditQuery),
       listAlertDeliveries(workspaceId, deliveryFilter),
       getRunnerHealth(workspaceId),
       getNotificationSettings(workspaceId),
@@ -164,13 +174,13 @@ export default function OperationsPage() {
     return () => {
       active = false;
     };
-  }, [user, workspaceId, alertFilter, deliveryFilter]);
+  }, [user, workspaceId, alertFilter, deliveryFilter, auditQuery]);
 
   async function refreshDeliveriesAndEvents() {
     if (!workspaceId) return;
     const [deliveryList, eventList] = await Promise.all([
       listAlertDeliveries(workspaceId, deliveryFilter),
-      listAuditEvents(workspaceId),
+      listAuditEvents(workspaceId, auditQuery),
     ]);
     setDeliveries(deliveryList);
     setEvents(eventList);
@@ -696,10 +706,141 @@ export default function OperationsPage() {
               <section className="card">
                 <h2>Audit log</h2>
                 <p className="muted">
-                  Latest 100 workspace events, newest first.
+                  Latest 100 workspace events, newest first. Filter by action,
+                  actor, target, date range or free text.
                 </p>
+                <form
+                  className="grid"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    setAuditQuery({
+                      action: auditDraft.action.trim() || undefined,
+                      q: auditDraft.q.trim() || undefined,
+                      actor: auditDraft.actor.trim() || undefined,
+                      targetType: auditDraft.targetType.trim() || undefined,
+                      start: auditDraft.start || undefined,
+                      end: auditDraft.end || undefined,
+                    });
+                  }}
+                >
+                  <div className="field">
+                    <label htmlFor="audit-action">Action</label>
+                    <input
+                      id="audit-action"
+                      value={auditDraft.action}
+                      onChange={(event) =>
+                        setAuditDraft((current) => ({
+                          ...current,
+                          action: event.target.value,
+                        }))
+                      }
+                      placeholder="paper_order.filled"
+                    />
+                  </div>
+                  <div className="field grow">
+                    <label htmlFor="audit-search">Search</label>
+                    <input
+                      id="audit-search"
+                      value={auditDraft.q}
+                      onChange={(event) =>
+                        setAuditDraft((current) => ({
+                          ...current,
+                          q: event.target.value,
+                        }))
+                      }
+                      placeholder="text in action, actor, target or metadata"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="audit-actor">Actor</label>
+                    <input
+                      id="audit-actor"
+                      value={auditDraft.actor}
+                      onChange={(event) =>
+                        setAuditDraft((current) => ({
+                          ...current,
+                          actor: event.target.value,
+                        }))
+                      }
+                      placeholder="email"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="audit-target">Target type</label>
+                    <input
+                      id="audit-target"
+                      value={auditDraft.targetType}
+                      onChange={(event) =>
+                        setAuditDraft((current) => ({
+                          ...current,
+                          targetType: event.target.value,
+                        }))
+                      }
+                      placeholder="paper_order"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="audit-start">From</label>
+                    <input
+                      id="audit-start"
+                      type="date"
+                      value={auditDraft.start}
+                      onChange={(event) =>
+                        setAuditDraft((current) => ({
+                          ...current,
+                          start: event.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="audit-end">To</label>
+                    <input
+                      id="audit-end"
+                      type="date"
+                      value={auditDraft.end}
+                      onChange={(event) =>
+                        setAuditDraft((current) => ({
+                          ...current,
+                          end: event.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                  <div className="row">
+                    <button type="submit">Apply filters</button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setAuditDraft({
+                          action: "",
+                          q: "",
+                          actor: "",
+                          targetType: "",
+                          start: "",
+                          end: "",
+                        });
+                        setAuditQuery({});
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </form>
                 <p>
-                  <a href={`/api/v1/workspaces/${workspaceId}/audit/export/`}>
+                  <a
+                    href={`/api/v1/workspaces/${workspaceId}/audit/export/?${(() => {
+                      const params = new URLSearchParams();
+                      if (auditQuery.action) params.set("action", auditQuery.action);
+                      if (auditQuery.q) params.set("q", auditQuery.q);
+                      if (auditQuery.actor) params.set("actor", auditQuery.actor);
+                      if (auditQuery.targetType) params.set("target_type", auditQuery.targetType);
+                      if (auditQuery.start) params.set("start", auditQuery.start);
+                      if (auditQuery.end) params.set("end", auditQuery.end);
+                      return params.toString();
+                    })()}`}
+                  >
                     Export CSV
                   </a>
                 </p>

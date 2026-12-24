@@ -90,3 +90,214 @@ def add_strategy_version(
             metadata={"strategy_id": str(strategy.id), "version": version.version},
         )
     return version
+
+import hashlib
+import json
+from difflib import unified_diff
+
+from django.conf import settings
+from django.utils import timezone
+
+from .models import StrategyVersionApproval
+
+
+def version_content_hash(version: StrategyVersion) -> str:
+    payload = {
+        "code": version.code,
+        "parameters": version.parameters,
+    }
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _approval(version: StrategyVersion) -> StrategyVersionApproval | None:
+    try:
+        return version.live_approval
+    except Exception:  # noqa: BLE001 - reverse relation absent.
+        return None
+
+
+def version_live_approval_status(version: StrategyVersion) -> str:
+    approval = _approval(version)
+    return approval.status if approval is not None else "not_requested"
+
+
+def request_version_live_approval(version: StrategyVersion, actor=None) -> StrategyVersionApproval:
+    if actor is None:
+        raise ValidationError({"detail": "An actor is required."})
+    digest = version_content_hash(version)
+    now = timezone.now()
+    with transaction.atomic():
+        approval, _ = StrategyVersionApproval.objects.select_for_update().get_or_create(
+            strategy_version=version,
+            defaults={
+                "status": StrategyVersionApproval.Status.PENDING,
+                "content_hash": digest,
+                "requested_by": actor,
+                "requested_at": now,
+            },
+        )
+        approval.status = StrategyVersionApproval.Status.PENDING
+        approval.content_hash = digest
+        approval.requested_by = actor
+        approval.requested_at = now
+        approval.approved_by = None
+        approval.approved_at = None
+        approval.rejection_reason = ""
+        approval.save()
+        record_audit_event(
+            workspace=version.strategy.workspace,
+            action="strategy.version_live_approval_requested",
+            actor=actor,
+            target_type="strategy_version",
+            target_id=str(version.id),
+            metadata={
+                "strategy_id": str(version.strategy_id),
+                "version": version.version,
+                "content_hash": digest,
+            },
+        )
+    return approval
+
+
+def approve_version_live_approval(
+    version: StrategyVersion, actor=None, *, confirm_review: bool = False
+) -> StrategyVersionApproval:
+    if actor is None:
+        raise ValidationError({"detail": "An actor is required."})
+    if not confirm_review:
+        raise ValidationError({"confirm_review": "Confirm that you reviewed this version diff."})
+    approval = _approval(version)
+    if approval is None or approval.status != StrategyVersionApproval.Status.PENDING:
+        raise ValidationError(
+            {"detail": "Live approval must be pending before it can be approved."}
+        )
+    if approval.requested_by_id is not None and approval.requested_by_id == actor.id:
+        raise ValidationError(
+            {"detail": "A different workspace member must approve this strategy version."}
+        )
+    if version.created_by_id is not None and version.created_by_id == actor.id:
+        raise ValidationError(
+            {"detail": "The version creator cannot approve their own strategy version."}
+        )
+    now = timezone.now()
+    digest = version_content_hash(version)
+    approval.status = StrategyVersionApproval.Status.APPROVED
+    approval.content_hash = digest
+    approval.approved_by = actor
+    approval.approved_at = now
+    approval.rejection_reason = ""
+    approval.save()
+    record_audit_event(
+        workspace=version.strategy.workspace,
+        action="strategy.version_live_approval_granted",
+        actor=actor,
+        target_type="strategy_version",
+        target_id=str(version.id),
+        metadata={
+            "strategy_id": str(version.strategy_id),
+            "version": version.version,
+            "content_hash": digest,
+        },
+    )
+    return approval
+
+
+def reject_version_live_approval(
+    version: StrategyVersion, actor=None, *, reason: str = ""
+) -> StrategyVersionApproval:
+    if actor is None:
+        raise ValidationError({"detail": "An actor is required."})
+    approval = _approval(version)
+    if approval is None or approval.status != StrategyVersionApproval.Status.PENDING:
+        raise ValidationError(
+            {"detail": "Live approval must be pending before it can be rejected."}
+        )
+    approval.status = StrategyVersionApproval.Status.REJECTED
+    approval.approved_by = None
+    approval.approved_at = None
+    approval.rejection_reason = (reason or "").strip()[:1000]
+    approval.save()
+    record_audit_event(
+        workspace=version.strategy.workspace,
+        action="strategy.version_live_approval_rejected",
+        actor=actor,
+        target_type="strategy_version",
+        target_id=str(version.id),
+        metadata={
+            "strategy_id": str(version.strategy_id),
+            "version": version.version,
+            "reason": approval.rejection_reason,
+        },
+    )
+    return approval
+
+
+def require_live_version_approval(version: StrategyVersion) -> None:
+    if not getattr(settings, "STRATEGY_REQUIRE_LIVE_APPROVAL", True):
+        return
+    approval = _approval(version)
+    digest = version_content_hash(version)
+    if (
+        approval is None
+        or approval.status != StrategyVersionApproval.Status.APPROVED
+        or approval.approved_by_id is None
+        or approval.content_hash != digest
+    ):
+        raise ValidationError(
+            {"strategy_version": "This strategy version needs live approval by a second workspace member."}
+        )
+
+
+def build_version_diff(version: StrategyVersion, base: StrategyVersion | None) -> dict:
+    if base is None:
+        base_code = ""
+        base_parameters = {}
+        base_label = "none"
+        base_version = None
+        base_id = None
+    else:
+        base_code = base.code
+        base_parameters = base.parameters or {}
+        base_label = f"v{base.version}"
+        base_version = base.version
+        base_id = str(base.id)
+    code_diff = "".join(
+        unified_diff(
+            base_code.splitlines(keepends=True),
+            version.code.splitlines(keepends=True),
+            fromfile=base_label,
+            tofile=f"v{version.version}",
+            lineterm="",
+        )
+    )
+    base_params_text = json.dumps(base_parameters, sort_keys=True, indent=2) + "\n"
+    next_params_text = json.dumps(version.parameters or {}, sort_keys=True, indent=2) + "\n"
+    params_diff = "".join(
+        unified_diff(
+            base_params_text.splitlines(keepends=True),
+            next_params_text.splitlines(keepends=True),
+            fromfile=f"{base_label} parameters",
+            tofile=f"v{version.version} parameters",
+            lineterm="",
+        )
+    )
+    added = sum(1 for line in code_diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    removed = sum(1 for line in code_diff.splitlines() if line.startswith("-") and not line.startswith("---"))
+    return {
+        "version": {
+            "id": str(version.id),
+            "version": version.version,
+            "content_hash": version_content_hash(version),
+        },
+        "against": {
+            "id": base_id,
+            "version": base_version,
+            "content_hash": version_content_hash(base) if base is not None else None,
+        },
+        "code_changed": code_diff != "",
+        "parameters_changed": base_parameters != (version.parameters or {}),
+        "code_diff": code_diff,
+        "parameters_diff": params_diff,
+        "summary": f"{added} line(s) added, {removed} line(s) removed",
+    }

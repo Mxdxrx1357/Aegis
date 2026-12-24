@@ -1,6 +1,14 @@
 from rest_framework import serializers
 
 from .models import Strategy, StrategyVersion
+from .services import version_content_hash, version_live_approval_status
+
+
+def _approval(version):
+    try:
+        return version.live_approval
+    except Exception:  # noqa: BLE001
+        return None
 
 
 class StrategySerializer(serializers.ModelSerializer):
@@ -33,6 +41,13 @@ class StrategyVersionSerializer(serializers.ModelSerializer):
 
     strategy_id = serializers.UUIDField(read_only=True)
     created_by_id = serializers.UUIDField(read_only=True, allow_null=True)
+    content_hash = serializers.SerializerMethodField()
+    live_approval_status = serializers.SerializerMethodField()
+    live_approval_requested_by_email = serializers.SerializerMethodField()
+    live_approval_requested_at = serializers.SerializerMethodField()
+    live_approval_approved_by_email = serializers.SerializerMethodField()
+    live_approval_approved_at = serializers.SerializerMethodField()
+    live_approval_rejection_reason = serializers.SerializerMethodField()
 
     class Meta:
         model = StrategyVersion
@@ -44,8 +59,41 @@ class StrategyVersionSerializer(serializers.ModelSerializer):
             "parameters",
             "created_by_id",
             "created_at",
+            "content_hash",
+            "live_approval_status",
+            "live_approval_requested_by_email",
+            "live_approval_requested_at",
+            "live_approval_approved_by_email",
+            "live_approval_approved_at",
+            "live_approval_rejection_reason",
         ]
         read_only_fields = fields
+
+    def get_content_hash(self, obj):
+        return version_content_hash(obj)
+
+    def get_live_approval_status(self, obj):
+        return version_live_approval_status(obj)
+
+    def get_live_approval_requested_by_email(self, obj):
+        approval = _approval(obj)
+        return approval.requested_by.email if approval and approval.requested_by_id else None
+
+    def get_live_approval_requested_at(self, obj):
+        approval = _approval(obj)
+        return approval.requested_at if approval else None
+
+    def get_live_approval_approved_by_email(self, obj):
+        approval = _approval(obj)
+        return approval.approved_by.email if approval and approval.approved_by_id else None
+
+    def get_live_approval_approved_at(self, obj):
+        approval = _approval(obj)
+        return approval.approved_at if approval else None
+
+    def get_live_approval_rejection_reason(self, obj):
+        approval = _approval(obj)
+        return approval.rejection_reason if approval else ""
 
 
 class StrategyVersionCreateSerializer(serializers.Serializer):

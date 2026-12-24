@@ -516,6 +516,14 @@ def create_broker_strategy_link(
                 {"connection": "Live trading is disabled on this server."}
             )
         _require_live_approval(connection)
+        from apps.strategies.services import require_live_version_approval
+
+        try:
+            require_live_version_approval(strategy_version)
+        except ValidationError:
+            raise ValidationError(
+                {"strategy_version": "This strategy version needs live approval by a second workspace member."}
+            ) from None
     if strategy_version.strategy.workspace_id != connection.workspace_id:
         raise ValidationError(
             {"strategy_version": "Strategy version must belong to this workspace."}
@@ -570,6 +578,14 @@ def update_broker_strategy_link(
                         {"connection": "Live trading is disabled on this server."}
                     )
                 _require_live_approval(link.connection)
+                from apps.strategies.services import require_live_version_approval
+
+                try:
+                    require_live_version_approval(link.strategy_version)
+                except ValidationError:
+                    raise ValidationError(
+                        {"strategy_version": "This strategy version needs live approval by a second workspace member."}
+                    ) from None
             link.last_candle_at = _latest_candle_time(link.instrument, link.timeframe)
             fields.append("last_candle_at")
         link.is_active = next_active
@@ -670,6 +686,16 @@ def _process_broker_link_candle(
             update_fields=["processing_candle_at", "processing_started_at", "updated_at"]
         )
 
+    if locked.connection.mode == BrokerConnection.MODE_LIVE and settings.ALLOW_LIVE_TRADING:
+        from apps.strategies.services import require_live_version_approval
+
+        try:
+            require_live_version_approval(locked.strategy_version)
+        except ValidationError as exc:
+            _finish_broker_link(
+                locked.pk, candle_timestamp, error=_error_text(exc)
+            )
+            return True
     candles = list(
         Candle.objects.filter(
             instrument=locked.instrument,

@@ -198,3 +198,47 @@ class SandboxRunRecord(models.Model):
 
     def __str__(self) -> str:
         return f"Sandbox run {self.workspace_id} ({self.status})"
+
+
+class StrategyVersionApproval(models.Model):
+    """Second-person approval before a strategy version can run live."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    strategy_version = models.OneToOneField(
+        StrategyVersion,
+        on_delete=models.CASCADE,
+        related_name="live_approval",
+        primary_key=True,
+    )
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    content_hash = models.CharField(max_length=64, blank=True)
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="requested_strategy_version_approvals",
+    )
+    requested_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_strategy_version_approvals",
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-requested_at", "-approved_at"]
+
+    def __str__(self) -> str:
+        return f"{self.strategy_version} {self.status}"

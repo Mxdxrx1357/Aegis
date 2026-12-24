@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import { errorMessage } from "@/lib/api";
@@ -8,8 +8,12 @@ import {
   changePassword,
   disableTwoFactor,
   enableTwoFactor,
+  listSessions,
+  revokeOtherSessions,
+  revokeSession,
   setupTwoFactor,
 } from "@/features/strategies/api";
+import type { ActiveSession } from "@/features/strategies/api";
 
 type SetupData = {
   secret: string;
@@ -32,6 +36,21 @@ export default function AccountSecurity({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<ActiveSession[]>([]);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [sessionMessage, setSessionMessage] = useState<string | null>(null);
+
+  async function loadSessions() {
+    try {
+      setSessions(await listSessions());
+    } catch (error) {
+      setSessionError(errorMessage(error));
+    }
+  }
+
+  useEffect(() => {
+    loadSessions();
+  }, []);
 
   async function handleStart() {
     setBusy("start");
@@ -103,6 +122,36 @@ export default function AccountSecurity({
       setMessage("Password changed. Your session stays signed in.");
     } catch (changeError) {
       setError(errorMessage(changeError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRevokeSession(sessionId: string) {
+    setBusy(`session-${sessionId}`);
+    setSessionError(null);
+    setSessionMessage(null);
+    try {
+      await revokeSession(sessionId);
+      await loadSessions();
+      setSessionMessage("Session ended.");
+    } catch (error) {
+      setSessionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRevokeOtherSessions() {
+    setBusy("sessions-all");
+    setSessionError(null);
+    setSessionMessage(null);
+    try {
+      const result = await revokeOtherSessions();
+      await loadSessions();
+      setSessionMessage(`${result.revoked} other session(s) ended.`);
+    } catch (error) {
+      setSessionError(errorMessage(error));
     } finally {
       setBusy(null);
     }
@@ -220,6 +269,72 @@ export default function AccountSecurity({
           {busy === "change-password" ? "Changing…" : "Change password"}
         </button>
       </form>
+
+      <h3>Active sessions and devices</h3>
+      {sessionError ? (
+        <p className="error" role="alert">
+          {sessionError}
+        </p>
+      ) : null}
+      {sessionMessage ? (
+        <p className="muted" role="status">
+          {sessionMessage}
+        </p>
+      ) : null}
+      <p className="muted">
+        End a session to sign that device out.
+      </p>
+      <div className="row">
+        <button
+          type="button"
+          className="secondary"
+          onClick={handleRevokeOtherSessions}
+          disabled={busy === "sessions-all"}
+        >
+          {busy === "sessions-all" ? "Ending..." : "End all other sessions"}
+        </button>
+      </div>
+      {sessions.length === 0 ? (
+        <p className="muted">No active sessions found.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Device</th>
+                <th>IP address</th>
+                <th>Last active</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sessions.map((item) => (
+                <tr key={item.id}>
+                  <td>{item.device}</td>
+                  <td>{item.ip_address || "—"}</td>
+                  <td>{new Date(item.last_seen_at).toLocaleString()}</td>
+                  <td>{item.is_current ? "This device" : "Active"}</td>
+                  <td>
+                    {item.is_current ? (
+                      "—"
+                    ) : (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => handleRevokeSession(item.id)}
+                        disabled={busy === `session-${item.id}`}
+                      >
+                        {busy === `session-${item.id}` ? "Ending..." : "End"}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {recoveryCodes.length > 0 ? (
         <div>

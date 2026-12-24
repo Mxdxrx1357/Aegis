@@ -45,6 +45,13 @@ export type StrategyVersion = {
   parameters: Record<string, unknown>;
   created_by_id: string | null;
   created_at: string;
+  content_hash?: string;
+  live_approval_status?: string;
+  live_approval_requested_by_email?: string | null;
+  live_approval_requested_at?: string | null;
+  live_approval_approved_by_email?: string | null;
+  live_approval_approved_at?: string | null;
+  live_approval_rejection_reason?: string;
 };
 
 export type RunResult = {

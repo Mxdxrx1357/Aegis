@@ -88,3 +88,24 @@ class TwoFactorLoginSerializer(serializers.Serializer):
 
 class TwoFactorDisableSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
+
+from .sessions import describe_user_agent
+
+
+class UserSessionSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    device = serializers.SerializerMethodField()
+    user_agent = serializers.CharField(read_only=True)
+    ip_address = serializers.CharField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    last_seen_at = serializers.DateTimeField(read_only=True)
+    is_current = serializers.SerializerMethodField()
+
+    def get_device(self, obj):
+        return describe_user_agent(obj.user_agent)
+
+    def get_is_current(self, obj):
+        request = self.context.get("request")
+        if request is None or not getattr(request, "session", None):
+            return False
+        return request.session.session_key == obj.session_key

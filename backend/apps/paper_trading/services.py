@@ -1641,7 +1641,7 @@ def _clean_parameters(parameters) -> dict:
         raise ValidationError({"parameters": str(exc)}) from exc
 
 
-def _validate_link_route(route, broker_connection, workspace_id):
+def _validate_link_route(route, broker_connection, workspace_id, strategy_version=None):
     errors = {}
     if route not in dict(PaperStrategyLink.ROUTE_CHOICES):
         errors["route"] = "Route must be paper or broker."
@@ -1656,6 +1656,7 @@ def _validate_link_route(route, broker_connection, workspace_id):
             from django.conf import settings
 
             from apps.brokers.services import _require_live_approval
+            from apps.strategies.services import require_live_version_approval
 
             if not settings.ALLOW_LIVE_TRADING:
                 errors["broker_connection_id"] = "Live trading is disabled on this server."
@@ -1666,6 +1667,13 @@ def _validate_link_route(route, broker_connection, workspace_id):
                     errors["broker_connection_id"] = (
                         "This live broker connection needs approval by a second workspace member."
                     )
+                if strategy_version is not None:
+                    try:
+                        require_live_version_approval(strategy_version)
+                    except ValidationError:
+                        errors["strategy_version"] = (
+                            "This strategy version needs live approval by a second workspace member."
+                        )
     return errors
 
 
@@ -1701,7 +1709,7 @@ def create_strategy_link(
         errors["quantity"] = "Quantity must be greater than zero."
     if not account.is_active:
         errors["account"] = "This paper account is not active."
-    errors.update(_validate_link_route(route, broker_connection, account.workspace_id))
+    errors.update(_validate_link_route(route, broker_connection, account.workspace_id, strategy_version))
     if errors:
         raise ValidationError(errors)
     parameters = _clean_parameters(parameters)
@@ -1760,7 +1768,7 @@ def update_strategy_link(
             broker_connection if broker_connection is not None else link.broker_connection
         )
         route_errors = _validate_link_route(
-            next_route, next_connection, link.account.workspace_id
+            next_route, next_connection, link.account.workspace_id, link.strategy_version
         )
         if route_errors:
             raise ValidationError(route_errors)
@@ -2060,6 +2068,12 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
             error = "Broker connection is missing or disabled."
         else:
             try:
+                from django.conf import settings
+
+                if connection.mode == "live" and settings.ALLOW_LIVE_TRADING:
+                    from apps.strategies.services import require_live_version_approval
+
+                    require_live_version_approval(locked.strategy_version)
                 from apps.brokers.broker_ops import execute_target_position_order
 
                 execute_target_position_order(

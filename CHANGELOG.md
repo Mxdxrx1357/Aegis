@@ -7,6 +7,22 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Desktop database backup and restore. The File menu now has **Back Up
+  Database...** and **Restore Database...**. Backups use SQLite's online
+  backup API; restore validates the file, keeps a `.pre-restore` copy and
+  restarts the local server.
+- Active session and device management. `GET /api/v1/auth/sessions/`,
+  `DELETE /api/v1/auth/sessions/{id}/` and
+  `POST /api/v1/auth/sessions/revoke-others/` list and end sessions. Browser
+  sessions end after `AEGIS_SESSION_IDLE_TIMEOUT_MINUTES` minutes of
+  inactivity. The Account security page shows active devices.
+- Strategy version diff and approval before live deployment.
+  `GET .../strategies/{id}/versions/{id}/diff/` returns a unified diff,
+  and request/approve/reject endpoints record second-person approval. A live
+  broker link or live paper route needs an approved strategy version.
+- Audit log filters and search. The audit endpoint and CSV export accept
+  `q`, `actor`, `target_type`, `start`, `end`, `action` and `limit`.
+
 - Broker open order sync. `POST /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/sync/`
   and the **Sync open orders** button on `/brokers` refresh pending and
   submitted orders from the provider, store fills, cancellations and status

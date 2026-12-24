@@ -47,9 +47,29 @@ def run_sandbox_harness() -> None:
     runpy.run_path(str(harness), run_name="__main__")
 
 
+BACKUP_FLAG = "--aegis-backup"
+RESTORE_FLAG = "--aegis-restore"
+
+
 def main():
     if SANDBOX_HARNESS_FLAG in sys.argv[1:]:
         run_sandbox_harness()
+        return
+    if BACKUP_FLAG in sys.argv[1:]:
+        from desktop_backup import backup_database
+
+        configure()
+        index = sys.argv.index(BACKUP_FLAG)
+        backup_database(sys.argv[index + 1])
+        print(f"Backed up database to {sys.argv[index + 1]}")
+        return
+    if RESTORE_FLAG in sys.argv[1:]:
+        from desktop_backup import restore_database
+
+        configure()
+        index = sys.argv.index(RESTORE_FLAG)
+        restore_database(sys.argv[index + 1])
+        print("Restored database.")
         return
     configure()
     import django

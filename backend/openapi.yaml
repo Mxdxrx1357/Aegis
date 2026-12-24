@@ -260,6 +260,43 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/v1/auth/sessions/:
+    get:
+      operationId: v1_auth_sessions_retrieve
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/auth/sessions/{session_id}/:
+    delete:
+      operationId: v1_auth_sessions_destroy
+      parameters:
+      - in: path
+        name: session_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/auth/sessions/revoke-others/:
+    post:
+      operationId: v1_auth_sessions_revoke_others_create
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
   /api/v1/auth/signup/:
     post:
       operationId: v1_auth_signup_create
@@ -2671,6 +2708,123 @@ paths:
     get:
       operationId: v1_workspaces_strategies_versions_retrieve_2
       description: Return one immutable strategy version.
+      parameters:
+      - in: path
+        name: strategy_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: version_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/diff/:
+    get:
+      operationId: v1_workspaces_strategies_versions_diff_retrieve
+      description: Return a unified diff between one version and a comparison version.
+      parameters:
+      - in: path
+        name: strategy_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: version_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/live-approval/approve/:
+    post:
+      operationId: v1_workspaces_strategies_versions_live_approval_approve_create
+      parameters:
+      - in: path
+        name: strategy_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: version_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/live-approval/reject/:
+    post:
+      operationId: v1_workspaces_strategies_versions_live_approval_reject_create
+      parameters:
+      - in: path
+        name: strategy_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: version_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/live-approval/request/:
+    post:
+      operationId: v1_workspaces_strategies_versions_live_approval_request_create
       parameters:
       - in: path
         name: strategy_id

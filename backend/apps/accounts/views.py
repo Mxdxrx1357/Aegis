@@ -1,7 +1,7 @@
 from django.contrib.auth import authenticate, login, logout
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
-from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -20,6 +20,12 @@ from .serializers import (
     TwoFactorDisableSerializer,
     TwoFactorLoginSerializer,
     UserSerializer,
+    UserSessionSerializer,
+)
+from .sessions import (
+    list_active_sessions,
+    revoke_other_sessions,
+    revoke_session_record,
 )
 from .services import (
     build_sso_authorize_url,
@@ -352,6 +358,15 @@ class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        from .models import UserSession
+
+        current_key = getattr(getattr(request, "session", None), "session_key", None)
+        if current_key:
+            tracked = UserSession.objects.filter(
+                user=request.user, session_key=current_key
+            ).first()
+            if tracked is not None:
+                revoke_session_record(tracked, UserSession.RevokeReason.LOGOUT)
         logout(request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -426,3 +441,40 @@ class PasswordResetConfirmView(APIView):
         return Response(
             {"detail": "Password has been reset. Sign in with your new password."}
         )
+
+
+class SessionListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        sessions = list_active_sessions(request.user)
+        serializer = UserSessionSerializer(sessions, many=True, context={"request": request})
+        return Response(serializer.data)
+
+
+class SessionRevokeView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, session_id):
+        from .models import UserSession
+
+        tracked = UserSession.objects.filter(user=request.user, pk=session_id).first()
+        if tracked is None:
+            raise NotFound("Session not found.")
+        is_current = (
+            getattr(request, "session", None) is not None
+            and request.session.session_key == tracked.session_key
+        )
+        revoke_session_record(tracked, UserSession.RevokeReason.USER)
+        if is_current:
+            logout(request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SessionRevokeOthersView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        current_key = getattr(getattr(request, "session", None), "session_key", None)
+        count = revoke_other_sessions(request.user, current_key)
+        return Response({"revoked": count})

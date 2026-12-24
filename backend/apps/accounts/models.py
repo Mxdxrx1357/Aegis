@@ -121,3 +121,34 @@ class TwoFactorChallenge(models.Model):
 
     def __str__(self) -> str:
         return f"2FA challenge for {self.user_id}"
+
+
+class UserSession(models.Model):
+    """One browser session for a user, shown in active session management."""
+
+    class RevokeReason(models.TextChoices):
+        LOGOUT = "logout", "Signed out"
+        USER = "user", "Ended by user"
+        IDLE = "idle", "Idle timeout"
+        EXPIRED = "expired", "Expired"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="tracked_sessions")
+    session_key = models.CharField(max_length=64, unique=True)
+    user_agent = models.TextField(blank=True)
+    ip_address = models.CharField(max_length=64, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    last_seen_at = models.DateTimeField(default=timezone.now, db_index=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoked_reason = models.CharField(
+        max_length=16, choices=RevokeReason.choices, blank=True
+    )
+
+    class Meta:
+        ordering = ["-last_seen_at", "-created_at"]
+        indexes = [
+            models.Index(fields=["user", "revoked_at"], name="user_session_active_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"Session {self.id} for {self.user_id}"

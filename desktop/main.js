@@ -13,6 +13,7 @@ let backendStderr = "";
 let backendLog = null;
 let logPath = "";
 let baseUrl = "";
+let backendPort = 0;
 let quitting = false;
 let startupComplete = false;
 let updateCheckRunning = false;
@@ -380,6 +381,71 @@ async function checkForUpdates() {
   }
 }
 
+
+function backendCommand() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, "backend", "aegis-backend.exe")
+    : "python";
+}
+
+function backendArgs(extra) {
+  if (app.isPackaged) return extra || [];
+  return [path.join(__dirname, "..", "backend", "desktop_entry.py")].concat(extra || []);
+}
+
+function runMaintenance(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(backendCommand(), backendArgs(args), {
+      windowsHide: true,
+      env: { ...process.env },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      if (code === 0) resolve(stdout.trim());
+      else reject(new Error((stderr || stdout).trim() || `Maintenance failed with code ${code}.`));
+    });
+  });
+}
+
+function stopBackend() {
+  return new Promise((resolve) => {
+    if (!backend) {
+      resolve();
+      return;
+    }
+    const child = backend;
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Ignore.
+      }
+      backend = null;
+      resolve();
+    }, 5000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      backend = null;
+      resolve();
+    });
+    try {
+      child.kill();
+    } catch {
+      clearTimeout(timer);
+      backend = null;
+      resolve();
+    }
+  });
+}
+
 function setupMenu() {
   const template = [
     {
@@ -392,6 +458,81 @@ function setupMenu() {
         {
           label: "Open Logs",
           click: () => openFolder(app.getPath("logs")),
+        },
+        { type: "separator" },
+        {
+          label: "Back Up Database...",
+          click: async () => {
+            const result = await dialog.showSaveDialog(mainWindow, {
+              title: "Back up database",
+              defaultPath: path.join(
+                dataFolder(),
+                `aegis-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite3`,
+              ),
+              filters: [{ name: "SQLite database", extensions: ["sqlite3", "db"] }],
+            });
+            if (result.canceled || !result.filePath) return;
+            try {
+              await runMaintenance(["--aegis-backup", result.filePath]);
+              dialog.showMessageBox(mainWindow, {
+                type: "info",
+                title: "Backup complete",
+                message: "The database was backed up.",
+                detail: result.filePath,
+              });
+            } catch (error) {
+              dialog.showErrorBox("Backup failed", error.message);
+            }
+          },
+        },
+        {
+          label: "Restore Database...",
+          click: async () => {
+            const picked = await dialog.showOpenDialog(mainWindow, {
+              title: "Restore database",
+              properties: ["openFile"],
+              filters: [{ name: "SQLite database", extensions: ["sqlite3", "db"] }],
+            });
+            if (picked.canceled || !picked.filePaths || !picked.filePaths.length) return;
+            const source = picked.filePaths[0];
+            const confirm = await dialog.showMessageBox(mainWindow, {
+              type: "warning",
+              buttons: ["Restore", "Cancel"],
+              defaultId: 1,
+              cancelId: 1,
+              title: "Restore database",
+              message: "Replace the current database with the selected backup?",
+              detail:
+                "Aegis will restart. The current database is saved as a .pre-restore file.",
+            });
+            if (confirm.response !== 0) return;
+            try {
+              await stopBackend();
+              await runMaintenance(["--aegis-restore", source]);
+              startBackend(backendPort);
+              await waitForBackend(baseUrl);
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.loadURL(baseUrl).catch(() => undefined);
+              }
+              dialog.showMessageBox(mainWindow, {
+                type: "info",
+                title: "Restore complete",
+                message: "The database was restored.",
+                detail: source,
+              });
+            } catch (error) {
+              try {
+                startBackend(backendPort);
+                await waitForBackend(baseUrl);
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                  mainWindow.loadURL(baseUrl).catch(() => undefined);
+                }
+              } catch {
+                // Leave the error dialog to explain the failure.
+              }
+              dialog.showErrorBox("Restore failed", error.message);
+            }
+          },
         },
         { type: "separator" },
         { role: "quit" },
@@ -475,6 +616,7 @@ async function main() {
 
   try {
     const port = await findFreePort();
+    backendPort = port;
     baseUrl = `http://127.0.0.1:${port}`;
     startBackend(port);
     await waitForBackend(baseUrl);

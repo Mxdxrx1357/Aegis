@@ -4,7 +4,11 @@ from .views import (
     StrategyDetailView,
     StrategyListCreateView,
     StrategyVersionDetailView,
+    StrategyVersionDiffView,
     StrategyVersionListCreateView,
+    StrategyVersionLiveApprovalApproveView,
+    StrategyVersionLiveApprovalRejectView,
+    StrategyVersionLiveApprovalRequestView,
     StrategyVersionRunView,
 )
 
@@ -27,5 +31,25 @@ urlpatterns = [
         "<uuid:strategy_id>/versions/<uuid:version_id>/run/",
         StrategyVersionRunView.as_view(),
         name="version-run",
+    ),
+    path(
+        "<uuid:strategy_id>/versions/<uuid:version_id>/diff/",
+        StrategyVersionDiffView.as_view(),
+        name="version-diff",
+    ),
+    path(
+        "<uuid:strategy_id>/versions/<uuid:version_id>/live-approval/request/",
+        StrategyVersionLiveApprovalRequestView.as_view(),
+        name="version-live-approval-request",
+    ),
+    path(
+        "<uuid:strategy_id>/versions/<uuid:version_id>/live-approval/approve/",
+        StrategyVersionLiveApprovalApproveView.as_view(),
+        name="version-live-approval-approve",
+    ),
+    path(
+        "<uuid:strategy_id>/versions/<uuid:version_id>/live-approval/reject/",
+        StrategyVersionLiveApprovalRejectView.as_view(),
+        name="version-live-approval-reject",
     ),
 ]

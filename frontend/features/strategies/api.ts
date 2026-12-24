@@ -235,3 +235,81 @@ export function runVersion(
     },
   );
 }
+
+export function getVersionDiff(
+  workspaceId: string,
+  strategyId: string,
+  versionId: string,
+  against?: string,
+): Promise<{
+  code_diff: string;
+  parameters_diff: string;
+  summary: string;
+  code_changed: boolean;
+  parameters_changed: boolean;
+}> {
+  const params = against ? `?against=${encodeURIComponent(against)}` : "";
+  return apiFetch(
+    `/workspaces/${workspaceId}/strategies/${strategyId}/versions/${versionId}/diff/${params}`,
+  );
+}
+
+export function requestVersionLiveApproval(
+  workspaceId: string,
+  strategyId: string,
+  versionId: string,
+): Promise<StrategyVersion> {
+  return apiFetch<StrategyVersion>(
+    `/workspaces/${workspaceId}/strategies/${strategyId}/versions/${versionId}/live-approval/request/`,
+    { method: "POST" },
+  );
+}
+
+export function approveVersionLiveApproval(
+  workspaceId: string,
+  strategyId: string,
+  versionId: string,
+  confirmReview: boolean,
+): Promise<StrategyVersion> {
+  return apiFetch<StrategyVersion>(
+    `/workspaces/${workspaceId}/strategies/${strategyId}/versions/${versionId}/live-approval/approve/`,
+    { method: "POST", body: JSON.stringify({ confirm_review: confirmReview }) },
+  );
+}
+
+export function rejectVersionLiveApproval(
+  workspaceId: string,
+  strategyId: string,
+  versionId: string,
+  reason: string,
+): Promise<StrategyVersion> {
+  return apiFetch<StrategyVersion>(
+    `/workspaces/${workspaceId}/strategies/${strategyId}/versions/${versionId}/live-approval/reject/`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}
+
+// Account sessions
+export type ActiveSession = {
+  id: string;
+  device: string;
+  user_agent: string;
+  ip_address: string;
+  created_at: string;
+  last_seen_at: string;
+  is_current: boolean;
+};
+
+export function listSessions(): Promise<ActiveSession[]> {
+  return apiFetch<ActiveSession[]>("/auth/sessions/");
+}
+
+export function revokeSession(sessionId: string): Promise<void> {
+  return apiFetch<void>(`/auth/sessions/${sessionId}/`, { method: "DELETE" });
+}
+
+export function revokeOtherSessions(): Promise<{ revoked: number }> {
+  return apiFetch<{ revoked: number }>("/auth/sessions/revoke-others/", {
+    method: "POST",
+  });
+}

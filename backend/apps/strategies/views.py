@@ -9,7 +9,7 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
-from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -33,7 +33,15 @@ from .serializers import (
     StrategyVersionCreateSerializer,
     StrategyVersionSerializer,
 )
-from .services import add_strategy_version, create_strategy
+from .services import (
+    add_strategy_version,
+    approve_version_live_approval,
+    build_version_diff,
+    create_strategy,
+    reject_version_live_approval,
+    request_version_live_approval,
+    require_live_version_approval,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -195,3 +203,74 @@ class StrategyVersionRunView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
         return Response({"signals": result.signals})
+
+
+class StrategyVersionDiffView(APIView):
+    """Return a unified diff between one version and a comparison version."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, strategy_id, version_id):
+        get_membership_or_404(request.user, workspace_id)
+        strategy = _get_strategy_or_404(workspace_id, strategy_id)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        against_param = (request.query_params.get("against") or "").strip()
+        base = None
+        if against_param:
+            if against_param.isdigit():
+                base = strategy.versions.filter(version=int(against_param)).first()
+            else:
+                base = strategy.versions.filter(pk=against_param).first()
+            if base is None:
+                raise NotFound("Comparison version not found.")
+        else:
+            base = strategy.versions.filter(version__lt=version.version).order_by("-version").first()
+        return Response(build_version_diff(version, base))
+
+
+class StrategyVersionLiveApprovalRequestView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, strategy_id, version_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        try:
+            request_version_live_approval(version, actor=request.user)
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(StrategyVersionSerializer(version).data)
+
+
+class StrategyVersionLiveApprovalApproveView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, strategy_id, version_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        if membership.role not in {"owner", "admin"}:
+            raise PermissionDenied("Only a workspace owner or admin can approve live trading.")
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        confirm_review = bool(request.data.get("confirm_review", False))
+        try:
+            approve_version_live_approval(
+                version, actor=request.user, confirm_review=confirm_review
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(StrategyVersionSerializer(version).data)
+
+
+class StrategyVersionLiveApprovalRejectView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, strategy_id, version_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        if membership.role not in {"owner", "admin"}:
+            raise PermissionDenied("Only a workspace owner or admin can reject live trading.")
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        reason = request.data.get("reason", "")
+        try:
+            reject_version_live_approval(version, actor=request.user, reason=reason)
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(StrategyVersionSerializer(version).data)

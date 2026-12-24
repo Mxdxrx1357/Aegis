@@ -78,6 +78,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.accounts.middleware.SessionActivityMiddleware",
     "apps.workspaces.middleware.ApiTokenScopeMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -438,6 +439,10 @@ BROKER_HTTP_TIMEOUT_SECONDS = float(
 BROKER_REQUIRE_LIVE_APPROVAL = os.environ.get(
     "AEGIS_BROKER_REQUIRE_LIVE_APPROVAL", "true"
 ).strip().lower() in {"1", "true", "yes", "on"}
+# A strategy version also needs approval before a live broker link can use it.
+STRATEGY_REQUIRE_LIVE_APPROVAL = os.environ.get(
+    "AEGIS_STRATEGY_REQUIRE_LIVE_APPROVAL", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
 # Pre-trade checks. Set values to 0 to disable a check for one provider.
 BROKER_ENFORCE_TRADING_HOURS = os.environ.get(
     "AEGIS_BROKER_ENFORCE_TRADING_HOURS", "true"
@@ -459,6 +464,10 @@ BROKER_MIN_ORDER_QUANTITY = {
 BROKER_LIVE_TERMS_VERSION = "2026-12"
 
 # --- Account security ---------------------------------------------------------
+# Browser sessions end after this many idle minutes. Set 0 to disable.
+SESSION_IDLE_TIMEOUT_MINUTES = int(
+    os.environ.get("AEGIS_SESSION_IDLE_TIMEOUT_MINUTES", "30")
+)
 API_TOKEN_EXPIRY_REMINDER_DAYS = int(
     os.environ.get("AEGIS_API_TOKEN_EXPIRY_REMINDER_DAYS", "7")
 )

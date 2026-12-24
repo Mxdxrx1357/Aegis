@@ -39,12 +39,29 @@ export function resolveAlert(
   );
 }
 
+export type AuditFilters = {
+  action?: string;
+  q?: string;
+  actor?: string;
+  targetType?: string;
+  start?: string;
+  end?: string;
+};
+
 export function listAuditEvents(
   workspaceId: string,
+  filters: AuditFilters = {},
   limit = 100,
 ): Promise<AuditEvent[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (filters.action) params.set("action", filters.action);
+  if (filters.q) params.set("q", filters.q);
+  if (filters.actor) params.set("actor", filters.actor);
+  if (filters.targetType) params.set("target_type", filters.targetType);
+  if (filters.start) params.set("start", filters.start);
+  if (filters.end) params.set("end", filters.end);
   return apiFetch<AuditEvent[]>(
-    `/workspaces/${workspaceId}/audit/?limit=${limit}`,
+    `/workspaces/${workspaceId}/audit/?${params.toString()}`,
   );
 }
 
