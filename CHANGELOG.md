@@ -7,6 +7,18 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- SSO domain discovery: `GET /api/v1/auth/sso/discover/?email=...` (or
+  `?domain=...`) returns active workspace SSO providers for the email domain.
+  The sign-in page can find the right workspace provider from the email,
+  including the Google client ID for Google SSO.
+- Scheduled API token expiry reminders. Workspace owners get one email when a
+  token expires within `AEGIS_API_TOKEN_EXPIRY_REMINDER_DAYS` (default 7 days).
+  Changing the expiry resets the reminder, and sending writes an audit event.
+- Live broker kill switch at
+  `GET/POST /api/v1/workspaces/{workspace_id}/brokers/kill-switch/`. Pausing
+  live trading blocks new live broker orders, cancels all open broker orders
+  and reports orders that could not be canceled. Paper connections keep
+  working. `/brokers` has pause and resume controls with an optional reason.
 - Backtest cache keys now include a fingerprint of the candle rows in the
   requested range. Corrected, deleted or backfilled candles cause a fresh run
   instead of a stale cached result.

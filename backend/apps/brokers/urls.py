@@ -6,6 +6,7 @@ from .extra_views import (
     BrokerLiveApprovalView,
     BrokerReconciliationView,
     BrokerStreamView,
+    WorkspaceBrokerKillSwitchView,
 )
 from .views import (
     BrokerAccountView,
@@ -23,6 +24,11 @@ app_name = "brokers"
 
 urlpatterns = [
     path("", BrokerConnectionListCreateView.as_view(), name="connection-list-create"),
+    path(
+        "kill-switch/",
+        WorkspaceBrokerKillSwitchView.as_view(),
+        name="kill-switch",
+    ),
     path(
         "incidents/",
         BrokerIncidentListView.as_view(),

@@ -4,9 +4,17 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import SsoSignInButton from "@/components/SsoSignInButton";
-import { getWorkspaceSsoSettings, listWorkspaces } from "@/features/strategies/api";
+import {
+  discoverSso,
+  getWorkspaceSsoSettings,
+  listWorkspaces,
+} from "@/features/strategies/api";
 import type { Session } from "@/hooks/useSession";
-import type { Workspace } from "@/features/strategies/types";
+import type {
+  SsoDiscoveryMatch,
+  Workspace,
+} from "@/features/strategies/types";
+import { errorMessage } from "@/lib/api";
 
 declare global {
   interface Window {
@@ -27,6 +35,9 @@ export default function SignInCard({ session }: { session: Session }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [clientId, setClientId] = useState("");
   const [provider, setProvider] = useState<string>("");
+  const [ssoMatches, setSsoMatches] = useState<SsoDiscoveryMatch[]>([]);
+  const [ssoMessage, setSsoMessage] = useState<string | null>(null);
+  const [ssoBusy, setSsoBusy] = useState(false);
   const buttonRef = useRef<HTMLDivElement | null>(null);
   const isSignup = mode === "signup";
 
@@ -35,6 +46,12 @@ export default function SignInCard({ session }: { session: Session }) {
   }, []);
 
   useEffect(() => {
+    const match = ssoMatches.find((item) => item.workspace_slug === workspaceSlug);
+    if (match) {
+      setProvider(match.provider || "");
+      setClientId(match.provider === "google" ? match.client_id || "" : "");
+      return;
+    }
     const workspace = workspaces.find((item) => item.slug === workspaceSlug);
     if (!workspace) {
       setClientId("");
@@ -50,7 +67,31 @@ export default function SignInCard({ session }: { session: Session }) {
         setProvider("");
         setClientId("");
       });
-  }, [workspaceSlug, workspaces]);
+  }, [workspaceSlug, workspaces, ssoMatches]);
+
+  async function handleDiscoverSso() {
+    setSsoBusy(true);
+    setSsoMessage(null);
+    try {
+      const result = await discoverSso(session.email);
+      setSsoMatches(result.matches);
+      if (result.matches.length === 0) {
+        setSsoMessage(`No workspace single sign-on uses ${result.domain}.`);
+        return;
+      }
+      setWorkspaceSlug(result.matches[0].workspace_slug);
+      setSsoMessage(
+        result.matches.length > 1
+          ? `Found ${result.matches.length} workspaces for ${result.domain}. Select one below.`
+          : `Found single sign-on for ${result.domain}.`,
+      );
+    } catch (caught) {
+      setSsoMatches([]);
+      setSsoMessage(errorMessage(caught));
+    } finally {
+      setSsoBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!clientId || provider !== "google" || !buttonRef.current) return;
@@ -181,6 +222,35 @@ export default function SignInCard({ session }: { session: Session }) {
             value={workspaceSlug}
             onChange={(event) => setWorkspaceSlug(event.target.value)}
           />
+          <button
+            type="button"
+            className="secondary"
+            onClick={handleDiscoverSso}
+            disabled={ssoBusy || !session.email.includes("@")}
+          >
+            {ssoBusy ? "Finding single sign-on…" : "Find single sign-on for my email"}
+          </button>
+          {ssoMatches.length > 1 ? (
+            <div className="field">
+              <label htmlFor="sso-workspace-match">Workspace</label>
+              <select
+                id="sso-workspace-match"
+                value={workspaceSlug}
+                onChange={(event) => setWorkspaceSlug(event.target.value)}
+              >
+                {ssoMatches.map((match) => (
+                  <option key={match.workspace_id} value={match.workspace_slug}>
+                    {match.workspace_name} ({match.provider})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          {ssoMessage ? (
+            <p className="muted" role="status">
+              {ssoMessage}
+            </p>
+          ) : null}
           {provider === "microsoft" || provider === "oidc" || provider === "okta" ? (
             <SsoSignInButton workspaceSlug={workspaceSlug} provider={provider} />
           ) : null}

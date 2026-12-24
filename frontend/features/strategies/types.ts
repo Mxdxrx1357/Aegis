@@ -14,6 +14,19 @@ export type Workspace = {
   is_active: boolean;
 };
 
+export type SsoDiscoveryMatch = {
+  workspace_id: string;
+  workspace_name: string;
+  workspace_slug: string;
+  provider: string;
+  client_id: string;
+};
+
+export type SsoDiscovery = {
+  domain: string;
+  matches: SsoDiscoveryMatch[];
+};
+
 export type Strategy = {
   id: string;
   workspace_id: string;

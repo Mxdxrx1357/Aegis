@@ -3,6 +3,7 @@ import { apiFetch } from "@/lib/api";
 import type {
   BrokerConnection,
   BrokerIncident,
+  BrokerKillSwitchStatus,
   BrokerOrder,
   BrokerReconciliationReport,
   BrokerSnapshot,
@@ -133,6 +134,23 @@ export function disableBrokerConnection(
     `${base(workspaceId)}/${connectionId}/disable/`,
     { method: "POST" },
   );
+}
+
+export function getBrokerKillSwitch(
+  workspaceId: string,
+): Promise<BrokerKillSwitchStatus> {
+  return apiFetch<BrokerKillSwitchStatus>(`${base(workspaceId)}/kill-switch/`);
+}
+
+export function setBrokerKillSwitch(
+  workspaceId: string,
+  action: "pause" | "resume",
+  reason = "",
+): Promise<BrokerKillSwitchStatus> {
+  return apiFetch<BrokerKillSwitchStatus>(`${base(workspaceId)}/kill-switch/`, {
+    method: "POST",
+    body: JSON.stringify({ action, reason }),
+  });
 }
 
 export function brokerStreamUrl(

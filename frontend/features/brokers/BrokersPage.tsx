@@ -25,6 +25,7 @@ import {
   createBrokerStrategyLink,
   deleteBrokerStrategyLink,
   disableBrokerConnection,
+  getBrokerKillSwitch,
   getBrokerSnapshot,
   listBrokerConnections,
   listBrokerIncidents,
@@ -33,6 +34,7 @@ import {
   listBrokerStrategyLinks,
   placeBrokerOrder,
   runBrokerReconciliation,
+  setBrokerKillSwitch,
   updateBrokerConnection,
   updateBrokerStrategyLink,
   verifyBrokerConnection,
@@ -40,6 +42,7 @@ import {
 import type {
   BrokerConnection,
   BrokerIncident,
+  BrokerKillSwitchStatus,
   BrokerOrder,
   BrokerReconciliationReport,
   BrokerSnapshot,
@@ -92,6 +95,8 @@ export default function BrokersPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [killSwitch, setKillSwitch] = useState<BrokerKillSwitchStatus | null>(null);
+  const [pauseReason, setPauseReason] = useState("");
 
   const selected =
     connections.find((item) => item.id === connectionId) ?? null;
@@ -162,6 +167,23 @@ export default function BrokersPage() {
       setLoadError(errorMessage(error)),
     );
   }, [user, workspaceId, refreshConnections]);
+
+  useEffect(() => {
+    setKillSwitch(null);
+    setPauseReason("");
+    if (!user || !workspaceId) return;
+    let active = true;
+    getBrokerKillSwitch(workspaceId)
+      .then((status) => {
+        if (active) setKillSwitch(status);
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId]);
 
   useEffect(() => {
     setStrategies([]);
@@ -265,6 +287,42 @@ export default function BrokersPage() {
       source.close();
     };
   }, [workspaceId, connectionId, refreshDetail]);
+
+  async function handleKillSwitch(action: "pause" | "resume") {
+    setBusy("kill-switch");
+    setActionError(null);
+    setMessage(null);
+    try {
+      const result = await setBrokerKillSwitch(
+        workspaceId,
+        action,
+        action === "pause" ? pauseReason.trim() : "",
+      );
+      setKillSwitch(result);
+      setPauseReason("");
+      if (action === "pause") {
+        const canceled = result.canceled_order_ids?.length ?? 0;
+        const failed = result.failed_cancellations?.length ?? 0;
+        setMessage(
+          `Live trading paused. Canceled ${canceled} open order(s).` +
+            (failed > 0
+              ? ` ${failed} order(s) could not be canceled. Check the orders list.`
+              : ""),
+        );
+      } else {
+        setMessage("Live trading resumed.");
+      }
+      await refreshConnections(workspaceId);
+      if (connectionId) {
+        const nextOrders = await listBrokerOrders(workspaceId, connectionId);
+        setOrders(nextOrders);
+      }
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function handleCreateConnection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -572,6 +630,51 @@ export default function BrokersPage() {
                   {message}
                 </p>
               ) : null}
+
+              <section className="card">
+                <h2>Live trading kill switch</h2>
+                <p className="muted">
+                  Pause live broker trading for this workspace. Pausing also
+                  cancels all open broker orders. Paper accounts keep working.
+                </p>
+                {killSwitch?.paused ? (
+                  <p role="status">
+                    Live trading is paused
+                    {killSwitch.paused_by_email
+                      ? ` by ${killSwitch.paused_by_email}`
+                      : ""}
+                    {killSwitch.reason ? `: ${killSwitch.reason}` : "."}{" "}
+                    Open orders: {killSwitch.open_order_count}.
+                  </p>
+                ) : (
+                  <p className="muted">Live trading is not paused for this workspace.</p>
+                )}
+                {!killSwitch?.paused ? (
+                  <div className="field">
+                    <label htmlFor="kill-switch-reason">Reason (optional)</label>
+                    <input
+                      id="kill-switch-reason"
+                      value={pauseReason}
+                      onChange={(event) => setPauseReason(event.target.value)}
+                      maxLength={300}
+                    />
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  className={killSwitch?.paused ? "secondary" : undefined}
+                  disabled={busy === "kill-switch"}
+                  onClick={() =>
+                    handleKillSwitch(killSwitch?.paused ? "resume" : "pause")
+                  }
+                >
+                  {busy === "kill-switch"
+                    ? "Working…"
+                    : killSwitch?.paused
+                      ? "Resume live trading"
+                      : "Pause live trading and cancel open orders"}
+                </button>
+              </section>
 
               <section className="card">
                 <h2>Add broker connection</h2>

@@ -2,6 +2,7 @@ import { apiFetch } from "@/lib/api";
 
 import type {
   RunResult,
+  SsoDiscovery,
   Strategy,
   StrategyVersion,
   User,
@@ -124,6 +125,11 @@ export function getWorkspaceSsoSettings(workspaceId: string): Promise<{
     issuer?: string;
     has_client_secret?: boolean;
   }>(`/workspaces/${workspaceId}/sso/`);
+}
+
+export function discoverSso(email: string): Promise<SsoDiscovery> {
+  const params = new URLSearchParams({ email });
+  return apiFetch<SsoDiscovery>(`/auth/sso/discover/?${params.toString()}`);
 }
 
 export function getSsoAuthorizeUrl(

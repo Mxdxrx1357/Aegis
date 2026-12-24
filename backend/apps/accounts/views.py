@@ -23,6 +23,7 @@ from .serializers import (
 from .services import (
     build_sso_authorize_url,
     confirm_password_reset,
+    discover_workspace_sso,
     create_two_factor_challenge,
     disable_two_factor,
     enable_two_factor,
@@ -266,6 +267,26 @@ class OIDCSSOLoginView(APIView):
 
 class MicrosoftSSOLoginView(OIDCSSOLoginView):
     provider = "microsoft"
+
+
+class SSODiscoverView(APIView):
+    """Return workspace SSO providers that match an email domain."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        email = request.query_params.get("email")
+        domain = request.query_params.get("domain")
+        if not email and not domain:
+            raise DRFValidationError(
+                {"email": "Provide an email address or domain."}
+            )
+        try:
+            payload = discover_workspace_sso(email=email, domain=domain)
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        return Response(payload)
 
 
 class SSOAuthorizeView(APIView):

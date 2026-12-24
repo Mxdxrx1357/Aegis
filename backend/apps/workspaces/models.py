@@ -46,6 +46,16 @@ class Workspace(TimestampedModel):
         related_name="created_workspaces",
     )
     is_active = models.BooleanField(default=True)
+    live_trading_paused = models.BooleanField(default=False)
+    live_trading_paused_at = models.DateTimeField(null=True, blank=True)
+    live_trading_paused_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="paused_live_trading_workspaces",
+    )
+    live_trading_pause_reason = models.CharField(max_length=300, blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -566,6 +576,7 @@ class ApiToken(models.Model):
     expires_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
+    expiry_reminder_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

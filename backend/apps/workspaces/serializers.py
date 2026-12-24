@@ -18,7 +18,16 @@ class WorkspaceSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Workspace
-        fields = ["id", "name", "slug", "is_active", "role", "created_at", "updated_at"]
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "is_active",
+            "live_trading_paused",
+            "role",
+            "created_at",
+            "updated_at",
+        ]
 
 
 class AlertSerializer(serializers.ModelSerializer):
@@ -195,6 +204,7 @@ class ApiTokenSerializer(serializers.ModelSerializer):
             "expires_at",
             "revoked_at",
             "last_used_at",
+            "expiry_reminder_sent_at",
             "created_by_email",
             "created_at",
         ]

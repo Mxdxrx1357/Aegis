@@ -282,6 +282,17 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/v1/auth/sso/discover/:
+    get:
+      operationId: v1_auth_sso_discover_retrieve
+      description: Return workspace SSO providers that match an email domain.
+      tags:
+      - v1
+      security:
+      - {}
+      responses:
+        '200':
+          description: No response body
   /api/v1/auth/sso/google/:
     post:
       operationId: v1_auth_sso_google_create
@@ -1455,6 +1466,47 @@ paths:
           type: string
           format: uuid
         required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/brokers/kill-switch/:
+    get:
+      operationId: v1_workspaces_brokers_kill_switch_retrieve
+      description: |-
+        Read, pause or resume the workspace live broker kill switch.
+
+        Pausing live trading also cancels all open broker orders in the workspace.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_brokers_kill_switch_create
+      description: |-
+        Read, pause or resume the workspace live broker kill switch.
+
+        Pausing live trading also cancels all open broker orders in the workspace.
+      parameters:
       - in: path
         name: workspace_id
         schema:

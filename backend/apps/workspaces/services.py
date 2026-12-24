@@ -935,8 +935,12 @@ def update_api_token_expiry(
         raise ValidationError({"detail": "A revoked token cannot be changed."})
     if expires_at is not None and expires_at <= timezone.now():
         raise ValidationError({"expires_at": "Expiry must be in the future."})
+    if token.expires_at != expires_at:
+        token.expiry_reminder_sent_at = None
     token.expires_at = expires_at
-    token.save(update_fields=["expires_at", "updated_at"])
+    token.save(
+        update_fields=["expires_at", "expiry_reminder_sent_at", "updated_at"]
+    )
     record_audit_event(
         workspace=token.workspace,
         action="api_token.expiry_updated",
@@ -946,6 +950,76 @@ def update_api_token_expiry(
         metadata={"expires_at": expires_at.isoformat() if expires_at else None},
     )
     return token
+
+
+def send_api_token_expiry_reminders(*, now=None, window_days=None) -> int:
+    """Email workspace owners once before each API token expires."""
+    now = now or timezone.now()
+    if window_days is None:
+        window_days = int(getattr(settings, "API_TOKEN_EXPIRY_REMINDER_DAYS", 7))
+    if window_days <= 0:
+        return 0
+    cutoff = now + timedelta(days=window_days)
+    tokens = list(
+        ApiToken.objects.select_related("workspace")
+        .filter(
+            revoked_at__isnull=True,
+            expires_at__gt=now,
+            expires_at__lte=cutoff,
+            expiry_reminder_sent_at__isnull=True,
+        )
+        .order_by("expires_at", "id")
+    )
+    sent = 0
+    for token in tokens:
+        recipients = list(
+            Membership.objects.filter(
+                workspace=token.workspace,
+                role=Membership.Role.OWNER,
+                user__is_active=True,
+            )
+            .values_list("user__email", flat=True)
+            .distinct()
+            .order_by("user__email")
+        )
+        if not recipients:
+            continue
+        try:
+            send_mail(
+                f"[Aegis] API token expires soon: {token.name}",
+                "\n".join(
+                    [
+                        f"Workspace: {token.workspace.name}",
+                        f"Token: {token.name} ({token.prefix})",
+                        f"Expires at: {token.expires_at.isoformat()}",
+                        "Extend the expiry or revoke the token on the Operations page:",
+                        f"{settings.FRONTEND_URL}/operations",
+                    ]
+                ),
+                settings.DEFAULT_FROM_EMAIL,
+                recipients,
+                fail_silently=False,
+            )
+        except Exception:  # noqa: BLE001 - keep other token reminders running.
+            logger.exception(
+                "Could not send API token expiry reminder for token %s", token.pk
+            )
+            continue
+        token.expiry_reminder_sent_at = now
+        token.save(update_fields=["expiry_reminder_sent_at", "updated_at"])
+        record_audit_event(
+            workspace=token.workspace,
+            action="api_token.expiry_reminder_sent",
+            actor=None,
+            target_type="api_token",
+            target_id=str(token.id),
+            metadata={
+                "expires_at": token.expires_at.isoformat(),
+                "recipients": recipients,
+            },
+        )
+        sent += 1
+    return sent
 
 
 def clean_portfolio_limits(limits: dict) -> dict:

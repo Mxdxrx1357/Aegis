@@ -10,6 +10,7 @@ from .services import (
     escalate_stale_alerts,
     process_due_alert_deliveries,
     record_service_heartbeat,
+    send_api_token_expiry_reminders as send_api_token_expiry_reminders_service,
 )
 
 
@@ -45,4 +46,10 @@ def cleanup_old_audit_logs() -> int:
 def check_service_heartbeats() -> int:
     """Raise or resolve service health alerts for stale heartbeats and queues."""
     return check_service_health_service()
+
+
+@shared_task
+def send_api_token_expiry_reminders() -> int:
+    """Email workspace owners before their API tokens expire."""
+    return send_api_token_expiry_reminders_service()
 

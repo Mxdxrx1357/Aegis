@@ -76,6 +76,7 @@ export type ApiToken = {
   created_by_email?: string | null;
   last_used_at: string | null;
   expires_at: string | null;
+  expiry_reminder_sent_at?: string | null;
   revoked_at: string | null;
   created_at: string;
 };

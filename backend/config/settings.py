@@ -263,6 +263,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.workspaces.tasks.escalate_unacknowledged_alerts",
         "schedule": 60.0,
     },
+    "send-api-token-expiry-reminders": {
+        "task": "apps.workspaces.tasks.send_api_token_expiry_reminders",
+        "schedule": 60 * 60.0,
+    },
     "send-scheduled-reports": {
         "task": "apps.reporting.tasks.send_scheduled_reports",
         "schedule": 15 * 60.0,
@@ -438,6 +442,9 @@ BROKER_MIN_ORDER_QUANTITY = {
 BROKER_LIVE_TERMS_VERSION = "2026-12"
 
 # --- Account security ---------------------------------------------------------
+API_TOKEN_EXPIRY_REMINDER_DAYS = int(
+    os.environ.get("AEGIS_API_TOKEN_EXPIRY_REMINDER_DAYS", "7")
+)
 REQUIRE_EMAIL_VERIFICATION = os.environ.get(
     "REQUIRE_EMAIL_VERIFICATION", "false"
 ).strip().lower() in {"1", "true", "yes", "on"}

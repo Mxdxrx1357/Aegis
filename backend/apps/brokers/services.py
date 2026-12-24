@@ -230,6 +230,13 @@ def place_broker_order(
         raise ValidationError({"connection": "This connection is disabled."})
     if (
         connection.mode == BrokerConnection.MODE_LIVE
+        and connection.workspace.live_trading_paused
+    ):
+        raise ValidationError(
+            {"connection": "Live trading is paused for this workspace."}
+        )
+    if (
+        connection.mode == BrokerConnection.MODE_LIVE
         and not settings.ALLOW_LIVE_TRADING
     ):
         raise ValidationError({"connection": "Live trading is disabled on this server."})
@@ -331,6 +338,113 @@ def place_broker_order(
         },
     )
     return order
+
+
+def live_kill_switch_status(workspace) -> dict:
+    """Return the workspace live pause state and count of open broker orders."""
+    open_orders = BrokerOrder.objects.filter(
+        connection__workspace=workspace,
+        status__in=[BrokerOrder.STATUS_PENDING, BrokerOrder.STATUS_SUBMITTED],
+    )
+    paused_by = workspace.live_trading_paused_by if workspace.live_trading_paused_by_id else None
+    return {
+        "paused": workspace.live_trading_paused,
+        "paused_at": (
+            workspace.live_trading_paused_at.isoformat()
+            if workspace.live_trading_paused_at
+            else None
+        ),
+        "paused_by_email": paused_by.email if paused_by else None,
+        "reason": workspace.live_trading_pause_reason,
+        "open_order_count": open_orders.count(),
+    }
+
+
+def pause_live_trading(*, workspace, actor=None, reason: str = "") -> dict:
+    """Pause live broker trading for a workspace and cancel all open orders."""
+    from django.core.exceptions import ValidationError as DjangoValidationError
+
+    changed = not workspace.live_trading_paused
+    if changed:
+        workspace.live_trading_paused = True
+        workspace.live_trading_paused_at = timezone.now()
+        workspace.live_trading_paused_by = actor
+        workspace.live_trading_pause_reason = (reason or "").strip()[:300]
+        workspace.save(
+            update_fields=[
+                "live_trading_paused",
+                "live_trading_paused_at",
+                "live_trading_paused_by",
+                "live_trading_pause_reason",
+                "updated_at",
+            ]
+        )
+        record_audit_event(
+            workspace=workspace,
+            action="broker.kill_switch_paused",
+            actor=actor,
+            target_type="workspace",
+            target_id=str(workspace.id),
+            metadata={"reason": workspace.live_trading_pause_reason},
+        )
+    open_orders = list(
+        BrokerOrder.objects.filter(
+            connection__workspace=workspace,
+            status__in=[BrokerOrder.STATUS_PENDING, BrokerOrder.STATUS_SUBMITTED],
+        )
+        .select_related("connection")
+        .order_by("created_at", "id")
+    )
+    canceled = []
+    failed = []
+    for order in open_orders:
+        try:
+            cancel_broker_order(order, actor=actor)
+        except DjangoValidationError as exc:
+            failed.append(
+                {
+                    "order_id": str(order.id),
+                    "connection_id": str(order.connection_id),
+                    "error": "; ".join(getattr(exc, "messages", [str(exc)])),
+                }
+            )
+        else:
+            canceled.append(str(order.id))
+    payload = live_kill_switch_status(workspace)
+    payload.update(
+        {
+            "canceled_order_ids": canceled,
+            "failed_cancellations": failed,
+        }
+    )
+    return payload
+
+
+def resume_live_trading(*, workspace, actor=None) -> dict:
+    """Clear the workspace live pause state."""
+    if workspace.live_trading_paused:
+        workspace.live_trading_paused = False
+        workspace.live_trading_paused_at = None
+        workspace.live_trading_paused_by = None
+        workspace.live_trading_pause_reason = ""
+        workspace.save(
+            update_fields=[
+                "live_trading_paused",
+                "live_trading_paused_at",
+                "live_trading_paused_by",
+                "live_trading_pause_reason",
+                "updated_at",
+            ]
+        )
+        record_audit_event(
+            workspace=workspace,
+            action="broker.kill_switch_resumed",
+            actor=actor,
+            target_type="workspace",
+            target_id=str(workspace.id),
+            metadata={},
+        )
+    return live_kill_switch_status(workspace)
 
 
 def cancel_broker_order(order: BrokerOrder, actor=None) -> BrokerOrder:
@@ -794,6 +908,10 @@ def _require_live_approval(connection: BrokerConnection) -> None:
 def request_live_approval(connection: BrokerConnection, actor=None) -> BrokerConnection:
     if not settings.ALLOW_LIVE_TRADING:
         raise ValidationError({"detail": "Live trading is disabled on this server."})
+    if connection.workspace.live_trading_paused:
+        raise ValidationError(
+            {"detail": "Live trading is paused for this workspace."}
+        )
     if connection.mode != BrokerConnection.MODE_LIVE:
         raise ValidationError({"detail": "Only a live connection needs approval."})
     now = timezone.now()
@@ -828,6 +946,10 @@ def approve_live_approval(
 ) -> BrokerConnection:
     if not settings.ALLOW_LIVE_TRADING:
         raise ValidationError({"detail": "Live trading is disabled on this server."})
+    if connection.workspace.live_trading_paused:
+        raise ValidationError(
+            {"detail": "Live trading is paused for this workspace."}
+        )
     if connection.mode != BrokerConnection.MODE_LIVE:
         raise ValidationError({"detail": "Only a live connection needs approval."})
     if connection.live_approval_status != BrokerConnection.LIVE_APPROVAL_PENDING:

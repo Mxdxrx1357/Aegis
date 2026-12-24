@@ -26,8 +26,11 @@ from .serializers import (
 )
 from .services import (
     approve_live_approval,
+    live_kill_switch_status,
+    pause_live_trading,
     reject_live_approval,
     request_live_approval,
+    resume_live_trading,
 )
 from .stream import broker_stream_events
 
@@ -45,6 +48,39 @@ def _get_connection_or_404(workspace_id, connection_id) -> BrokerConnection:
     if connection is None:
         raise NotFound("Broker connection not found.")
     return connection
+
+
+class WorkspaceBrokerKillSwitchView(APIView):
+    """Read, pause or resume the workspace live broker kill switch.
+
+    Pausing live trading also cancels all open broker orders in the workspace.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        return Response(live_kill_switch_status(membership.workspace))
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        action = str(request.data.get("action") or "pause").strip().lower()
+        if action == "pause":
+            payload = pause_live_trading(
+                workspace=membership.workspace,
+                actor=request.user,
+                reason=str(request.data.get("reason") or ""),
+            )
+        elif action == "resume":
+            payload = resume_live_trading(
+                workspace=membership.workspace, actor=request.user
+            )
+        else:
+            raise DRFValidationError(
+                {"action": "Action must be pause or resume."}
+            )
+        return Response(payload)
 
 
 class BrokerLiveApprovalView(APIView):

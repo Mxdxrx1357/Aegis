@@ -384,6 +384,45 @@ def build_sso_authorize_url(*, workspace, redirect_uri: str, provider: str | Non
     }
 
 
+def discover_workspace_sso(*, email: str | None = None, domain: str | None = None) -> dict:
+    """Find active workspace SSO providers for an email domain."""
+    from apps.workspaces.models import WorkspaceSSOSettings
+
+    raw_email = (email or "").strip().lower()
+    if raw_email:
+        if "@" not in raw_email:
+            raise ValidationError(
+                {"email": "Enter an email address with a domain."}
+            )
+        domain_value = raw_email.rsplit("@", 1)[-1].strip(".")
+    else:
+        domain_value = (domain or "").strip().lower()
+        if domain_value.startswith("@"):
+            domain_value = domain_value[1:]
+        domain_value = domain_value.strip(".")
+    if not domain_value or "." not in domain_value:
+        raise ValidationError({"email": "Enter a valid email address or domain."})
+    rows = (
+        WorkspaceSSOSettings.objects.select_related("workspace")
+        .filter(domain__iexact=domain_value, workspace__is_active=True)
+        .exclude(provider=WorkspaceSSOSettings.Provider.NONE)
+        .order_by("workspace__name")
+    )
+    matches = []
+    for row in rows:
+        matches.append(
+            {
+                "workspace_id": str(row.workspace_id),
+                "workspace_name": row.workspace.name,
+                "workspace_slug": row.workspace.slug,
+                "provider": row.provider,
+                # Google client IDs are public OAuth identifiers.
+                "client_id": row.client_id if row.provider == "google" else "",
+            }
+        )
+    return {"domain": domain_value, "matches": matches}
+
+
 def register_user(*, email: str, password: str, full_name: str = "") -> User:
     """Create a new active user account.
 

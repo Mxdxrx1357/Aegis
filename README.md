@@ -175,6 +175,17 @@ process. Aegis separates them:
 - Broker order idempotency with an optional `client_order_id`, plus
   deterministic order keys for automatic broker strategy links. Retries return
   the original order instead of sending a second live order.
+- Workspace live broker kill switch at
+  `GET/POST /api/v1/workspaces/{workspace_id}/brokers/kill-switch/`. Pausing
+  blocks new live broker orders and cancels all open broker orders in the
+  workspace. Paper connections keep working. Failed cancellations are listed
+  so operators can retry or cancel the order directly.
+- SSO domain discovery at `GET /api/v1/auth/sso/discover/?email=...` returns
+  the active workspace providers for the email domain. The sign-in page has a
+  **Find single sign-on for my email** button that selects the right workspace.
+- API token expiry reminders. A scheduled task emails workspace owners once
+  when a token expires within `AEGIS_API_TOKEN_EXPIRY_REMINDER_DAYS` (default
+  7 days). Changing the expiry resets the reminder.
 - Scheduled connection monitoring and reconciliation reports, workspace alerts
   and incidents with acknowledge and resolve actions.
 - Legal and compliance checklist in
@@ -190,8 +201,8 @@ process. Aegis separates them:
     limits and exposures, and per-link performance with backtest comparison
   - `/brokers` — connect broker accounts, verify them, stream live equity,
     positions and orders, run pre-trade order checks, manage symbol maps and
-    live approval, run reconciliation, handle incidents and link strategy
-    versions for automatic broker execution
+    live approval, use the live kill switch, run reconciliation, handle
+    incidents and link strategy versions for automatic broker execution
   - `/operations` — account security (2FA setup and disable), alert settings,
     test send, alert deliveries, runner health, market data quality, service
     health, alert actions, market data incident triage, single sign-on
@@ -364,6 +375,14 @@ failure.
 The desktop build bundles the Django backend and the exported frontend into
 one Windows executable. It does not need a separate server, Python or Node.js.
 
+Run these steps from the repository root in Git Bash on Windows. Install the
+build tools first:
+
+```bash
+python -m pip install -r requirements.txt pyinstaller
+cd frontend && bun install --frozen-lockfile && cd ..
+```
+
 Build the packaged backend, then the Electron app:
 
 ```bash
@@ -377,9 +396,9 @@ pyinstaller --noconfirm --clean --onefile --name aegis-backend \
   --add-data "../infrastructure/docker/sandbox/harness.py;." \
   --add-data "apps;apps" --paths . desktop_entry.py
 
-# 2. Build the Windows executable
+# 2. Build the Windows installer
 cd ../desktop
-npm install
+npm ci
 npm run build
 ```
 
@@ -482,6 +501,7 @@ development only.
 | `AEGIS_BROKER_ENCRYPTION_KEY` | Django secret key | Key for encrypting broker credentials at rest. Set it in production. |
 | `AEGIS_BROKER_ENCRYPTION_KEYS` | unset | Comma-separated rotation keys. The first key encrypts new data; old keys decrypt old data until rotation. |
 | `AEGIS_SECRET_ENCRYPTION_KEYS` | unset | Rotation keys for workspace secrets such as SSO client secrets. Falls back to broker keys or `DJANGO_SECRET_KEY`. |
+| `AEGIS_API_TOKEN_EXPIRY_REMINDER_DAYS` | `7` | Days before expiry when owners get one reminder email. Set `0` to disable. |
 | `AEGIS_BROKER_REQUIRE_LIVE_APPROVAL` | `true` | Live mode needs approval by a second workspace member. |
 | `AEGIS_BROKER_ENFORCE_TRADING_HOURS` | `true` | Block orders when the instrument market session is closed. |
 | `AEGIS_BROKER_HTTP_TIMEOUT_SECONDS` | `10` | Broker HTTP request timeout in seconds. |
@@ -636,10 +656,12 @@ rate limited per IP. Candle reads are rate limited per user.
 | PATCH | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/` | Set or clear the token expiry (`expires_at`) |
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/` | Revoke an API token |
 | GET/PATCH | `/api/v1/workspaces/{workspace_id}/sso/` | Read or update single sign-on settings (provider, domain, client ID, Microsoft tenant, OIDC issuer, write-only client secret) |
+| GET | `/api/v1/auth/sso/discover/` | Find workspace SSO providers by `email` or `domain` |
 | POST | `/api/v1/auth/sso/microsoft/` | Sign in with a Microsoft ID token or authorization code |
 | POST | `/api/v1/auth/sso/oidc/` | Sign in with a generic OpenID Connect ID token or authorization code |
 | GET | `/api/v1/auth/sso/authorize/` | Build the provider authorization URL and signed state for redirect SSO |
 | POST | `/api/v1/auth/sso/callback/` | Complete an authorization code SSO login |
+| GET/POST | `/api/v1/workspaces/{workspace_id}/brokers/kill-switch/` | Read the workspace live kill switch or pause/resume it (`action`, optional `reason`). Pausing cancels all open broker orders |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/` | List broker connections |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/` | Add a simulated, Alpaca, Binance, Interactive Brokers or MT5 bridge connection |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/` | One broker connection (no credentials) |

@@ -1,3 +1,17 @@
+export type BrokerKillSwitchStatus = {
+  paused: boolean;
+  paused_at: string | null;
+  paused_by_email: string | null;
+  reason: string;
+  open_order_count: number;
+  canceled_order_ids?: string[];
+  failed_cancellations?: {
+    order_id: string;
+    connection_id: string;
+    error: string;
+  }[];
+};
+
 export type BrokerConnection = {
   id: string;
   workspace_id: string;

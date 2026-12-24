@@ -227,6 +227,11 @@ workspace. New tokens default to the `read` scope; pass `scopes` with
 403 without it, and paths outside the token workspace return 404. Revoke a
 token with `POST .../api-tokens/{token_id}/revoke/`.
 
+A scheduled task emails active workspace owners once when a token is within
+`AEGIS_API_TOKEN_EXPIRY_REMINDER_DAYS` days of expiry (default 7, set 0 to
+disable). Changing a token expiry clears the reminder flag so the next task
+run sends a new reminder when the new expiry is near.
+
 ### Broker connections
 
 Use `/brokers` or `POST /api/v1/workspaces/{workspace_id}/brokers/` to add a
@@ -242,6 +247,14 @@ and are never returned. Rotate keys by putting the new key first in
 `AEGIS_BROKER_ENCRYPTION_KEYS` and running
 `python manage.py rotate_broker_credentials`. Withdrawal or transfer
 permissions on credentials are rejected.
+
+Operators can pause live trading for a workspace at
+`GET/POST /api/v1/workspaces/{workspace_id}/brokers/kill-switch/` or on
+`/brokers`. `POST {"action": "pause", "reason": "..."}` blocks new live
+broker orders and cancels all open broker orders in the workspace. The
+response lists `canceled_order_ids` and `failed_cancellations`; retry pause or
+cancel failed orders directly. `POST {"action": "resume"}` clears the pause.
+Paper connections keep working while live trading is paused.
 
 Live mode is refused unless `AEGIS_ALLOW_LIVE_TRADING=true`. A live connection
 starts as pending and needs approval by a second workspace owner or admin
@@ -339,6 +352,11 @@ authorization code. For redirect sign-in, the frontend calls
 `GET /api/v1/auth/sso/authorize/`, the provider redirects to `/sso/callback`,
 and the page posts the code and signed state to `/api/v1/auth/sso/callback/`.
 The provider must allow the redirect URI `<frontend origin>/sso/callback`.
+Users can enter their email on the sign-in page and select **Find single
+sign-on for my email**. The page calls
+`GET /api/v1/auth/sso/discover/?email=user@example.com` and shows the matching
+active workspace providers. The public endpoint accepts `email` or `domain`
+and never returns client secrets.
 
 ### Account security
 

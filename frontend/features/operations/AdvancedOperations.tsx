@@ -507,7 +507,7 @@ export default function AdvancedOperations({
 
       <section className="card">
         <h2>API tokens</h2>
-        <p className="muted">Bearer tokens work in one workspace. Read tokens can only read. Write tokens can also change data.</p>
+        <p className="muted">Bearer tokens work in one workspace. Read tokens can only read. Write tokens can also change data. Workspace owners get one email 7 days before a token expires.</p>
         <form onSubmit={handleCreateToken}>
           <div className="field">
             <label htmlFor="api-token-name">Token name</label>
@@ -572,6 +572,9 @@ export default function AdvancedOperations({
                       {token.expires_at
                         ? new Date(token.expires_at).toLocaleString()
                         : "Never"}
+                      {token.expiry_reminder_sent_at ? (
+                        <div className="muted">Reminder sent</div>
+                      ) : null}
                     </td>
                     <td>{token.last_used_at ? new Date(token.last_used_at).toLocaleString() : "Never"}</td>
                     <td>
