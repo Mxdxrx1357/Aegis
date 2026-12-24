@@ -8,11 +8,12 @@ All notable changes to Project Aegis are listed here. The format follows
 ### Added
 
 - Workspace member management and email invitations. Owner and admin members
-  can list members, invite by email with a role, change roles, remove members
-  and revoke pending invitations. Invitations expire after
-  `WORKSPACE_INVITATION_TTL_DAYS` (default 7 days), use hashed tokens, and are
-  accepted on `/accept-invite`. The last workspace owner cannot be removed or
-  demoted. All changes write audit events.
+  can list members, invite by email with a role, change roles, remove members,
+  resend pending invitations and revoke pending invitations. Invitations expire
+  after `WORKSPACE_INVITATION_TTL_DAYS` (default 7 days), use hashed tokens,
+  and are accepted on `/accept-invite`. The browser keeps the invitation token
+  through sign-in or sign-up and returns to the accept page. The last workspace
+  owner cannot be removed or demoted. All changes write audit events.
 - Signed-in password change at `POST /api/v1/auth/password/change/` with a
   **Change password** form on Account security. The current password is
   checked, the password policy applies, and the session stays signed in.

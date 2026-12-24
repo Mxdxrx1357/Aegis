@@ -29,8 +29,13 @@ export default function AcceptInvitePage() {
       return;
     }
     lookupWorkspaceInvitation(value)
-      .then(setDetails)
+      .then((invitation) => {
+        setDetails(invitation);
+        setMessage("");
+        window.sessionStorage.setItem("aegisPendingInviteToken", value);
+      })
       .catch((caught) => {
+        window.sessionStorage.removeItem("aegisPendingInviteToken");
         setError(errorMessage(caught));
         setMessage("");
       });
@@ -44,9 +49,10 @@ export default function AcceptInvitePage() {
     setError(null);
     try {
       const result = await acceptWorkspaceInvitation(token);
+      window.sessionStorage.removeItem("aegisPendingInviteToken");
       setJoined(result.workspace.name);
       setMessage(
-        `You joined ${result.workspace.name} as ${result.membership.role}.`,
+        `You joined ${result.workspace.name} as ${result.membership.role.charAt(0).toUpperCase()}${result.membership.role.slice(1)}.`,
       );
     } catch (caught) {
       setError(errorMessage(caught));
@@ -74,7 +80,10 @@ export default function AcceptInvitePage() {
             <p>
               <strong>{details.workspace_name}</strong> invited{" "}
               <strong>{details.email}</strong> to join as{" "}
-              <strong>{details.role}</strong>.
+              <strong>
+                {details.role.charAt(0).toUpperCase() + details.role.slice(1)}
+              </strong>
+              .
             </p>
             <p className="muted">
               The invitation expires{" "}
@@ -100,7 +109,9 @@ export default function AcceptInvitePage() {
           </p>
         ) : (
           <p>
-            <Link href="/">Back to sign in</Link>
+            <Link href="/">
+              {signedIn === true ? "Back to Aegis" : "Back to sign in"}
+            </Link>
           </p>
         )}
       </section>

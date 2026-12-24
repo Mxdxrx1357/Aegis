@@ -377,10 +377,12 @@ Workspace owners and admins manage members on `/operations` or with the
 An invitation email contains an `/accept-invite?token=...` link that expires
 after `WORKSPACE_INVITATION_TTL_DAYS` days (default 7). Invitation tokens are
 stored as SHA-256 hashes. The invited user signs in or signs up with the
-invited email address, then accepts the invitation. Owners and admins can
-change roles, remove members and revoke pending invitations. The last owner
-cannot be removed or demoted. A second member with an owner or admin role
-can approve live broker mode.
+invited email address, then accepts the invitation. The browser keeps the
+invitation token in session storage through sign-in or sign-up and returns to
+the accept page. Owners and admins can change roles, remove members, resend a
+pending invitation as a new token, and revoke pending invitations. The last
+owner cannot be removed or demoted. A second member with an owner or admin
+role can approve live broker mode.
 
 Alert delivery is configured per workspace on `/operations` or the
 `/api/v1/workspaces/{workspace_id}/notifications/` endpoint. Email goes to

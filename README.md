@@ -184,9 +184,11 @@ process. Aegis separates them:
   the active workspace providers for the email domain. The sign-in page has a
   **Find single sign-on for my email** button that selects the right workspace.
 - Workspace member management. Owners and admins can invite members by email
-  from `/operations`, change roles and remove members. Invited users accept
-  at `/accept-invite?token=...` after signing in with the invited email.
-  The API refuses to remove or demote the last workspace owner.
+  from `/operations`, change roles and remove members. Pending invitations
+  can be resent or revoked. Invited users accept at `/accept-invite?token=...`
+  after signing in with the invited email. The browser keeps the invitation
+  token through sign-in or sign-up and returns to the accept page. The API
+  refuses to remove or demote the last workspace owner.
 - Password change for signed-in users at
   `POST /api/v1/auth/password/change/` and **Change password** on the Account
   security panel. The current password is required and the session stays

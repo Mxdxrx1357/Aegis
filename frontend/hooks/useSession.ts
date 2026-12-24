@@ -28,6 +28,14 @@ export type Session = {
   handleLogout: () => Promise<void>;
 };
 
+function continueToPendingInvite() {
+  if (typeof window === "undefined") return;
+  const token = window.sessionStorage.getItem("aegisPendingInviteToken");
+  if (!token) return;
+  window.sessionStorage.removeItem("aegisPendingInviteToken");
+  window.location.assign(`/accept-invite?token=${encodeURIComponent(token)}`);
+}
+
 export function useSession(): Session {
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
@@ -69,6 +77,7 @@ export function useSession(): Session {
       }
       setUser(result);
       setPassword("");
+      continueToPendingInvite();
     } catch (error) {
       setAuthError(errorMessage(error));
     } finally {
@@ -87,6 +96,7 @@ export function useSession(): Session {
       setPassword("");
       setTwoFactorChallenge(null);
       setTwoFactorCode("");
+      continueToPendingInvite();
     } catch (error) {
       setAuthError(errorMessage(error));
     } finally {
@@ -100,6 +110,7 @@ export function useSession(): Session {
     try {
       const me = await loginGoogle(idToken, workspaceSlug);
       setUser(me);
+      continueToPendingInvite();
     } catch (error) {
       setAuthError(errorMessage(error));
     } finally {
@@ -115,6 +126,7 @@ export function useSession(): Session {
       const me = await signup(email, password, fullName);
       setUser(me);
       setPassword("");
+      continueToPendingInvite();
     } catch (error) {
       setAuthError(errorMessage(error));
     } finally {

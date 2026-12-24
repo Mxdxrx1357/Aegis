@@ -221,6 +221,25 @@ export default function AdvancedOperations({
     }
   }
 
+  async function handleResendInvitation(invitation: WorkspaceInvitation) {
+    setBusy(`resend-${invitation.id}`);
+    setError(null);
+    setMessage(null);
+    try {
+      await createWorkspaceInvitation(
+        workspaceId,
+        invitation.email,
+        invitation.role,
+      );
+      await refreshMembers();
+      setMessage("Invitation sent again.");
+    } catch (resendError) {
+      setError(errorMessage(resendError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function handleRevokeInvitation(invitationId: string) {
     setBusy(`invite-${invitationId}`);
     setError(null);
@@ -555,6 +574,7 @@ export default function AdvancedOperations({
                       aria-label={`Role for ${member.email}`}
                       value={member.role}
                       disabled={!canManageMembers || busy === `member-${member.id}`}
+                      style={{ minWidth: "7rem" }}
                       onChange={(event) =>
                         handleMemberRole(member.id, event.target.value)
                       }
@@ -602,18 +622,38 @@ export default function AdvancedOperations({
                   {invitations.map((invitation) => (
                     <tr key={invitation.id}>
                       <td>{invitation.email}</td>
-                      <td>{invitation.role}</td>
+                      <td style={{ textTransform: "capitalize" }}>
+                        {invitation.role}
+                      </td>
                       <td>{new Date(invitation.expires_at).toLocaleString()}</td>
                       <td>
                         {canManageMembers ? (
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={busy === `invite-${invitation.id}`}
-                            onClick={() => handleRevokeInvitation(invitation.id)}
-                          >
-                            Revoke
-                          </button>
+                          <div style={{ display: "flex", gap: "0.5rem" }}>
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled={
+                                busy === `resend-${invitation.id}` ||
+                                busy === `invite-${invitation.id}`
+                              }
+                              onClick={() => handleResendInvitation(invitation)}
+                            >
+                              {busy === `resend-${invitation.id}`
+                                ? "Sending…"
+                                : "Resend"}
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled={
+                                busy === `resend-${invitation.id}` ||
+                                busy === `invite-${invitation.id}`
+                              }
+                              onClick={() => handleRevokeInvitation(invitation.id)}
+                            >
+                              Revoke
+                            </button>
+                          </div>
                         ) : (
                           "—"
                         )}
