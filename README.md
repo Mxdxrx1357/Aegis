@@ -592,6 +592,24 @@ python manage.py test tests.test_market_quality tests.test_paper_safety_pauses
 python manage.py test tests.test_eleven_features
 ```
 
+Live external provider checks contact the real Microsoft and Google OpenID
+Connect discovery and JWKS endpoints, the real Binance public API, and the
+real Alpaca and Binance authentication endpoints. The test never places an
+order. Run it from `backend/`:
+
+```bash
+AEGIS_TEST_LIVE_PROVIDERS=1 python manage.py test tests.test_live_external_integrations
+```
+
+To verify real broker accounts, set any of these before the command:
+
+- `AEGIS_TEST_ALPACA_API_KEY`, `AEGIS_TEST_ALPACA_API_SECRET`, optional
+  `AEGIS_TEST_ALPACA_MODE` (default `paper`)
+- `AEGIS_TEST_BINANCE_API_KEY`, `AEGIS_TEST_BINANCE_API_SECRET`
+- `AEGIS_TEST_IBKR_BASE_URL`, `AEGIS_TEST_IBKR_ACCOUNT_ID`, optional
+  `AEGIS_TEST_IBKR_TOKEN`
+- `AEGIS_TEST_MT5_BASE_URL`, optional `AEGIS_TEST_MT5_TOKEN`
+
 The scheduled **Production verification** workflow runs every day at 03:17 UTC
 and on manual dispatch. It runs the live Binance stream test and starts the
 production Compose stack to verify one worker-to-sandbox paper order through

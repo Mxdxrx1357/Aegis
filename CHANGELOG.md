@@ -7,6 +7,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Opt-in live external integration tests in
+  `tests/test_live_external_integrations.py`
+  (`AEGIS_TEST_LIVE_PROVIDERS=1`). They check real Microsoft and Google
+  OIDC discovery and JWKS endpoints, real broker public and auth endpoints,
+  and verify real broker credentials when the `AEGIS_TEST_*` credential
+  variables are set.
 - SSO domain discovery: `GET /api/v1/auth/sso/discover/?email=...` (or
   `?domain=...`) returns active workspace SSO providers for the email domain.
   The sign-in page can find the right workspace provider from the email,
