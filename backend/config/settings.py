@@ -297,6 +297,14 @@ SANDBOX_SLOT_TTL_SECONDS = int(os.environ.get("SANDBOX_SLOT_TTL_SECONDS", "120")
 # Dedicated sandbox runner service. When SANDBOX_RUNNER_URL is set, workers
 # and the web app send run requests to this service instead of starting
 # Docker containers directly. The service holds the Docker socket.
+# The desktop app runs strategy code in a child process of the bundled
+# backend instead of Docker. Set SANDBOX_RUNNER_URL to use an external runner.
+SANDBOX_LOCAL_MODE = os.environ.get("AEGIS_SANDBOX_LOCAL", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 SANDBOX_RUNNER_URL = os.environ.get("SANDBOX_RUNNER_URL", "").strip().rstrip("/")
 SANDBOX_RUNNER_TOKEN = os.environ.get("SANDBOX_RUNNER_TOKEN", "")
 SANDBOX_RUNNER_BIND = os.environ.get("SANDBOX_RUNNER_BIND", "127.0.0.1")

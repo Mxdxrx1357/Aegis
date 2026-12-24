@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, Menu, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
+const https = require("https");
 const net = require("net");
 const path = require("path");
 
@@ -14,6 +15,10 @@ let logPath = "";
 let baseUrl = "";
 let quitting = false;
 let startupComplete = false;
+let updateCheckRunning = false;
+
+const DEFAULT_UPDATE_URL =
+  "https://api.github.com/repos/Mxdxrx1357/Aegis/releases/latest";
 
 app.setAppUserModelId("com.aegis.desktop");
 
@@ -254,6 +259,127 @@ function openFolder(folder) {
   shell.openPath(folder).catch(() => undefined);
 }
 
+function parseVersion(value) {
+  const match = String(value || "")
+    .trim()
+    .replace(/^v/i, "")
+    .match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
+  if (!match) return null;
+  return {
+    parts: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] || "",
+  };
+}
+
+function isNewerVersion(candidate, current) {
+  const next = parseVersion(candidate);
+  const now = parseVersion(current);
+  if (!next || !now) return false;
+  for (let index = 0; index < 3; index += 1) {
+    if (next.parts[index] !== now.parts[index]) {
+      return next.parts[index] > now.parts[index];
+    }
+  }
+  if (next.prerelease === now.prerelease) return false;
+  if (!next.prerelease) return true;
+  if (!now.prerelease) return false;
+  return next.prerelease > now.prerelease;
+}
+
+function fetchLatestRelease(url) {
+  return new Promise((resolve, reject) => {
+    const request = https.get(
+      url,
+      {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": `Aegis/${app.getVersion()}`,
+        },
+        timeout: 10000,
+      },
+      (response) => {
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => {
+          body += chunk;
+          if (body.length > 200000) request.destroy();
+        });
+        response.on("end", () => {
+          if (response.statusCode === 404) {
+            resolve(null);
+            return;
+          }
+          if (response.statusCode !== 200) {
+            reject(new Error(`Update server returned HTTP ${response.statusCode}.`));
+            return;
+          }
+          try {
+            resolve(JSON.parse(body));
+          } catch {
+            reject(new Error("Update server returned invalid data."));
+          }
+        });
+      },
+    );
+    request.on("timeout", () => request.destroy(new Error("The request timed out.")));
+    request.on("error", reject);
+  });
+}
+
+async function checkForUpdates() {
+  if (updateCheckRunning) return;
+  updateCheckRunning = true;
+  try {
+    const url = process.env.AEGIS_UPDATE_URL || DEFAULT_UPDATE_URL;
+    const release = await fetchLatestRelease(url);
+    const current = app.getVersion();
+    if (!release) {
+      dialog.showMessageBox({
+        type: "info",
+        title: "Check for Updates",
+        message: "No updates are published yet.",
+        detail: `Version ${current} is installed.`,
+      });
+      return;
+    }
+    const version = release.tag_name || release.version || "";
+    const page = release.html_url || release.url || "";
+    if (!version) {
+      throw new Error("The update data has no version.");
+    }
+    if (isNewerVersion(version, current)) {
+      const result = await dialog.showMessageBox({
+        type: "info",
+        title: "Update Available",
+        message: `Aegis ${version} is available.`,
+        detail: `You have version ${current}. Download the new installer from the release page.`,
+        buttons: ["Open download page", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (result.response === 0 && /^https?:\/\//i.test(page)) {
+        shell.openExternal(page).catch(() => undefined);
+      }
+      return;
+    }
+    dialog.showMessageBox({
+      type: "info",
+      title: "Check for Updates",
+      message: "You have the latest version.",
+      detail: `Version ${current} is installed.`,
+    });
+  } catch (error) {
+    dialog.showMessageBox({
+      type: "warning",
+      title: "Check for Updates",
+      message: "Could not check for updates.",
+      detail: `${error.message}\nCheck your internet connection and try again.`,
+    });
+  } finally {
+    updateCheckRunning = false;
+  }
+}
+
 function setupMenu() {
   const template = [
     {
@@ -300,6 +426,11 @@ function setupMenu() {
     {
       label: "Help",
       submenu: [
+        {
+          label: "Check for Updates",
+          click: () => checkForUpdates(),
+        },
+        { type: "separator" },
         {
           label: "About Aegis",
           click: () => {

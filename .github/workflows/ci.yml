@@ -190,6 +190,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --name aegis-backend `
             --collect-all celery --collect-all kombu --collect-all waitress `
             --add-data "../frontend/out;frontend_out" `
+            --add-data "../infrastructure/docker/sandbox/harness.py;." `
             --add-data "apps;apps" --paths . desktop_entry.py
 
       - name: Build Windows installer

@@ -60,6 +60,10 @@ def configured_runner() -> StrategyRunner:
     """
     if settings.SANDBOX_RUNNER_URL:
         return RunnerServiceSandboxRunner()
+    if settings.SANDBOX_LOCAL_MODE:
+        from .local_sandbox import LocalProcessSandboxRunner
+
+        return LocalProcessSandboxRunner()
     from .sandbox import DockerSandboxRunner
 
     return DockerSandboxRunner()
@@ -399,7 +403,12 @@ def runner_health(workspace, *, now=None) -> dict:
     """Return runner mode, reachability and recent run counts for a workspace."""
     now = now or timezone.now()
     service_url = (settings.SANDBOX_RUNNER_URL or "").rstrip("/")
-    mode = "service" if service_url else "direct"
+    if service_url:
+        mode = "service"
+    elif settings.SANDBOX_LOCAL_MODE:
+        mode = "local"
+    else:
+        mode = "direct"
     reachable = None
     if service_url:
         try:

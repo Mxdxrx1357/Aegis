@@ -7,6 +7,13 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Desktop strategy runner: the desktop app runs strategy code for backtests
+  and automatic links in a child process of the bundled backend, with a clean
+  environment, timeout and output limit. No Docker install is needed. Set
+  `SANDBOX_RUNNER_URL` to use an external runner instead.
+- Desktop Help menu item "Check for Updates" reads the latest GitHub release
+  and opens its page when a newer version exists (`AEGIS_UPDATE_URL` can
+  override the feed).
 - Desktop app improvements: an in-process scheduler runs background jobs
   without Redis or Celery, eager task mode handles new candles at once, and
   the Electron shell adds a startup screen, single-instance lock, remembered

@@ -234,7 +234,7 @@ You can run Aegis as a web app (Next.js + Django) or as a Windows desktop app
 
 - Python 3.12+
 - [Bun](https://bun.sh/) or Node.js 20+ for the frontend
-- Docker Desktop (optional, needed for real strategy runs and the sandbox)
+- Docker Desktop (optional, for the web stack strategy sandbox; the desktop app runs strategies without it)
 - Redis (optional, needed for Celery workers and background jobs)
 
 ### 1. Clone and set up the backend
@@ -346,6 +346,7 @@ cd ../backend
 pyinstaller --noconfirm --clean --onefile --name aegis-backend \
   --collect-all celery --collect-all kombu --collect-all waitress \
   --add-data "../frontend/out;frontend_out" \
+  --add-data "../infrastructure/docker/sandbox/harness.py;." \
   --add-data "apps;apps" --paths . desktop_entry.py
 
 # 2. Build the Windows executable
@@ -365,6 +366,20 @@ no Redis or separate worker. The window remembers its size and position, uses
 one instance only, and has a menu for the data folder, logs and zoom. Backend
 logs go to the desktop logs folder. CI builds the same installer in the
 `desktop` job and uploads it as the `aegis-desktop-windows` artifact.
+
+Strategy code on the desktop runs in a child process of the bundled backend
+exe (`LocalProcessSandboxRunner`). Each run gets a clean environment, a
+temporary working folder, a 15 second timeout and an output size limit, so the
+app needs no Docker or extra Python. This gives process isolation, not the full
+kernel isolation of the Docker sandbox. To use an external sandbox runner
+instead, set `SANDBOX_RUNNER_URL` (and its token) before you start the app.
+
+The Help menu has **Check for Updates**. It reads the latest release from
+GitHub (`https://api.github.com/repos/Mxdxrx1357/Aegis/releases/latest`),
+compares the tag with the app version and opens the release page when a newer
+version exists. Publish installers as GitHub Releases so the item finds them.
+Set `AEGIS_UPDATE_URL` to use a different JSON feed with `tag_name` (or
+`version`) and `html_url` (or `url`).
 
 The desktop build uses the local Electron copy in
 `desktop/node_modules/electron/dist`. If that folder is missing, download the

@@ -521,7 +521,9 @@ export default function OperationsPage() {
                         <strong>
                           {runnerHealth.mode === "service"
                             ? "Runner service"
-                            : "Direct Docker runner"}
+                            : runnerHealth.mode === "local"
+                              ? "Desktop runner"
+                              : "Direct Docker runner"}
                         </strong>
                       </div>
                       <div className="metric">

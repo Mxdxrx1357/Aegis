@@ -1,8 +1,11 @@
 """Entry point for the packaged desktop backend."""
 
 import os
+import runpy
 import sys
 from pathlib import Path
+
+SANDBOX_HARNESS_FLAG = "--aegis-sandbox-harness"
 
 
 def configure():
@@ -17,13 +20,37 @@ def configure():
         data_dir = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Aegis"
         data_dir.mkdir(parents=True, exist_ok=True)
         os.environ.setdefault("AEGIS_DB_PATH", str(data_dir / "aegis.sqlite3"))
+        # The desktop app has no Docker. Run strategy code in a child process
+        # unless the user sets SANDBOX_RUNNER_URL to an external runner.
+        os.environ.setdefault("AEGIS_SANDBOX_LOCAL", "true")
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
     os.environ.setdefault("DJANGO_DEBUG", "true")
     os.environ.setdefault("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost")
     os.environ.setdefault("AEGIS_CELERY_TASK_ALWAYS_EAGER", "true")
 
 
+def run_sandbox_harness() -> None:
+    """Run the strategy harness in this child process and exit."""
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    harness = root / "harness.py"
+    if not harness.is_file():
+        harness = (
+            Path(__file__).resolve().parents[1]
+            / "infrastructure"
+            / "docker"
+            / "sandbox"
+            / "harness.py"
+        )
+    if not harness.is_file():
+        print("The strategy harness is not available.", file=sys.stderr)
+        raise SystemExit(1)
+    runpy.run_path(str(harness), run_name="__main__")
+
+
 def main():
+    if SANDBOX_HARNESS_FLAG in sys.argv[1:]:
+        run_sandbox_harness()
+        return
     configure()
     import django
 
