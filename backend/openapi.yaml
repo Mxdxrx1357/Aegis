@@ -249,6 +249,17 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/v1/auth/password/change/:
+    post:
+      operationId: v1_auth_password_change_create
+      description: Change the signed-in user's password and keep the session.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
   /api/v1/auth/signup/:
     post:
       operationId: v1_auth_signup_create
@@ -1520,6 +1531,128 @@ paths:
       responses:
         '200':
           description: No response body
+  /api/v1/workspaces/{workspace_id}/invitations/:
+    get:
+      operationId: v1_workspaces_invitations_retrieve
+      description: List pending invitations or invite a new member by email.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_invitations_create
+      description: List pending invitations or invite a new member by email.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/invitations/{invitation_id}/:
+    delete:
+      operationId: v1_workspaces_invitations_destroy
+      description: Revoke a pending workspace invitation.
+      parameters:
+      - in: path
+        name: invitation_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/members/:
+    get:
+      operationId: v1_workspaces_members_retrieve
+      description: List members of one workspace.
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/members/{membership_id}/:
+    patch:
+      operationId: v1_workspaces_members_partial_update
+      description: Change a member role or remove a member.
+      parameters:
+      - in: path
+        name: membership_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    delete:
+      operationId: v1_workspaces_members_destroy
+      description: Change a member role or remove a member.
+      parameters:
+      - in: path
+        name: membership_id
+        schema:
+          type: integer
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/v1/workspaces/{workspace_id}/notifications/:
     get:
       operationId: v1_workspaces_notifications_retrieve
@@ -2624,6 +2757,28 @@ paths:
       - v1
       security:
       - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/invitations/accept/:
+    post:
+      operationId: v1_workspaces_invitations_accept_create
+      description: Accept an invitation as the signed-in invited user.
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/invitations/lookup/:
+    get:
+      operationId: v1_workspaces_invitations_lookup_retrieve
+      description: Public lookup of an invitation by its email token.
+      tags:
+      - v1
+      security:
+      - {}
       responses:
         '200':
           description: No response body

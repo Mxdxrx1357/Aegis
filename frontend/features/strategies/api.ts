@@ -105,6 +105,19 @@ export function confirmPasswordReset(
   });
 }
 
+export function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<{ detail: string }> {
+  return apiFetch<{ detail: string }>("/auth/password/change/", {
+    method: "POST",
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  });
+}
+
 export function listWorkspaces(): Promise<Workspace[]> {
   return apiFetch<Workspace[]>("/workspaces/");
 }

@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 
 import { errorMessage } from "@/lib/api";
 import {
+  changePassword,
   disableTwoFactor,
   enableTwoFactor,
   setupTwoFactor,
@@ -25,6 +26,9 @@ export default function AccountSecurity({
   const [code, setCode] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [password, setPassword] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -77,6 +81,28 @@ export default function AccountSecurity({
       setMessage("Two-factor login is disabled.");
     } catch (disableError) {
       setError(errorMessage(disableError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setMessage(null);
+    if (newPassword !== confirmPassword) {
+      setError("The new passwords do not match.");
+      return;
+    }
+    setBusy("change-password");
+    try {
+      await changePassword(currentPassword, newPassword);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setMessage("Password changed. Your session stays signed in.");
+    } catch (changeError) {
+      setError(errorMessage(changeError));
     } finally {
       setBusy(null);
     }
@@ -154,6 +180,46 @@ export default function AccountSecurity({
           </form>
         </>
       )}
+
+      <h3>Change password</h3>
+      <form onSubmit={handleChangePassword}>
+        <div className="field">
+          <label htmlFor="change-current-password">Current password</label>
+          <input
+            id="change-current-password"
+            type="password"
+            value={currentPassword}
+            onChange={(event) => setCurrentPassword(event.target.value)}
+            autoComplete="current-password"
+            required
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="change-new-password">New password</label>
+          <input
+            id="change-new-password"
+            type="password"
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.target.value)}
+            autoComplete="new-password"
+            required
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="change-confirm-password">Confirm new password</label>
+          <input
+            id="change-confirm-password"
+            type="password"
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            autoComplete="new-password"
+            required
+          />
+        </div>
+        <button type="submit" disabled={busy === "change-password"}>
+          {busy === "change-password" ? "Changing…" : "Change password"}
+        </button>
+      </form>
 
       {recoveryCodes.length > 0 ? (
         <div>

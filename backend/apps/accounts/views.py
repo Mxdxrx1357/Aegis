@@ -7,11 +7,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from django.conf import settings
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 
 from .serializers import (
     EmailVerifySerializer,
     LoginSerializer,
+    PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
     SignupSerializer,
@@ -22,6 +23,7 @@ from .serializers import (
 )
 from .services import (
     build_sso_authorize_url,
+    change_password,
     confirm_password_reset,
     discover_workspace_sso,
     create_two_factor_challenge,
@@ -361,6 +363,26 @@ class MeView(APIView):
 
     def get(self, request):
         return Response(UserSerializer(request.user).data)
+
+
+class PasswordChangeView(APIView):
+    """Change the signed-in user's password and keep the session."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = PasswordChangeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            user = change_password(
+                user=request.user,
+                current_password=serializer.validated_data["current_password"],
+                new_password=serializer.validated_data["new_password"],
+            )
+        except DjangoValidationError as exc:
+            raise _as_drf_error(exc) from exc
+        update_session_auth_hash(request, user)
+        return Response({"detail": "Password changed."})
 
 
 class PasswordResetRequestView(APIView):

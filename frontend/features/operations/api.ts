@@ -5,6 +5,7 @@ import type {
   AlertStatusFilter,
   AuditEvent,
   ApiToken,
+  InvitationDetails,
   MarketQuality,
   NotificationSettings,
   QualityIncident,
@@ -14,6 +15,8 @@ import type {
   Severity,
   SystemHealth,
   WorkspaceAlert,
+  WorkspaceInvitation,
+  WorkspaceMember,
   WorkspaceUsage,
 } from "./types";
 
@@ -148,6 +151,81 @@ export function muteQualityIncident(
     `/instruments/quality/incidents/${incidentId}/mute/`,
     { method: "POST", body: JSON.stringify({ minutes, note }) },
   );
+}
+
+export function listWorkspaceMembers(
+  workspaceId: string,
+): Promise<WorkspaceMember[]> {
+  return apiFetch<WorkspaceMember[]>(`/workspaces/${workspaceId}/members/`);
+}
+
+export function updateWorkspaceMemberRole(
+  workspaceId: string,
+  membershipId: number,
+  role: string,
+): Promise<WorkspaceMember> {
+  return apiFetch<WorkspaceMember>(
+    `/workspaces/${workspaceId}/members/${membershipId}/`,
+    { method: "PATCH", body: JSON.stringify({ role }) },
+  );
+}
+
+export function removeWorkspaceMember(
+  workspaceId: string,
+  membershipId: number,
+): Promise<void> {
+  return apiFetch<void>(`/workspaces/${workspaceId}/members/${membershipId}/`, {
+    method: "DELETE",
+  });
+}
+
+export function listWorkspaceInvitations(
+  workspaceId: string,
+): Promise<WorkspaceInvitation[]> {
+  return apiFetch<WorkspaceInvitation[]>(
+    `/workspaces/${workspaceId}/invitations/`,
+  );
+}
+
+export function createWorkspaceInvitation(
+  workspaceId: string,
+  email: string,
+  role: string,
+): Promise<WorkspaceInvitation> {
+  return apiFetch<WorkspaceInvitation>(
+    `/workspaces/${workspaceId}/invitations/`,
+    { method: "POST", body: JSON.stringify({ email, role }) },
+  );
+}
+
+export function revokeWorkspaceInvitation(
+  workspaceId: string,
+  invitationId: string,
+): Promise<void> {
+  return apiFetch<void>(
+    `/workspaces/${workspaceId}/invitations/${invitationId}/`,
+    { method: "DELETE" },
+  );
+}
+
+export function lookupWorkspaceInvitation(
+  token: string,
+): Promise<InvitationDetails> {
+  const params = new URLSearchParams({ token });
+  return apiFetch<InvitationDetails>(
+    `/workspaces/invitations/lookup/?${params.toString()}`,
+  );
+}
+
+export function acceptWorkspaceInvitation(token: string): Promise<{
+  workspace: { id: string; name: string; slug: string };
+  membership: WorkspaceMember;
+  joined: boolean;
+}> {
+  return apiFetch("/workspaces/invitations/accept/", {
+    method: "POST",
+    body: JSON.stringify({ token }),
+  });
 }
 
 export function listApiTokens(workspaceId: string): Promise<ApiToken[]> {

@@ -5,8 +5,10 @@ from .models import (
     AlertDelivery,
     ApiToken,
     AuditLog,
+    Membership,
     ServiceHeartbeat,
     Workspace,
+    WorkspaceInvitation,
     WorkspaceNotificationSettings,
 )
 
@@ -28,6 +30,67 @@ class WorkspaceSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+
+class WorkspaceMemberSerializer(serializers.ModelSerializer):
+    user_id = serializers.UUIDField(read_only=True)
+    email = serializers.EmailField(source="user.email", read_only=True)
+    full_name = serializers.CharField(source="user.full_name", read_only=True)
+
+    class Meta:
+        model = Membership
+        fields = ["id", "user_id", "email", "full_name", "role", "created_at"]
+        read_only_fields = fields
+
+
+class WorkspaceMemberRoleSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(choices=Membership.Role.choices)
+
+
+class WorkspaceInvitationSerializer(serializers.ModelSerializer):
+    workspace_id = serializers.UUIDField(read_only=True)
+    invited_by_email = serializers.EmailField(
+        source="invited_by.email", read_only=True, allow_null=True
+    )
+    status = serializers.SerializerMethodField()
+
+    def get_status(self, obj) -> str:
+        from django.utils import timezone
+
+        if obj.accepted_at is not None:
+            return "accepted"
+        if obj.expires_at <= timezone.now():
+            return "expired"
+        return "pending"
+
+    class Meta:
+        model = WorkspaceInvitation
+        fields = [
+            "id",
+            "workspace_id",
+            "email",
+            "role",
+            "status",
+            "invited_by_email",
+            "expires_at",
+            "accepted_at",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class WorkspaceInvitationCreateSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    role = serializers.ChoiceField(
+        choices=Membership.Role.choices, default=Membership.Role.MEMBER
+    )
+
+    def validate_email(self, value: str) -> str:
+        return value.strip().lower()
+
+
+class WorkspaceInvitationAcceptSerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=200)
 
 
 class AlertSerializer(serializers.ModelSerializer):

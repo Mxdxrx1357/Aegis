@@ -5,8 +5,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import F
 from django.http import HttpResponse
 from rest_framework import status
-from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError as DRFValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -21,6 +21,7 @@ from .models import (
     AuditLog,
     Membership,
     Workspace,
+    WorkspaceInvitation,
     WorkspaceNotificationSettings,
     WorkspaceSSOSettings,
     WorkspaceUsage,
@@ -37,14 +38,25 @@ from .serializers import (
     NotificationSettingsSerializer,
     NotificationSettingsUpdateSerializer,
     WorkspaceCreateSerializer,
+    WorkspaceInvitationAcceptSerializer,
+    WorkspaceInvitationCreateSerializer,
+    WorkspaceInvitationSerializer,
+    WorkspaceMemberRoleSerializer,
+    WorkspaceMemberSerializer,
     WorkspaceSerializer,
 )
 from .services import (
     acknowledge_alert,
     assign_alert,
     create_api_token,
+    accept_workspace_invitation,
     create_workspace,
+    create_workspace_invitation,
+    lookup_workspace_invitation,
     record_audit_event,
+    remove_workspace_member,
+    revoke_workspace_invitation,
+    update_workspace_member_role,
     resolve_alert,
     revoke_api_token,
     service_health,
@@ -92,6 +104,182 @@ class WorkspaceListCreateView(APIView):
 
         workspace.caller_role = Membership.Role.OWNER
         return Response(WorkspaceSerializer(workspace).data, status=status.HTTP_201_CREATED)
+
+
+def _require_workspace_admin(membership) -> None:
+    if membership.role not in {Membership.Role.OWNER, Membership.Role.ADMIN}:
+        raise PermissionDenied("Only a workspace owner or admin can manage members.")
+
+
+class WorkspaceMemberListView(APIView):
+    """List members of one workspace."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        members = Membership.objects.filter(
+            workspace=membership.workspace
+        ).select_related("user").order_by("created_at", "id")
+        return Response(WorkspaceMemberSerializer(members, many=True).data)
+
+
+class WorkspaceMemberDetailView(APIView):
+    """Change a member role or remove a member."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _get_member(self, workspace, membership_id):
+        member = Membership.objects.select_related("user", "workspace").filter(
+            workspace=workspace, pk=membership_id
+        ).first()
+        if member is None:
+            raise NotFound("Workspace member not found.")
+        return member
+
+    def patch(self, request, workspace_id, membership_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        _require_workspace_admin(membership)
+        member = self._get_member(membership.workspace, membership_id)
+        serializer = WorkspaceMemberRoleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        role = serializer.validated_data["role"]
+        if membership.role != Membership.Role.OWNER and (
+            member.role == Membership.Role.OWNER or role == Membership.Role.OWNER
+        ):
+            raise PermissionDenied("Only an owner can manage owner roles.")
+        try:
+            member = update_workspace_member_role(
+                membership=member, role=role, actor=request.user
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(
+                getattr(exc, "message_dict", {"detail": exc.messages})
+            ) from exc
+        return Response(WorkspaceMemberSerializer(member).data)
+
+    def delete(self, request, workspace_id, membership_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        _require_workspace_admin(membership)
+        member = self._get_member(membership.workspace, membership_id)
+        if membership.role != Membership.Role.OWNER and member.role == Membership.Role.OWNER:
+            raise PermissionDenied("Only an owner can remove an owner.")
+        try:
+            remove_workspace_member(membership=member, actor=request.user)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(
+                getattr(exc, "message_dict", {"detail": exc.messages})
+            ) from exc
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WorkspaceInvitationListCreateView(APIView):
+    """List pending invitations or invite a new member by email."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        invitations = WorkspaceInvitation.objects.filter(
+            workspace=membership.workspace, accepted_at__isnull=True
+        ).select_related("invited_by")
+        return Response(WorkspaceInvitationSerializer(invitations, many=True).data)
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        _require_workspace_admin(membership)
+        serializer = WorkspaceInvitationCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if (
+            data["role"] == Membership.Role.OWNER
+            and membership.role != Membership.Role.OWNER
+        ):
+            raise PermissionDenied("Only an owner can invite another owner.")
+        try:
+            invitation = create_workspace_invitation(
+                workspace=membership.workspace,
+                email=data["email"],
+                role=data.get("role", Membership.Role.MEMBER),
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(
+                getattr(exc, "message_dict", {"detail": exc.messages})
+            ) from exc
+        return Response(
+            WorkspaceInvitationSerializer(invitation).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class WorkspaceInvitationRevokeView(APIView):
+    """Revoke a pending workspace invitation."""
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, workspace_id, invitation_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        _require_workspace_admin(membership)
+        invitation = WorkspaceInvitation.objects.filter(
+            workspace=membership.workspace, pk=invitation_id
+        ).first()
+        if invitation is None:
+            raise NotFound("Workspace invitation not found.")
+        try:
+            revoke_workspace_invitation(invitation=invitation, actor=request.user)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(
+                getattr(exc, "message_dict", {"detail": exc.messages})
+            ) from exc
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WorkspaceInvitationLookupView(APIView):
+    """Public lookup of an invitation by its email token."""
+
+    authentication_classes: list = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        token = request.query_params.get("token") or ""
+        try:
+            payload = lookup_workspace_invitation(token=token)
+        except DjangoValidationError as exc:
+            raise DRFValidationError(
+                getattr(exc, "message_dict", {"detail": exc.messages})
+            ) from exc
+        return Response(payload)
+
+
+class WorkspaceInvitationAcceptView(APIView):
+    """Accept an invitation as the signed-in invited user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = WorkspaceInvitationAcceptSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            workspace, membership, created = accept_workspace_invitation(
+                token=serializer.validated_data["token"],
+                user=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(
+                getattr(exc, "message_dict", {"detail": exc.messages})
+            ) from exc
+        return Response(
+            {
+                "workspace": {
+                    "id": str(workspace.id),
+                    "name": workspace.name,
+                    "slug": workspace.slug,
+                },
+                "membership": WorkspaceMemberSerializer(membership).data,
+                "joined": created,
+            }
+        )
 
 
 class WorkspaceAuditListView(APIView):

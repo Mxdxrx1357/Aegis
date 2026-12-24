@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
+from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -33,6 +34,7 @@ from .models import (
     Membership,
     ServiceHeartbeat,
     Workspace,
+    WorkspaceInvitation,
     WorkspaceNotificationSettings,
     WorkspacePortfolioLimits,
     WorkspaceUsage,
@@ -1193,3 +1195,235 @@ def add_member(*, workspace: Workspace, user: User, role: str = Membership.Role.
             return membership
     except IntegrityError as exc:
         raise ValidationError({"user": "User is already a member of this workspace."}) from exc
+
+
+def _invitation_hash(raw: str) -> str:
+    return hashlib.sha256((raw or "").encode("utf-8")).hexdigest()
+
+
+def update_workspace_member_role(
+    *, membership: Membership, role: str, actor: User
+) -> Membership:
+    """Change a workspace member role while keeping at least one owner."""
+    if role not in Membership.Role.values:
+        raise ValidationError({"role": "Unknown role."})
+    previous_role = membership.role
+    if previous_role == role:
+        return membership
+    if previous_role == Membership.Role.OWNER and role != Membership.Role.OWNER:
+        owner_count = Membership.objects.filter(
+            workspace=membership.workspace, role=Membership.Role.OWNER
+        ).count()
+        if owner_count <= 1:
+            raise ValidationError(
+                {"role": "A workspace must have at least one owner."}
+            )
+    membership.role = role
+    membership.save(update_fields=["role", "updated_at"])
+    record_audit_event(
+        workspace=membership.workspace,
+        action="workspace.member_role_changed",
+        actor=actor,
+        target_type="membership",
+        target_id=str(membership.id),
+        metadata={
+            "user_id": str(membership.user_id),
+            "previous_role": previous_role,
+            "role": role,
+        },
+    )
+    return membership
+
+
+def remove_workspace_member(*, membership: Membership, actor: User) -> None:
+    """Remove a member while keeping at least one owner."""
+    if membership.role == Membership.Role.OWNER:
+        owner_count = Membership.objects.filter(
+            workspace=membership.workspace, role=Membership.Role.OWNER
+        ).count()
+        if owner_count <= 1:
+            raise ValidationError(
+                {"detail": "A workspace must have at least one owner."}
+            )
+    metadata = {
+        "user_id": str(membership.user_id),
+        "email": membership.user.email,
+        "role": membership.role,
+    }
+    workspace = membership.workspace
+    membership_id = membership.id
+    membership.delete()
+    record_audit_event(
+        workspace=workspace,
+        action="workspace.member_removed",
+        actor=actor,
+        target_type="membership",
+        target_id=str(membership_id),
+        metadata=metadata,
+    )
+
+
+def create_workspace_invitation(
+    *, workspace: Workspace, email: str, role: str = Membership.Role.MEMBER, actor: User
+) -> WorkspaceInvitation:
+    """Create an invitation and email its signed acceptance link."""
+    email = (email or "").strip().lower()
+    if not email:
+        raise ValidationError({"email": "Email is required."})
+    try:
+        validate_email(email)
+    except ValidationError as exc:
+        raise ValidationError({"email": "Enter a valid email address."}) from exc
+    if role not in Membership.Role.values:
+        raise ValidationError({
+            "role": "Role must be owner, admin, member or viewer."
+        })
+    if Membership.objects.filter(
+        workspace=workspace, user__email__iexact=email
+    ).exists():
+        raise ValidationError(
+            {"email": "This user is already a member of this workspace."}
+        )
+    ttl_days = max(1, int(getattr(settings, "WORKSPACE_INVITATION_TTL_DAYS", 7)))
+    raw = secrets.token_urlsafe(32)
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            WorkspaceInvitation.objects.filter(
+                workspace=workspace, email=email, accepted_at__isnull=True
+            ).delete()
+            invitation = WorkspaceInvitation.objects.create(
+                workspace=workspace,
+                email=email,
+                role=role,
+                invited_by=actor,
+                token_hash=_invitation_hash(raw),
+                expires_at=now + timedelta(days=ttl_days),
+            )
+            invite_url = f"{settings.FRONTEND_URL}/accept-invite?token={raw}"
+            send_mail(
+                f"Join {workspace.name} on Aegis",
+                "\n".join(
+                    [
+                        f"You are invited to join the workspace {workspace.name} on Aegis.",
+                        f"Role: {role}",
+                        f"Accept the invitation: {invite_url}",
+                        f"The link expires in {ttl_days} days.",
+                        "Sign in or create an account with this email address first.",
+                    ]
+                ),
+                settings.DEFAULT_FROM_EMAIL,
+                [email],
+                fail_silently=False,
+            )
+            record_audit_event(
+                workspace=workspace,
+                action="workspace.member_invited",
+                actor=actor,
+                target_type="workspace_invitation",
+                target_id=str(invitation.id),
+                metadata={"email": email, "role": role},
+            )
+            return invitation
+    except Exception as exc:  # noqa: BLE001 - keep the token out of the response.
+        if isinstance(exc, ValidationError):
+            raise
+        logger.exception("Could not send workspace invitation email")
+        raise ValidationError(
+            {"email": "Could not send the invitation email. Try again later."}
+        ) from exc
+
+
+def _get_valid_invitation(token: str, *, now=None) -> WorkspaceInvitation:
+    now = now or timezone.now()
+    invitation = (
+        WorkspaceInvitation.objects.select_related("workspace", "invited_by")
+        .filter(token_hash=_invitation_hash((token or "").strip()))
+        .first()
+    )
+    if (
+        invitation is None
+        or invitation.accepted_at is not None
+        or invitation.expires_at <= now
+    ):
+        raise ValidationError(
+            {"token": "This invitation is invalid or has expired."}
+        )
+    return invitation
+
+
+def lookup_workspace_invitation(*, token: str) -> dict:
+    """Return public details of a valid invitation."""
+    invitation = _get_valid_invitation(token)
+    return {
+        "workspace_id": str(invitation.workspace_id),
+        "workspace_name": invitation.workspace.name,
+        "workspace_slug": invitation.workspace.slug,
+        "email": invitation.email,
+        "role": invitation.role,
+        "expires_at": invitation.expires_at.isoformat(),
+    }
+
+
+def accept_workspace_invitation(
+    *, token: str, user: User
+) -> tuple[Workspace, Membership, bool]:
+    """Accept an invitation as the invited signed-in user."""
+    invitation = _get_valid_invitation(token)
+    if invitation.email.lower() != (user.email or "").strip().lower():
+        raise ValidationError(
+            {
+                "token": (
+                    "Sign in with the invited email address to accept this invitation."
+                )
+            }
+        )
+    now = timezone.now()
+    with transaction.atomic():
+        locked = WorkspaceInvitation.objects.select_for_update().filter(
+            pk=invitation.pk, accepted_at__isnull=True
+        ).first()
+        if locked is None:
+            raise ValidationError(
+                {"token": "This invitation is invalid or has expired."}
+            )
+        workspace = locked.workspace
+        membership, created = Membership.objects.get_or_create(
+            workspace=workspace,
+            user=user,
+            defaults={"role": locked.role},
+        )
+        locked.accepted_at = now
+        locked.accepted_by = user
+        locked.save(update_fields=["accepted_at", "accepted_by"])
+        if created:
+            record_audit_event(
+                workspace=workspace,
+                action="workspace.member_joined",
+                actor=user,
+                target_type="membership",
+                target_id=str(membership.id),
+                metadata={
+                    "invitation_id": str(locked.id),
+                    "role": membership.role,
+                },
+            )
+        return workspace, membership, created
+
+
+def revoke_workspace_invitation(*, invitation: WorkspaceInvitation, actor: User) -> None:
+    """Delete a pending invitation."""
+    if invitation.accepted_at is not None:
+        raise ValidationError({"detail": "This invitation was already accepted."})
+    workspace = invitation.workspace
+    invitation_id = invitation.id
+    email = invitation.email
+    invitation.delete()
+    record_audit_event(
+        workspace=workspace,
+        action="workspace.member_invitation_revoked",
+        actor=actor,
+        target_type="workspace_invitation",
+        target_id=str(invitation_id),
+        metadata={"email": email},
+    )

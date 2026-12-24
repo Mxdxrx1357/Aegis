@@ -12,6 +12,7 @@ from .views import (
     SSODiscoverView,
     LogoutView,
     MeView,
+    PasswordChangeView,
     PasswordResetConfirmView,
     PasswordResetRequestView,
     SignupView,
@@ -34,6 +35,7 @@ urlpatterns = [
     path("sso/callback/", SSOCallbackView.as_view(), name="sso-callback"),
     path("logout/", LogoutView.as_view(), name="logout"),
     path("me/", MeView.as_view(), name="me"),
+    path("password/change/", PasswordChangeView.as_view(), name="password-change"),
     path("password-reset/", PasswordResetRequestView.as_view(), name="password-reset"),
     path(
         "password-reset/confirm/",

@@ -632,6 +632,19 @@ def request_password_reset(*, email: str) -> bool:
     return True
 
 
+def change_password(*, user: User, current_password: str, new_password: str) -> User:
+    """Change the password of a signed-in user after checking the old one."""
+    if not user.check_password(current_password or ""):
+        raise ValidationError({"current_password": "Current password is not correct."})
+    try:
+        validate_password(new_password, user=user)
+    except ValidationError as exc:
+        raise ValidationError({"new_password": list(exc.messages)}) from exc
+    user.set_password(new_password)
+    user.save(update_fields=["password", "updated_at"])
+    return user
+
+
 def confirm_password_reset(*, uid: str, token: str, new_password: str) -> User:
     """Set a new password when the reset token is valid."""
     try:

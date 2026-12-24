@@ -10,10 +10,15 @@ import {
   assignAlert,
   createApiToken,
   createScheduledReport,
+  createWorkspaceInvitation,
   getSsoSettings,
   getSystemHealth,
   listApiTokens,
   listQualityIncidents,
+  listWorkspaceInvitations,
+  listWorkspaceMembers,
+  removeWorkspaceMember,
+  revokeWorkspaceInvitation,
   listScheduledReports,
   muteQualityIncident,
   resolveQualityIncident,
@@ -22,6 +27,7 @@ import {
   snoozeAlert,
   updateApiTokenExpiry,
   updateSsoSettings,
+  updateWorkspaceMemberRole,
 } from "./api";
 import type {
   ApiToken,
@@ -30,10 +36,13 @@ import type {
   SsoSettings,
   SystemHealth,
   WorkspaceAlert,
+  WorkspaceInvitation,
+  WorkspaceMember,
 } from "./types";
 
 type Props = {
   workspaceId: string;
+  workspaceRole: string;
   userId: string;
   alerts: WorkspaceAlert[];
   onAlertsChanged: () => void | Promise<void>;
@@ -41,12 +50,17 @@ type Props = {
 
 export default function AdvancedOperations({
   workspaceId,
+  workspaceRole,
   userId,
   alerts,
   onAlertsChanged,
 }: Props) {
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [services, setServices] = useState<QualityIncident[]>([]);
+  const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [invitations, setInvitations] = useState<WorkspaceInvitation[]>([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("member");
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [reports, setReports] = useState<ScheduledReport[]>([]);
   const [newToken, setNewToken] = useState<ApiToken | null>(null);
@@ -70,17 +84,29 @@ export default function AdvancedOperations({
   const load = useCallback(async () => {
     if (!workspaceId) return;
     try {
-      const [healthData, incidentData, tokenData, reportData, ssoData] = await Promise.all([
+      const [
+        healthData,
+        incidentData,
+        tokenData,
+        reportData,
+        ssoData,
+        memberData,
+        invitationData,
+      ] = await Promise.all([
         getSystemHealth(workspaceId),
         listQualityIncidents("open"),
         listApiTokens(workspaceId),
         listScheduledReports(workspaceId),
         getSsoSettings(workspaceId),
+        listWorkspaceMembers(workspaceId),
+        listWorkspaceInvitations(workspaceId),
       ]);
       setHealth(healthData);
       setServices(incidentData);
       setTokens(tokenData);
       setReports(reportData);
+      setMembers(memberData);
+      setInvitations(invitationData);
       setSso(ssoData);
       setSsoProvider(ssoData.provider);
       setSsoDomain(ssoData.domain);
@@ -96,6 +122,10 @@ export default function AdvancedOperations({
   useEffect(() => {
     setHealth(null);
     setServices([]);
+    setMembers([]);
+    setInvitations([]);
+    setInviteEmail("");
+    setInviteRole("member");
     setTokens([]);
     setReports([]);
     setSso(null);
@@ -126,6 +156,81 @@ export default function AdvancedOperations({
       await onAlertsChanged();
     } catch (actionError) {
       setError(errorMessage(actionError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const canManageMembers = workspaceRole === "owner" || workspaceRole === "admin";
+
+  async function refreshMembers() {
+    const [memberData, invitationData] = await Promise.all([
+      listWorkspaceMembers(workspaceId),
+      listWorkspaceInvitations(workspaceId),
+    ]);
+    setMembers(memberData);
+    setInvitations(invitationData);
+  }
+
+  async function handleInviteMember(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!inviteEmail.trim()) return;
+    setBusy("invite-member");
+    setError(null);
+    setMessage(null);
+    try {
+      await createWorkspaceInvitation(workspaceId, inviteEmail.trim(), inviteRole);
+      setInviteEmail("");
+      setInviteRole("member");
+      await refreshMembers();
+      setMessage("Invitation sent.");
+    } catch (inviteError) {
+      setError(errorMessage(inviteError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleMemberRole(membershipId: number, role: string) {
+    setBusy(`member-${membershipId}`);
+    setError(null);
+    setMessage(null);
+    try {
+      await updateWorkspaceMemberRole(workspaceId, membershipId, role);
+      await refreshMembers();
+      setMessage("Member role updated.");
+    } catch (roleError) {
+      setError(errorMessage(roleError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRemoveMember(membershipId: number) {
+    setBusy(`member-${membershipId}`);
+    setError(null);
+    setMessage(null);
+    try {
+      await removeWorkspaceMember(workspaceId, membershipId);
+      await refreshMembers();
+      setMessage("Member removed.");
+    } catch (removeError) {
+      setError(errorMessage(removeError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleRevokeInvitation(invitationId: string) {
+    setBusy(`invite-${invitationId}`);
+    setError(null);
+    setMessage(null);
+    try {
+      await revokeWorkspaceInvitation(workspaceId, invitationId);
+      await refreshMembers();
+      setMessage("Invitation revoked.");
+    } catch (revokeError) {
+      setError(errorMessage(revokeError));
     } finally {
       setBusy(null);
     }
@@ -421,6 +526,140 @@ export default function AdvancedOperations({
             </table>
           </div>
         )}
+      </section>
+
+      <section className="card">
+        <h2>Members</h2>
+        <p className="muted">
+          Owners and admins invite members by email. Members can trade and
+          change data. Viewers can only read.
+        </p>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Email</th>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Joined</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((member) => (
+                <tr key={member.id}>
+                  <td>{member.email}</td>
+                  <td>{member.full_name || "—"}</td>
+                  <td>
+                    <select
+                      aria-label={`Role for ${member.email}`}
+                      value={member.role}
+                      disabled={!canManageMembers || busy === `member-${member.id}`}
+                      onChange={(event) =>
+                        handleMemberRole(member.id, event.target.value)
+                      }
+                    >
+                      <option value="owner">Owner</option>
+                      <option value="admin">Admin</option>
+                      <option value="member">Member</option>
+                      <option value="viewer">Viewer</option>
+                    </select>
+                  </td>
+                  <td>{new Date(member.created_at).toLocaleDateString()}</td>
+                  <td>
+                    {canManageMembers && member.user_id !== userId ? (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === `member-${member.id}`}
+                        onClick={() => handleRemoveMember(member.id)}
+                      >
+                        Remove
+                      </button>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {invitations.length > 0 ? (
+          <>
+            <h3>Pending invitations</h3>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Expires</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {invitations.map((invitation) => (
+                    <tr key={invitation.id}>
+                      <td>{invitation.email}</td>
+                      <td>{invitation.role}</td>
+                      <td>{new Date(invitation.expires_at).toLocaleString()}</td>
+                      <td>
+                        {canManageMembers ? (
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={busy === `invite-${invitation.id}`}
+                            onClick={() => handleRevokeInvitation(invitation.id)}
+                          >
+                            Revoke
+                          </button>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : null}
+        {canManageMembers ? (
+          <form onSubmit={handleInviteMember}>
+            <h3>Invite a member</h3>
+            <div className="grid">
+              <div className="field">
+                <label htmlFor="invite-email">Email</label>
+                <input
+                  id="invite-email"
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(event) => setInviteEmail(event.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="invite-role">Role</label>
+                <select
+                  id="invite-role"
+                  value={inviteRole}
+                  onChange={(event) => setInviteRole(event.target.value)}
+                >
+                  <option value="member">Member</option>
+                  <option value="viewer">Viewer</option>
+                  <option value="admin">Admin</option>
+                  {workspaceRole === "owner" ? (
+                    <option value="owner">Owner</option>
+                  ) : null}
+                </select>
+              </div>
+            </div>
+            <button type="submit" disabled={busy === "invite-member"}>
+              {busy === "invite-member" ? "Sending…" : "Send invitation"}
+            </button>
+          </form>
+        ) : null}
       </section>
 
       <section className="card">

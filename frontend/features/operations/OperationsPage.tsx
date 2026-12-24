@@ -815,6 +815,9 @@ export default function OperationsPage() {
 
               <AdvancedOperations
                 workspaceId={workspaceId}
+                workspaceRole={
+                  workspaces.find((item) => item.id === workspaceId)?.role ?? ""
+                }
                 userId={user.id}
                 alerts={alerts}
                 onAlertsChanged={async () => {

@@ -183,6 +183,14 @@ process. Aegis separates them:
 - SSO domain discovery at `GET /api/v1/auth/sso/discover/?email=...` returns
   the active workspace providers for the email domain. The sign-in page has a
   **Find single sign-on for my email** button that selects the right workspace.
+- Workspace member management. Owners and admins can invite members by email
+  from `/operations`, change roles and remove members. Invited users accept
+  at `/accept-invite?token=...` after signing in with the invited email.
+  The API refuses to remove or demote the last workspace owner.
+- Password change for signed-in users at
+  `POST /api/v1/auth/password/change/` and **Change password** on the Account
+  security panel. The current password is required and the session stays
+  signed in.
 - API token expiry reminders. A scheduled task emails workspace owners once
   when a token expires within `AEGIS_API_TOKEN_EXPIRY_REMINDER_DAYS` (default
   7 days). Changing the expiry resets the reminder.
@@ -203,7 +211,8 @@ process. Aegis separates them:
     positions and orders, run pre-trade order checks, manage symbol maps and
     live approval, use the live kill switch, run reconciliation, handle
     incidents and link strategy versions for automatic broker execution
-  - `/operations` — account security (2FA setup and disable), alert settings,
+  - `/operations` — account security (password change, 2FA setup and disable),
+    workspace members and invitations, alert settings,
     test send, alert deliveries, runner health, market data quality, service
     health, alert actions, market data incident triage, single sign-on
     settings, API token expiry controls, scheduled reports, workspace alerts
@@ -490,6 +499,7 @@ development only.
 | `EMAIL_VERIFICATION_TTL_HOURS` | `24` | Verification link lifetime in hours. |
 | `TWO_FACTOR_ISSUER` | `Aegis` | Issuer name in the authenticator URI. |
 | `TWO_FACTOR_CHALLENGE_TTL_SECONDS` | `300` | Lifetime of a 2FA login challenge. |
+| `WORKSPACE_INVITATION_TTL_DAYS` | `7` | Lifetime of a workspace invitation link. |
 | `AUTH_LOGIN_IP_RATE` | `10/min` | Login throttle per IP address. |
 | `AUTH_LOGIN_EMAIL_RATE` | `5/min` | Login throttle per email address. |
 | `AEGIS_API_URL` | `http://127.0.0.1:8000` | Backend address for the Next.js proxy. |
@@ -652,6 +662,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/auth/login/` | Start a session. Returns a 2FA challenge when 2FA is enabled |
 | POST | `/api/v1/auth/logout/` | End the session |
 | GET | `/api/v1/auth/me/` | Current user |
+| POST | `/api/v1/auth/password/change/` | Change the signed-in user password (`current_password`, `new_password`) |
 | POST | `/api/v1/auth/password-reset/` | Email a password reset link |
 | POST | `/api/v1/auth/password-reset/confirm/` | Set a new password from a reset link |
 | POST | `/api/v1/auth/verify-email/` | Verify an email address from the emailed token |
@@ -673,6 +684,12 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/` | Create an API token with `read` and optional `write` scopes and expiry. The raw token shows once |
 | PATCH | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/` | Set or clear the token expiry (`expires_at`) |
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/` | Revoke an API token |
+| GET | `/api/v1/workspaces/{workspace_id}/members/` | List workspace members and roles |
+| PATCH/DELETE | `/api/v1/workspaces/{workspace_id}/members/{membership_id}/` | Change a member role or remove a member (owner or admin) |
+| GET/POST | `/api/v1/workspaces/{workspace_id}/invitations/` | List pending invitations or invite a member by email and role |
+| DELETE | `/api/v1/workspaces/{workspace_id}/invitations/{invitation_id}/` | Revoke a pending invitation |
+| GET | `/api/v1/workspaces/invitations/lookup/?token=...` | Public lookup of an invitation by token |
+| POST | `/api/v1/workspaces/invitations/accept/` | Accept an invitation as the signed-in invited user |
 | GET/PATCH | `/api/v1/workspaces/{workspace_id}/sso/` | Read or update single sign-on settings (provider, domain, client ID, Microsoft tenant, OIDC issuer, write-only client secret) |
 | GET | `/api/v1/auth/sso/discover/` | Find workspace SSO providers by `email` or `domain` |
 | POST | `/api/v1/auth/sso/microsoft/` | Sign in with a Microsoft ID token or authorization code |

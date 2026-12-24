@@ -66,6 +66,36 @@ export type QualityIncident = {
   triage_note?: string;
 };
 
+export type WorkspaceMember = {
+  id: number;
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  created_at: string;
+};
+
+export type WorkspaceInvitation = {
+  id: string;
+  workspace_id: string;
+  email: string;
+  role: string;
+  status: string;
+  invited_by_email?: string | null;
+  expires_at: string;
+  accepted_at: string | null;
+  created_at: string;
+};
+
+export type InvitationDetails = {
+  workspace_id: string;
+  workspace_name: string;
+  workspace_slug: string;
+  email: string;
+  role: string;
+  expires_at: string;
+};
+
 export type ApiToken = {
   id: string;
   name: string;

@@ -64,6 +64,15 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     new_password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=128)
 
 
+class PasswordChangeSerializer(serializers.Serializer):
+    current_password = serializers.CharField(
+        write_only=True, trim_whitespace=False, max_length=128
+    )
+    new_password = serializers.CharField(
+        write_only=True, trim_whitespace=False, max_length=128
+    )
+
+
 class EmailVerifySerializer(serializers.Serializer):
     token = serializers.CharField(max_length=200)
 

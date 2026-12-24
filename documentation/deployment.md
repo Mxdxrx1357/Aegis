@@ -360,13 +360,27 @@ and never returns client secrets.
 
 ### Account security
 
-Signed-in users can open **Account security** on `/operations` to start 2FA
-setup, read the secret and authenticator URI, confirm a 6-digit code, save the
-recovery codes and disable 2FA with their password. Login returns a challenge
-when 2FA is enabled; the user then enters a code or a recovery code. Set
-`REQUIRE_EMAIL_VERIFICATION=true` to require email verification before login.
-Verification links use `FRONTEND_URL` and expire after
-`EMAIL_VERIFICATION_TTL_HOURS` hours.
+Signed-in users can open **Account security** on `/operations` to change their
+password, start 2FA setup, read the secret and authenticator URI, confirm a
+6-digit code, save the recovery codes and disable 2FA with their password.
+Password change uses `POST /api/v1/auth/password/change/` with
+`current_password` and `new_password`; it keeps the current session signed in.
+Login returns a challenge when 2FA is enabled; the user then enters a code or
+a recovery code. Set `REQUIRE_EMAIL_VERIFICATION=true` to require email
+verification before login. Verification links use `FRONTEND_URL` and expire
+after `EMAIL_VERIFICATION_TTL_HOURS` hours.
+
+### Members and invitations
+
+Workspace owners and admins manage members on `/operations` or with the
+`/api/v1/workspaces/{workspace_id}/members/` and `/invitations/` endpoints.
+An invitation email contains an `/accept-invite?token=...` link that expires
+after `WORKSPACE_INVITATION_TTL_DAYS` days (default 7). Invitation tokens are
+stored as SHA-256 hashes. The invited user signs in or signs up with the
+invited email address, then accepts the invitation. Owners and admins can
+change roles, remove members and revoke pending invitations. The last owner
+cannot be removed or demoted. A second member with an owner or admin role
+can approve live broker mode.
 
 Alert delivery is configured per workspace on `/operations` or the
 `/api/v1/workspaces/{workspace_id}/notifications/` endpoint. Email goes to

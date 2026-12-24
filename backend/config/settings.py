@@ -445,6 +445,9 @@ BROKER_LIVE_TERMS_VERSION = "2026-12"
 API_TOKEN_EXPIRY_REMINDER_DAYS = int(
     os.environ.get("AEGIS_API_TOKEN_EXPIRY_REMINDER_DAYS", "7")
 )
+WORKSPACE_INVITATION_TTL_DAYS = int(
+    os.environ.get("WORKSPACE_INVITATION_TTL_DAYS", "7")
+)
 REQUIRE_EMAIL_VERIFICATION = os.environ.get(
     "REQUIRE_EMAIL_VERIFICATION", "false"
 ).strip().lower() in {"1", "true", "yes", "on"}
