@@ -382,6 +382,18 @@ class PaperStrategyLink(models.Model):
         blank=True,
         help_text="Caller parameter overrides for this link.",
     )
+    ROUTE_PAPER = "paper"
+    ROUTE_BROKER = "broker"
+    ROUTE_CHOICES = [(ROUTE_PAPER, "Paper account"), (ROUTE_BROKER, "Broker connection")]
+    route = models.CharField(max_length=10, choices=ROUTE_CHOICES, default=ROUTE_PAPER)
+    broker_connection = models.ForeignKey(
+        "brokers.BrokerConnection",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="routed_paper_links",
+        help_text="Broker connection used when route is broker.",
+    )
     is_active = models.BooleanField(default=True)
     auto_paused = models.BooleanField(default=False)
     auto_pause_reason = models.CharField(max_length=200, blank=True)

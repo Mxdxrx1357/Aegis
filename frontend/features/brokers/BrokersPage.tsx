@@ -17,6 +17,9 @@ import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
 
 import {
+  brokerIncidentAction,
+  brokerLiveApprovalAction,
+  brokerStreamUrl,
   cancelBrokerOrder,
   createBrokerConnection,
   createBrokerStrategyLink,
@@ -24,15 +27,21 @@ import {
   disableBrokerConnection,
   getBrokerSnapshot,
   listBrokerConnections,
+  listBrokerIncidents,
   listBrokerOrders,
+  listBrokerReconciliations,
   listBrokerStrategyLinks,
   placeBrokerOrder,
+  runBrokerReconciliation,
+  updateBrokerConnection,
   updateBrokerStrategyLink,
   verifyBrokerConnection,
 } from "./api";
 import type {
   BrokerConnection,
+  BrokerIncident,
   BrokerOrder,
+  BrokerReconciliationReport,
   BrokerSnapshot,
   BrokerStrategyLink,
 } from "./types";
@@ -51,6 +60,10 @@ export default function BrokersPage() {
   const [snapshot, setSnapshot] = useState<BrokerSnapshot | null>(null);
   const [orders, setOrders] = useState<BrokerOrder[]>([]);
   const [links, setLinks] = useState<BrokerStrategyLink[]>([]);
+  const [reconciliations, setReconciliations] = useState<
+    BrokerReconciliationReport[]
+  >([]);
+  const [incidents, setIncidents] = useState<BrokerIncident[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [strategyId, setStrategyId] = useState("");
   const [versions, setVersions] = useState<StrategyVersion[]>([]);
@@ -65,7 +78,9 @@ export default function BrokersPage() {
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
+  const [ibAccountId, setIbAccountId] = useState("");
   const [startingCash, setStartingCash] = useState("100000");
+  const [symbolMapText, setSymbolMapText] = useState("{}");
 
   const [symbol, setSymbol] = useState("");
   const [side, setSide] = useState("buy");
@@ -80,6 +95,11 @@ export default function BrokersPage() {
 
   const selected =
     connections.find((item) => item.id === connectionId) ?? null;
+  const selectedSymbolMap = JSON.stringify(selected?.symbol_map ?? {});
+
+  useEffect(() => {
+    setSymbolMapText(selectedSymbolMap);
+  }, [selected?.id, selectedSymbolMap]);
 
   useEffect(() => {
     if (!user) {
@@ -209,17 +229,40 @@ export default function BrokersPage() {
     setSnapshot(null);
     setOrders([]);
     setLinks([]);
+    setReconciliations([]);
+    setIncidents([]);
     if (!workspaceId || !connectionId) return;
     let active = true;
     refreshDetail(workspaceId, connectionId).catch((error) => {
       if (active) setActionError(errorMessage(error));
     });
-    const timer = window.setInterval(() => {
-      refreshDetail(workspaceId, connectionId).catch(() => undefined);
-    }, 10000);
+    listBrokerReconciliations(workspaceId, connectionId)
+      .then((list) => {
+        if (active) setReconciliations(list);
+      })
+      .catch(() => undefined);
+    listBrokerIncidents(workspaceId, connectionId)
+      .then((list) => {
+        if (active) setIncidents(list);
+      })
+      .catch(() => undefined);
+    // Live positions and orders arrive over one server-sent event stream.
+    const source = new EventSource(brokerStreamUrl(workspaceId, connectionId));
+    source.addEventListener("snapshot", (event) => {
+      try {
+        const payload = JSON.parse((event as MessageEvent).data) as {
+          snapshot: BrokerSnapshot;
+          orders: BrokerOrder[];
+        };
+        setSnapshot(payload.snapshot);
+        setOrders(payload.orders);
+      } catch {
+        // Ignore a malformed event and wait for the next one.
+      }
+    });
     return () => {
       active = false;
-      window.clearInterval(timer);
+      source.close();
     };
   }, [workspaceId, connectionId, refreshDetail]);
 
@@ -232,9 +275,14 @@ export default function BrokersPage() {
       const credentials: Record<string, string> = {};
       if (provider === "simulated") {
         credentials.starting_cash = startingCash;
-      } else {
+      } else if (provider === "alpaca" || provider === "binance") {
         credentials.api_key = apiKey;
         credentials.api_secret = apiSecret;
+      } else if (provider === "interactive_brokers") {
+        credentials.account_id = ibAccountId;
+        if (apiKey.trim()) credentials.token = apiKey;
+      } else if (provider === "mt5_bridge") {
+        if (apiKey.trim()) credentials.token = apiKey;
       }
       const created = await createBrokerConnection(workspaceId, {
         name: name.trim(),
@@ -248,6 +296,7 @@ export default function BrokersPage() {
       setConnectionId(created.id);
       setApiKey("");
       setApiSecret("");
+      setIbAccountId("");
     } catch (error) {
       setActionError(errorMessage(error));
     } finally {
@@ -318,6 +367,89 @@ export default function BrokersPage() {
     try {
       await cancelBrokerOrder(workspaceId, connectionId, orderId);
       await refreshDetail(workspaceId, connectionId);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSaveSymbolMap() {
+    if (!connectionId) return;
+    setBusy("symbol-map");
+    setActionError(null);
+    setMessage(null);
+    try {
+      const parsed = JSON.parse(symbolMapText || "{}") as Record<string, string>;
+      await updateBrokerConnection(workspaceId, connectionId, {
+        symbol_map: parsed,
+      });
+      await refreshConnections(workspaceId);
+      setMessage("Symbol map saved.");
+    } catch (error) {
+      setActionError(
+        error instanceof SyntaxError
+          ? "Symbol map must be valid JSON."
+          : errorMessage(error),
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleLiveAction(action: "request" | "approve" | "reject") {
+    if (!connectionId) return;
+    setBusy(`live-${action}`);
+    setActionError(null);
+    setMessage(null);
+    try {
+      await brokerLiveApprovalAction(workspaceId, connectionId, action, {
+        ...(action === "approve" ? { accept_risk: true } : {}),
+      });
+      await refreshConnections(workspaceId);
+      setMessage(
+        action === "approve"
+          ? "Live trading approved."
+          : action === "reject"
+            ? "Live trading rejected."
+            : "Live approval requested.",
+      );
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleReconcile() {
+    if (!connectionId) return;
+    setBusy("reconcile");
+    setActionError(null);
+    setMessage(null);
+    try {
+      const report = await runBrokerReconciliation(workspaceId, connectionId);
+      setReconciliations((current) => [report, ...current].slice(0, 20));
+      const nextIncidents = await listBrokerIncidents(workspaceId, connectionId);
+      setIncidents(nextIncidents);
+      setMessage(`Reconciliation finished: ${report.status}.`);
+    } catch (error) {
+      setActionError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleIncidentAction(
+    incidentId: string,
+    action: "acknowledge" | "resolve",
+  ) {
+    setBusy(`incident-${incidentId}`);
+    setActionError(null);
+    try {
+      const updated = await brokerIncidentAction(workspaceId, incidentId, action);
+      setIncidents((current) =>
+        current.map((item) => (item.id === incidentId ? updated : item)),
+      );
     } catch (error) {
       setActionError(errorMessage(error));
     } finally {
@@ -463,6 +595,11 @@ export default function BrokersPage() {
                       >
                         <option value="simulated">Simulated (local)</option>
                         <option value="alpaca">Alpaca</option>
+                        <option value="binance">Binance Spot</option>
+                        <option value="interactive_brokers">
+                          Interactive Brokers
+                        </option>
+                        <option value="mt5_bridge">MT5 bridge</option>
                       </select>
                     </div>
                     <div className="field">
@@ -498,10 +635,12 @@ export default function BrokersPage() {
                           }
                         />
                       </div>
-                    ) : (
+                    ) : provider === "alpaca" || provider === "binance" ? (
                       <>
                         <div className="field">
-                          <label htmlFor="broker-key">Alpaca API key</label>
+                          <label htmlFor="broker-key">
+                            {provider === "binance" ? "Binance" : "Alpaca"} API key
+                          </label>
                           <input
                             id="broker-key"
                             value={apiKey}
@@ -512,7 +651,7 @@ export default function BrokersPage() {
                         </div>
                         <div className="field">
                           <label htmlFor="broker-secret">
-                            Alpaca API secret
+                            API secret (trade-only key, no withdrawals)
                           </label>
                           <input
                             id="broker-secret"
@@ -526,6 +665,46 @@ export default function BrokersPage() {
                           />
                         </div>
                       </>
+                    ) : provider === "interactive_brokers" ? (
+                      <>
+                        <div className="field">
+                          <label htmlFor="broker-account-id">
+                            Interactive Brokers account id
+                          </label>
+                          <input
+                            id="broker-account-id"
+                            value={ibAccountId}
+                            onChange={(event) =>
+                              setIbAccountId(event.target.value)
+                            }
+                            autoComplete="off"
+                            required
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="broker-token">
+                            Gateway token (optional)
+                          </label>
+                          <input
+                            id="broker-token"
+                            type="password"
+                            value={apiKey}
+                            onChange={(event) => setApiKey(event.target.value)}
+                            autoComplete="off"
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <div className="field">
+                        <label htmlFor="broker-token">Bridge token</label>
+                        <input
+                          id="broker-token"
+                          type="password"
+                          value={apiKey}
+                          onChange={(event) => setApiKey(event.target.value)}
+                          autoComplete="off"
+                        />
+                      </div>
                     )}
                   </div>
                   <button type="submit" disabled={busy === "create"}>
@@ -582,6 +761,45 @@ export default function BrokersPage() {
                       <p className="error" role="alert">
                         {selected.last_error}
                       </p>
+                    ) : null}
+                    {selected?.is_active && selected.mode === "live" ? (
+                      <div className="row">
+                        <p className="muted grow">
+                          Live approval: {selected.live_approval_status}
+                          {selected.live_approved_by_email
+                            ? ` (by ${selected.live_approved_by_email})`
+                            : ""}
+                          . A second workspace member must approve live mode.
+                        </p>
+                        {selected.live_approval_status === "pending" ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleLiveAction("approve")}
+                              disabled={busy === "live-approve"}
+                            >
+                              Approve live
+                            </button>{" "}
+                            <button
+                              type="button"
+                              className="secondary"
+                              onClick={() => handleLiveAction("reject")}
+                              disabled={busy === "live-reject"}
+                            >
+                              Reject
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => handleLiveAction("request")}
+                            disabled={busy === "live-request"}
+                          >
+                            Request approval
+                          </button>
+                        )}
+                      </div>
                     ) : null}
                   </>
                 )}
@@ -644,6 +862,34 @@ export default function BrokersPage() {
                     ) : (
                       <p className="muted">Loading account…</p>
                     )}
+                  </section>
+
+                  <section className="card">
+                    <h2>Symbol mapping</h2>
+                    <p className="muted">
+                      Map workspace symbols to broker symbols as a JSON object,
+                      for example AAPL to AAPL.US. Orders use the mapped symbol
+                      at the broker.
+                    </p>
+                    <div className="row">
+                      <div className="field grow">
+                        <label htmlFor="broker-symbol-map">Symbol map</label>
+                        <input
+                          id="broker-symbol-map"
+                          value={symbolMapText}
+                          onChange={(event) =>
+                            setSymbolMapText(event.target.value)
+                          }
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSaveSymbolMap}
+                        disabled={busy === "symbol-map"}
+                      >
+                        {busy === "symbol-map" ? "Saving…" : "Save map"}
+                      </button>
+                    </div>
                   </section>
 
                   <section className="card">
@@ -771,6 +1017,115 @@ export default function BrokersPage() {
                                   ) : (
                                     "—"
                                   )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+
+                  <section className="card">
+                    <h2>Reconciliation and incidents</h2>
+                    <p className="muted">
+                      Reconciliation compares local broker orders with the
+                      broker account and opens an incident when a quantity
+                      differs. The server also runs checks and reconciliation
+                      on a schedule.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleReconcile}
+                      disabled={busy === "reconcile"}
+                    >
+                      {busy === "reconcile"
+                        ? "Running…"
+                        : "Run reconciliation now"}
+                    </button>
+                    <h3>Recent reports</h3>
+                    {reconciliations.length === 0 ? (
+                      <p className="muted">No reconciliation reports yet.</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Time</th>
+                              <th>Status</th>
+                              <th>Mismatches</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {reconciliations.map((report) => (
+                              <tr key={report.id}>
+                                <td>{report.created_at}</td>
+                                <td>
+                                  {report.status}
+                                  {report.error ? ` — ${report.error}` : ""}
+                                </td>
+                                <td>{report.mismatch_count}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                    <h3>Incidents</h3>
+                    {incidents.length === 0 ? (
+                      <p className="muted">No incidents for this connection.</p>
+                    ) : (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr>
+                              <th>Kind</th>
+                              <th>Summary</th>
+                              <th>Status</th>
+                              <th>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {incidents.map((incident) => (
+                              <tr key={incident.id}>
+                                <td>{incident.kind}</td>
+                                <td>{incident.summary}</td>
+                                <td>{incident.status}</td>
+                                <td>
+                                  {incident.status === "open" ? (
+                                    <button
+                                      type="button"
+                                      className="secondary"
+                                      disabled={
+                                        busy === `incident-${incident.id}`
+                                      }
+                                      onClick={() =>
+                                        handleIncidentAction(
+                                          incident.id,
+                                          "acknowledge",
+                                        )
+                                      }
+                                    >
+                                      Acknowledge
+                                    </button>
+                                  ) : null}{" "}
+                                  {incident.status !== "resolved" ? (
+                                    <button
+                                      type="button"
+                                      className="secondary"
+                                      disabled={
+                                        busy === `incident-${incident.id}`
+                                      }
+                                      onClick={() =>
+                                        handleIncidentAction(
+                                          incident.id,
+                                          "resolve",
+                                        )
+                                      }
+                                    >
+                                      Resolve
+                                    </button>
+                                  ) : null}
                                 </td>
                               </tr>
                             ))}

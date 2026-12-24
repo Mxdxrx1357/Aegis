@@ -9,6 +9,13 @@ export type BrokerConnection = {
   last_error: string;
   last_checked_at: string | null;
   is_active: boolean;
+  symbol_map: Record<string, string>;
+  live_approval_status: string;
+  live_requested_by_email?: string | null;
+  live_approval_requested_at?: string | null;
+  live_approved_by_email?: string | null;
+  live_approved_at?: string | null;
+  live_rejection_reason?: string;
   created_by_email?: string | null;
   created_at: string;
   updated_at: string;
@@ -45,6 +52,7 @@ export type BrokerOrder = {
   connection_id: string;
   instrument_id: string | null;
   symbol: string;
+  broker_symbol: string;
   side: string;
   order_type: string;
   quantity: string;
@@ -78,4 +86,41 @@ export type BrokerStrategyLink = {
   last_error: string;
   created_at: string;
   updated_at: string;
+};
+
+export type BrokerReconciliationReport = {
+  id: string;
+  connection_id: string;
+  status: string;
+  mismatch_count: number;
+  summary: {
+    account?: BrokerAccount;
+    positions?: {
+      symbol: string;
+      local_qty: string;
+      broker_qty: string;
+      difference: string;
+    }[];
+    open_orders?: number;
+  };
+  error: string;
+  created_at: string;
+};
+
+export type BrokerIncident = {
+  id: string;
+  connection_id: string;
+  connection_name: string;
+  kind: string;
+  severity: string;
+  status: string;
+  summary: string;
+  detail: string;
+  metadata: Record<string, unknown>;
+  opened_at: string;
+  last_seen_at: string;
+  acknowledged_by_email?: string | null;
+  acknowledged_at?: string | null;
+  resolved_by_email?: string | null;
+  resolved_at?: string | null;
 };

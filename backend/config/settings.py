@@ -195,6 +195,14 @@ CELERY_TASK_ALWAYS_EAGER = os.environ.get(
 CELERY_TASK_EAGER_PROPAGATES = False
 CELERY_TIMEZONE = "UTC"
 CELERY_BEAT_SCHEDULE = {
+    "monitor-broker-connections": {
+        "task": "apps.brokers.tasks.monitor_broker_connections_task",
+        "schedule": 5 * 60.0,
+    },
+    "reconcile-broker-connections": {
+        "task": "apps.brokers.tasks.reconcile_broker_connections_task",
+        "schedule": 15 * 60.0,
+    },
     "sync-binance-candles": {
         "task": "apps.markets.tasks.sync_binance_candles",
         "schedule": 15 * 60.0,
@@ -396,9 +404,35 @@ ALLOW_LIVE_TRADING = os.environ.get("AEGIS_ALLOW_LIVE_TRADING", "false").strip()
     "on",
 }
 BROKER_ENCRYPTION_KEY = os.environ.get("AEGIS_BROKER_ENCRYPTION_KEY", "")
+# Comma-separated rotation keys. The first key encrypts new credentials; the
+# other keys only decrypt old data until it is rotated.
+BROKER_ENCRYPTION_KEYS = os.environ.get("AEGIS_BROKER_ENCRYPTION_KEYS", "")
 BROKER_HTTP_TIMEOUT_SECONDS = float(
     os.environ.get("AEGIS_BROKER_HTTP_TIMEOUT_SECONDS", "10")
 )
+# A live connection needs approval by a second workspace member.
+BROKER_REQUIRE_LIVE_APPROVAL = os.environ.get(
+    "AEGIS_BROKER_REQUIRE_LIVE_APPROVAL", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+# Pre-trade checks. Set values to 0 to disable a check for one provider.
+BROKER_ENFORCE_TRADING_HOURS = os.environ.get(
+    "AEGIS_BROKER_ENFORCE_TRADING_HOURS", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+BROKER_MIN_ORDER_NOTIONAL = {
+    "simulated": 0.0,
+    "alpaca": 1.0,
+    "binance": 10.0,
+    "interactive_brokers": 1.0,
+    "mt5_bridge": 1.0,
+}
+BROKER_MIN_ORDER_QUANTITY = {
+    "simulated": 0.0,
+    "alpaca": 0.000001,
+    "binance": 0.00000001,
+    "interactive_brokers": 1.0,
+    "mt5_bridge": 0.01,
+}
+BROKER_LIVE_TERMS_VERSION = "2026-12"
 
 # --- Account security ---------------------------------------------------------
 REQUIRE_EMAIL_VERIFICATION = os.environ.get(

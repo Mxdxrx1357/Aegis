@@ -7,12 +7,23 @@ from django.utils.dateparse import parse_datetime
 
 from apps.markets.models import Instrument
 
+from .broker_ops import monitor_broker_connections, reconcile_broker_connections
 from .services import catch_up_broker_strategy_links, process_broker_strategy_links
 
 
 @shared_task
 def catch_up_broker_strategy_links_task() -> int:
     return catch_up_broker_strategy_links()
+
+
+@shared_task
+def monitor_broker_connections_task() -> dict:
+    return monitor_broker_connections()
+
+
+@shared_task
+def reconcile_broker_connections_task() -> dict:
+    return reconcile_broker_connections()
 
 
 @shared_task

@@ -170,6 +170,8 @@ class Alert(models.Model):
         SAFETY_PAUSE = "safety_pause", "Safety pause"
         SERVICE_HEALTH = "service_health", "Service health"
         BACKTEST_DRIFT = "backtest_drift", "Backtest drift"
+        BROKER_HEALTH = "broker_health", "Broker health"
+        BROKER_RECONCILIATION = "broker_reconciliation", "Broker reconciliation"
         TEST = "test", "Test alert"
 
     class Severity(models.TextChoices):
@@ -185,6 +187,8 @@ class Alert(models.Model):
         "safety_pause": Severity.CRITICAL,
         "service_health": Severity.CRITICAL,
         "backtest_drift": Severity.WARNING,
+        "broker_health": Severity.CRITICAL,
+        "broker_reconciliation": Severity.WARNING,
     }
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -193,7 +197,7 @@ class Alert(models.Model):
         on_delete=models.CASCADE,
         related_name="alerts",
     )
-    kind = models.CharField(max_length=20, choices=Kind.choices)
+    kind = models.CharField(max_length=24, choices=Kind.choices)
     summary = models.CharField(max_length=200)
     detail = models.TextField(blank=True)
     source_type = models.CharField(max_length=60, blank=True)
@@ -232,6 +236,8 @@ class Alert(models.Model):
                         "safety_pause",
                         "service_health",
                         "backtest_drift",
+                        "broker_health",
+                        "broker_reconciliation",
                         "test",
                     ]
                 ),

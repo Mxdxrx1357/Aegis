@@ -2,7 +2,9 @@ import { apiFetch } from "@/lib/api";
 
 import type {
   BrokerConnection,
+  BrokerIncident,
   BrokerOrder,
+  BrokerReconciliationReport,
   BrokerSnapshot,
   BrokerStrategyLink,
 } from "./types";
@@ -51,6 +53,68 @@ export function createBrokerConnection(
   });
 }
 
+export function updateBrokerConnection(
+  workspaceId: string,
+  connectionId: string,
+  input: { name?: string; symbol_map?: Record<string, string> },
+): Promise<BrokerConnection> {
+  return apiFetch<BrokerConnection>(
+    `${base(workspaceId)}/${connectionId}/`,
+    { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function brokerLiveApprovalAction(
+  workspaceId: string,
+  connectionId: string,
+  action: "request" | "approve" | "reject",
+  input: { accept_risk?: boolean; reason?: string } = {},
+): Promise<BrokerConnection> {
+  return apiFetch<BrokerConnection>(
+    `${base(workspaceId)}/${connectionId}/live-approval/${action}/`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function listBrokerReconciliations(
+  workspaceId: string,
+  connectionId: string,
+): Promise<BrokerReconciliationReport[]> {
+  return apiFetch<BrokerReconciliationReport[]>(
+    `${base(workspaceId)}/${connectionId}/reconciliation/`,
+  );
+}
+
+export function runBrokerReconciliation(
+  workspaceId: string,
+  connectionId: string,
+): Promise<BrokerReconciliationReport> {
+  return apiFetch<BrokerReconciliationReport>(
+    `${base(workspaceId)}/${connectionId}/reconciliation/`,
+    { method: "POST" },
+  );
+}
+
+export function listBrokerIncidents(
+  workspaceId: string,
+  connectionId: string,
+): Promise<BrokerIncident[]> {
+  return apiFetch<BrokerIncident[]>(
+    `${base(workspaceId)}/${connectionId}/incidents/`,
+  );
+}
+
+export function brokerIncidentAction(
+  workspaceId: string,
+  incidentId: string,
+  action: "acknowledge" | "resolve",
+): Promise<BrokerIncident> {
+  return apiFetch<BrokerIncident>(
+    `${base(workspaceId)}/incidents/${incidentId}/${action}/`,
+    { method: "POST" },
+  );
+}
+
 export function verifyBrokerConnection(
   workspaceId: string,
   connectionId: string,
@@ -69,6 +133,13 @@ export function disableBrokerConnection(
     `${base(workspaceId)}/${connectionId}/disable/`,
     { method: "POST" },
   );
+}
+
+export function brokerStreamUrl(
+  workspaceId: string,
+  connectionId: string,
+): string {
+  return `/api/v1${base(workspaceId)}/${connectionId}/stream/`;
 }
 
 export function getBrokerSnapshot(

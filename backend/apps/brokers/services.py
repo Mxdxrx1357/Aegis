@@ -18,11 +18,22 @@ from apps.strategies.runner import (
     StrategySandboxError,
     run_strategy_version,
 )
-from apps.workspaces.services import record_audit_event
+from apps.workspaces.services import (
+    raise_alert,
+    record_audit_event,
+    resolve_alerts,
+)
 
 from .adapters import BrokerError, get_adapter
 from .crypto import encrypt_credentials
-from .models import BrokerConnection, BrokerOrder, BrokerStrategyLink
+from .models import (
+    BrokerConnection,
+    BrokerIncident,
+    BrokerOrder,
+    BrokerReconciliationReport,
+    BrokerStrategyLink,
+)
+from .order_checks import check_broker_order, resolve_broker_symbol
 
 MAX_HISTORY_CANDLES = MAX_BACKTEST_CANDLES
 MAX_CATCH_UP_CANDLES = 100
@@ -84,13 +95,24 @@ def create_broker_connection(
     credentials = credentials or {}
     if not isinstance(credentials, dict):
         raise ValidationError({"credentials": "Credentials must be an object."})
-    if provider == BrokerConnection.PROVIDER_ALPACA:
-        if not str(credentials.get("api_key", "")).strip() or not str(
-            credentials.get("api_secret", "")
-        ).strip():
-            raise ValidationError(
-                {"credentials": "Alpaca API key and secret are required."}
-            )
+    validate_broker_credentials(provider, credentials, base_url)
+    live_fields = {}
+    if mode == BrokerConnection.MODE_LIVE:
+        now = timezone.now()
+        live_fields = {
+            "live_approval_status": (
+                BrokerConnection.LIVE_APPROVAL_PENDING
+                if settings.BROKER_REQUIRE_LIVE_APPROVAL
+                else BrokerConnection.LIVE_APPROVAL_APPROVED
+            ),
+            "live_approval_requested_by": actor,
+            "live_approval_requested_at": now,
+            **(
+                {"live_approved_by": actor, "live_approved_at": now}
+                if not settings.BROKER_REQUIRE_LIVE_APPROVAL
+                else {}
+            ),
+        }
     connection = BrokerConnection.objects.create(
         workspace=workspace,
         name=name,
@@ -99,20 +121,26 @@ def create_broker_connection(
         base_url=base_url or "",
         encrypted_credentials=encrypt_credentials(credentials),
         created_by=actor,
+        **live_fields,
     )
     _audit(
         connection,
         "broker.connection_created",
         actor,
-        {"name": name, "provider": provider, "mode": mode},
+        {
+            "name": name,
+            "provider": provider,
+            "mode": mode,
+            "live_approval_status": connection.live_approval_status,
+        },
     )
     return connection
 
 
 def verify_broker_connection(connection: BrokerConnection, actor=None) -> BrokerConnection:
-    adapter = get_adapter(connection)
     connection.last_checked_at = timezone.now()
     try:
+        adapter = get_adapter(connection)
         adapter.verify()
     except BrokerError as exc:
         connection.status = BrokerConnection.STATUS_ERROR
@@ -126,6 +154,11 @@ def verify_broker_connection(connection: BrokerConnection, actor=None) -> Broker
             actor,
             {"ok": False, "error": str(exc)},
         )
+        from .broker_ops import open_connection_incident
+
+        open_connection_incident(
+            connection, f"Connection check failed: {connection.name}", str(exc)
+        )
         raise ValidationError({"detail": str(exc)}) from exc
     connection.status = BrokerConnection.STATUS_CONNECTED
     connection.last_error = ""
@@ -133,6 +166,15 @@ def verify_broker_connection(connection: BrokerConnection, actor=None) -> Broker
         update_fields=["status", "last_error", "last_checked_at", "updated_at"]
     )
     _audit(connection, "broker.connection_verified", actor, {"ok": True})
+    resolve_alerts(
+        workspace=connection.workspace,
+        source_type="broker_connection",
+        source_id=str(connection.pk),
+        kind="broker_health",
+    )
+    from .broker_ops import _resolve_incidents
+
+    _resolve_incidents(connection, BrokerIncident.KIND_CONNECTION_ERROR)
     return connection
 
 
@@ -178,6 +220,8 @@ def place_broker_order(
         and not settings.ALLOW_LIVE_TRADING
     ):
         raise ValidationError({"connection": "Live trading is disabled on this server."})
+    if connection.mode == BrokerConnection.MODE_LIVE:
+        _require_live_approval(connection)
     symbol = (symbol or "").strip().upper()
     if not symbol:
         raise ValidationError({"symbol": "Symbol is required."})
@@ -192,10 +236,25 @@ def place_broker_order(
         required=order_type == BrokerOrder.TYPE_LIMIT,
         positive=True,
     )
+    adapter = get_adapter(connection)
+    try:
+        broker_symbol, checks = check_broker_order(
+            connection=connection,
+            adapter=adapter,
+            symbol=symbol,
+            side=side,
+            order_type=order_type,
+            quantity=quantity,
+            limit_price=limit_price,
+            instrument=instrument,
+        )
+    except BrokerError as exc:
+        raise ValidationError({"detail": str(exc)}) from exc
     order = BrokerOrder.objects.create(
         connection=connection,
         instrument=instrument,
         symbol=symbol,
+        broker_symbol=broker_symbol,
         side=side,
         order_type=order_type,
         quantity=quantity,
@@ -203,13 +262,20 @@ def place_broker_order(
         created_by=actor,
         submitted_at=timezone.now(),
     )
-    adapter = get_adapter(connection)
     try:
         result = adapter.submit_order(order)
     except BrokerError as exc:
         order.status = BrokerOrder.STATUS_REJECTED
         order.error = str(exc)
         order.save(update_fields=["status", "error", "updated_at"])
+        from .broker_ops import _open_incident
+
+        _open_incident(
+            connection,
+            BrokerIncident.KIND_ORDER_REJECTED,
+            f"Broker rejected an order on {connection.name}",
+            str(exc),
+        )
         _audit(
             connection,
             "broker.order_rejected",
@@ -233,10 +299,12 @@ def place_broker_order(
         actor,
         {
             "symbol": symbol,
+            "broker_symbol": broker_symbol,
             "side": side,
             "order_type": order_type,
             "quantity": format(quantity, "f"),
             "status": order.status,
+            "checks": checks,
         },
     )
     return order
@@ -247,7 +315,9 @@ def cancel_broker_order(order: BrokerOrder, actor=None) -> BrokerOrder:
         raise ValidationError({"detail": "Only open orders can be canceled."})
     adapter = get_adapter(order.connection)
     try:
-        adapter.cancel_order(order.broker_order_id)
+        adapter.cancel_order(
+            order.broker_order_id, symbol=order.broker_symbol or order.symbol
+        )
     except BrokerError as exc:
         raise ValidationError({"detail": str(exc)}) from exc
     order.status = BrokerOrder.STATUS_CANCELED
@@ -303,6 +373,12 @@ def create_broker_strategy_link(
 ) -> BrokerStrategyLink:
     if not connection.is_active:
         raise ValidationError({"connection": "This connection is disabled."})
+    if connection.mode == BrokerConnection.MODE_LIVE:
+        if not settings.ALLOW_LIVE_TRADING:
+            raise ValidationError(
+                {"connection": "Live trading is disabled on this server."}
+            )
+        _require_live_approval(connection)
     if strategy_version.strategy.workspace_id != connection.workspace_id:
         raise ValidationError(
             {"strategy_version": "Strategy version must belong to this workspace."}
@@ -351,6 +427,12 @@ def update_broker_strategy_link(
     if "is_active" in data:
         next_active = bool(data["is_active"])
         if next_active and not link.is_active:
+            if link.connection.mode == BrokerConnection.MODE_LIVE:
+                if not settings.ALLOW_LIVE_TRADING:
+                    raise ValidationError(
+                        {"connection": "Live trading is disabled on this server."}
+                    )
+                _require_live_approval(link.connection)
             link.last_candle_at = _latest_candle_time(link.instrument, link.timeframe)
             fields.append("last_candle_at")
         link.is_active = next_active
@@ -482,8 +564,9 @@ def _process_broker_link_candle(
     signal = result.signals[-1]
     target = locked.quantity * Decimal(signal)
     error = ""
+    broker_symbol = resolve_broker_symbol(locked.connection, locked.instrument.symbol)
     try:
-        held = _position_quantity(locked.connection, locked.instrument.symbol)
+        held = _position_quantity(locked.connection, broker_symbol)
         if target > held:
             place_broker_order(
                 connection=locked.connection,
@@ -592,3 +675,193 @@ def catch_up_broker_strategy_links(
     for link in links:
         processed += _process_broker_link_candles(link, runner)
     return processed
+
+
+# --- Credential and permission checks ---------------------------------------
+
+WITHDRAWAL_KEYS = {
+    "withdraw",
+    "withdrawals",
+    "allow_withdrawals",
+    "can_withdraw",
+    "transfer",
+    "transfers",
+    "allow_transfers",
+    "futures_transfer",
+}
+
+
+def validate_withdrawal_safe_credentials(credentials: dict) -> None:
+    """Reject credentials that declare withdrawal or transfer permission."""
+    for key, value in (credentials or {}).items():
+        lowered = str(key).strip().lower()
+        if lowered in WITHDRAWAL_KEYS or "withdraw" in lowered or "transfer" in lowered:
+            if value not in (None, "", False, "false", "0", 0):
+                raise ValidationError(
+                    {
+                        "credentials": (
+                            "Use a trade-only API key. Withdrawal or transfer "
+                            "permission is not allowed."
+                        )
+                    }
+                )
+        if lowered == "permissions" and isinstance(value, str):
+            if "withdraw" in value.lower() or "transfer" in value.lower():
+                raise ValidationError(
+                    {
+                        "credentials": (
+                            "Use a trade-only API key. Withdrawal or transfer "
+                            "permission is not allowed."
+                        )
+                    }
+                )
+
+
+def validate_broker_credentials(provider: str, credentials: dict, base_url: str = "") -> None:
+    """Check that required credentials are present and withdrawal-safe."""
+    validate_withdrawal_safe_credentials(credentials)
+    if provider in {
+        BrokerConnection.PROVIDER_ALPACA,
+        BrokerConnection.PROVIDER_BINANCE,
+    }:
+        if not str(credentials.get("api_key", "")).strip() or not str(
+            credentials.get("api_secret", "")
+        ).strip():
+            raise ValidationError(
+                {"credentials": "API key and secret are required for this provider."}
+            )
+    elif provider == BrokerConnection.PROVIDER_INTERACTIVE_BROKERS:
+        if not str(credentials.get("account_id", "")).strip():
+            raise ValidationError(
+                {"credentials": "Interactive Brokers account id is required."}
+            )
+    elif provider == BrokerConnection.PROVIDER_MT5_BRIDGE:
+        if not (base_url or "").strip() and not str(
+            credentials.get("base_url", "")
+        ).strip():
+            raise ValidationError(
+                {"base_url": "MT5 bridge needs a base URL."}
+            )
+
+
+# --- Live approval (two-person rule) ----------------------------------------
+
+def _require_live_approval(connection: BrokerConnection) -> None:
+    if not getattr(settings, "BROKER_REQUIRE_LIVE_APPROVAL", True):
+        return
+    if (
+        connection.live_approval_status != BrokerConnection.LIVE_APPROVAL_APPROVED
+        or connection.live_approved_by_id is None
+    ):
+        raise ValidationError(
+            {
+                "connection": (
+                    "This live connection needs approval by a second workspace member."
+                )
+            }
+        )
+
+
+def request_live_approval(connection: BrokerConnection, actor=None) -> BrokerConnection:
+    if not settings.ALLOW_LIVE_TRADING:
+        raise ValidationError({"detail": "Live trading is disabled on this server."})
+    if connection.mode != BrokerConnection.MODE_LIVE:
+        raise ValidationError({"detail": "Only a live connection needs approval."})
+    now = timezone.now()
+    connection.live_approval_status = BrokerConnection.LIVE_APPROVAL_PENDING
+    connection.live_approval_requested_by = actor
+    connection.live_approval_requested_at = now
+    connection.live_approved_by = None
+    connection.live_approved_at = None
+    connection.live_rejection_reason = ""
+    connection.save(
+        update_fields=[
+            "live_approval_status",
+            "live_approval_requested_by",
+            "live_approval_requested_at",
+            "live_approved_by",
+            "live_approved_at",
+            "live_rejection_reason",
+            "updated_at",
+        ]
+    )
+    _audit(
+        connection,
+        "broker.live_approval_requested",
+        actor,
+        {"status": connection.live_approval_status},
+    )
+    return connection
+
+
+def approve_live_approval(
+    connection: BrokerConnection, actor, *, accept_risk: bool = False
+) -> BrokerConnection:
+    if not settings.ALLOW_LIVE_TRADING:
+        raise ValidationError({"detail": "Live trading is disabled on this server."})
+    if connection.mode != BrokerConnection.MODE_LIVE:
+        raise ValidationError({"detail": "Only a live connection needs approval."})
+    if connection.live_approval_status != BrokerConnection.LIVE_APPROVAL_PENDING:
+        raise ValidationError({"detail": "No live approval request is pending."})
+    if not accept_risk:
+        raise ValidationError(
+            {"accept_risk": "Confirm the live trading risk terms before approval."}
+        )
+    if actor is None:
+        raise ValidationError({"detail": "An approver is required."})
+    if connection.live_approval_requested_by_id == actor.id:
+        raise ValidationError(
+            {"detail": "A different workspace member must approve live mode."}
+        )
+    connection.live_approval_status = BrokerConnection.LIVE_APPROVAL_APPROVED
+    connection.live_approved_by = actor
+    connection.live_approved_at = timezone.now()
+    connection.live_rejection_reason = ""
+    connection.save(
+        update_fields=[
+            "live_approval_status",
+            "live_approved_by",
+            "live_approved_at",
+            "live_rejection_reason",
+            "updated_at",
+        ]
+    )
+    _audit(
+        connection,
+        "broker.live_approval_granted",
+        actor,
+        {
+            "terms_version": getattr(settings, "BROKER_LIVE_TERMS_VERSION", ""),
+            "risk_acknowledged": True,
+        },
+    )
+    return connection
+
+
+def reject_live_approval(
+    connection: BrokerConnection, actor, reason: str = ""
+) -> BrokerConnection:
+    if connection.mode != BrokerConnection.MODE_LIVE:
+        raise ValidationError({"detail": "Only a live connection needs approval."})
+    connection.live_approval_status = BrokerConnection.LIVE_APPROVAL_REJECTED
+    connection.live_approved_by = None
+    connection.live_approved_at = None
+    connection.live_rejection_reason = (reason or "")[:300]
+    connection.save(
+        update_fields=[
+            "live_approval_status",
+            "live_approved_by",
+            "live_approved_at",
+            "live_rejection_reason",
+            "updated_at",
+        ]
+    )
+    _audit(
+        connection,
+        "broker.live_approval_rejected",
+        actor,
+        {"reason": connection.live_rejection_reason},
+    )
+    return connection
+
+

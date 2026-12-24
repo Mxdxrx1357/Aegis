@@ -88,12 +88,19 @@ class PaperStrategyLinkSerializer(serializers.ModelSerializer):
     instrument_symbol = serializers.CharField(source="instrument.symbol", read_only=True)
     instrument_exchange = serializers.CharField(source="instrument.exchange", read_only=True)
     created_by_id = serializers.UUIDField(read_only=True, allow_null=True)
+    broker_connection_id = serializers.UUIDField(read_only=True, allow_null=True)
+    broker_connection_name = serializers.CharField(
+        source="broker_connection.name", read_only=True, allow_null=True
+    )
 
     class Meta:
         model = PaperStrategyLink
         fields = [
             "id",
             "account_id",
+            "route",
+            "broker_connection_id",
+            "broker_connection_name",
             "strategy_id",
             "strategy_name",
             "version_id",
@@ -128,6 +135,8 @@ class PaperStrategyLinkCreateSerializer(serializers.Serializer):
     timeframe = serializers.CharField(max_length=4)
     quantity = serializers.DecimalField(max_digits=36, decimal_places=12)
     parameters = serializers.JSONField(required=False, default=dict)
+    route = serializers.ChoiceField(choices=PaperStrategyLink.ROUTE_CHOICES, required=False)
+    broker_connection_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate_parameters(self, value):
         if not isinstance(value, dict):
@@ -141,6 +150,8 @@ class PaperStrategyLinkUpdateSerializer(serializers.Serializer):
         max_digits=36, decimal_places=12, required=False
     )
     parameters = serializers.JSONField(required=False)
+    route = serializers.ChoiceField(choices=PaperStrategyLink.ROUTE_CHOICES, required=False)
+    broker_connection_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate_parameters(self, value):
         if not isinstance(value, dict):

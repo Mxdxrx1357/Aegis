@@ -926,6 +926,28 @@ paths:
       responses:
         '200':
           description: No response body
+    patch:
+      operationId: v1_workspaces_brokers_partial_update
+      parameters:
+      - in: path
+        name: connection_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
   /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/account/:
     get:
       operationId: v1_workspaces_brokers_account_retrieve
@@ -953,6 +975,61 @@ paths:
     post:
       operationId: v1_workspaces_brokers_disable_create
       parameters:
+      - in: path
+        name: connection_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/incidents/:
+    get:
+      operationId: v1_workspaces_brokers_incidents_retrieve_2
+      parameters:
+      - in: path
+        name: connection_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/live-approval/{action}/:
+    post:
+      operationId: v1_workspaces_brokers_live_approval_create
+      description: |-
+        Request, approve or reject live mode on one connection.
+
+        The requester and the approver must be different workspace members.
+      parameters:
+      - in: path
+        name: action
+        schema:
+          type: string
+        required: true
       - in: path
         name: connection_id
         schema:
@@ -1029,6 +1106,53 @@ paths:
         required: true
       - in: path
         name: order_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/reconciliation/:
+    get:
+      operationId: v1_workspaces_brokers_reconciliation_retrieve
+      description: Run and list reconciliation reports for one connection.
+      parameters:
+      - in: path
+        name: connection_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+    post:
+      operationId: v1_workspaces_brokers_reconciliation_create
+      description: Run and list reconciliation reports for one connection.
+      parameters:
+      - in: path
+        name: connection_id
         schema:
           type: string
           format: uuid
@@ -1148,12 +1272,81 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/stream/:
+    get:
+      operationId: v1_workspaces_brokers_stream_retrieve
+      description: Server-sent events with live positions, account and orders.
+      parameters:
+      - in: path
+        name: connection_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
   /api/v1/workspaces/{workspace_id}/brokers/{connection_id}/verify/:
     post:
       operationId: v1_workspaces_brokers_verify_create
       parameters:
       - in: path
         name: connection_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/brokers/incidents/:
+    get:
+      operationId: v1_workspaces_brokers_incidents_retrieve
+      parameters:
+      - in: path
+        name: workspace_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - v1
+      security:
+      - cookieAuth: []
+      responses:
+        '200':
+          description: No response body
+  /api/v1/workspaces/{workspace_id}/brokers/incidents/{incident_id}/{action}/:
+    post:
+      operationId: v1_workspaces_brokers_incidents_create
+      parameters:
+      - in: path
+        name: action
+        schema:
+          type: string
+        required: true
+      - in: path
+        name: incident_id
         schema:
           type: string
           format: uuid

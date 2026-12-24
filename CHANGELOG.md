@@ -7,6 +7,23 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Route automatic paper strategy links to a broker connection, so the same
+  strategy links on `/paper` can trade a live or paper broker account.
+- Server-sent event stream for broker account, positions and orders. The
+  `/brokers` page updates live instead of polling every 10 seconds.
+- Binance Spot, Interactive Brokers (Client Portal Web API) and MT5 bridge
+  broker adapters, plus provider options in the broker form.
+- Pre-trade order checks: symbol mapping per connection, broker minimum
+  quantity and notional, instrument lot and tick size, buying power and
+  trading hours.
+- Two-person approval for live broker connections and live strategy links,
+  with a risk confirmation and audit records.
+- Broker credential key rotation (`AEGIS_BROKER_ENCRYPTION_KEYS` and
+  `rotate_broker_credentials`) and rejection of withdrawal or transfer
+  permissions on credentials.
+- Scheduled broker connection monitoring and reconciliation reports with
+  workspace alerts, broker incidents with acknowledge and resolve actions,
+  and a legal and compliance review checklist.
 - Desktop strategy runner: the desktop app runs strategy code for backtests
   and automatic links in a child process of the bundled backend, with a clean
   environment, timeout and output limit. No Docker install is needed. Set

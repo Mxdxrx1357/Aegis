@@ -479,6 +479,18 @@ class PaperStrategyLinkListCreateView(APIView):
         instrument = Instrument.objects.filter(pk=data["instrument_id"]).first()
         if instrument is None:
             raise DRFValidationError({"instrument_id": "Instrument not found."})
+        broker_connection = None
+        broker_connection_id = data.get("broker_connection_id")
+        if broker_connection_id:
+            from apps.brokers.models import BrokerConnection
+
+            broker_connection = BrokerConnection.objects.filter(
+                pk=broker_connection_id, workspace_id=workspace_id
+            ).first()
+            if broker_connection is None:
+                raise DRFValidationError(
+                    {"broker_connection_id": "Broker connection not found."}
+                )
         try:
             link = create_strategy_link(
                 account=account,
@@ -487,13 +499,15 @@ class PaperStrategyLinkListCreateView(APIView):
                 timeframe=data["timeframe"],
                 quantity=data["quantity"],
                 parameters=data.get("parameters") or {},
+                route=data.get("route"),
+                broker_connection=broker_connection,
                 created_by=request.user,
             )
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         link = (
             PaperStrategyLink.objects.filter(pk=link.pk)
-            .select_related("strategy_version__strategy", "instrument")
+            .select_related("strategy_version__strategy", "instrument", "broker_connection")
             .first()
         )
         return Response(
@@ -532,19 +546,36 @@ class PaperStrategyLinkDetailView(APIView):
         serializer = PaperStrategyLinkUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        broker_connection = None
+        if "broker_connection_id" in data:
+            broker_connection_id = data.get("broker_connection_id")
+            if broker_connection_id:
+                from apps.brokers.models import BrokerConnection
+
+                broker_connection = BrokerConnection.objects.filter(
+                    pk=broker_connection_id, workspace_id=workspace_id
+                ).first()
+                if broker_connection is None:
+                    raise DRFValidationError(
+                        {"broker_connection_id": "Broker connection not found."}
+                    )
         try:
             link = update_strategy_link(
                 link=link,
                 is_active=data.get("is_active"),
                 quantity=data.get("quantity"),
                 parameters=data.get("parameters"),
+                route=data.get("route"),
+                broker_connection=(
+                    broker_connection if "broker_connection_id" in data else None
+                ),
                 actor=request.user,
             )
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         link = (
             PaperStrategyLink.objects.filter(pk=link.pk)
-            .select_related("strategy_version__strategy", "instrument")
+            .select_related("strategy_version__strategy", "instrument", "broker_connection")
             .first()
         )
         return Response(PaperStrategyLinkSerializer(link).data)

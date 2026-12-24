@@ -2,13 +2,25 @@ from rest_framework import serializers
 
 from apps.markets.models import Candle
 
-from .models import BrokerConnection, BrokerOrder, BrokerStrategyLink
+from .models import (
+    BrokerConnection,
+    BrokerIncident,
+    BrokerOrder,
+    BrokerReconciliationReport,
+    BrokerStrategyLink,
+)
 
 
 class BrokerConnectionSerializer(serializers.ModelSerializer):
     workspace_id = serializers.UUIDField(read_only=True)
     created_by_email = serializers.EmailField(
         source="created_by.email", read_only=True, allow_null=True
+    )
+    live_requested_by_email = serializers.EmailField(
+        source="live_approval_requested_by.email", read_only=True, allow_null=True
+    )
+    live_approved_by_email = serializers.EmailField(
+        source="live_approved_by.email", read_only=True, allow_null=True
     )
 
     class Meta:
@@ -24,11 +36,33 @@ class BrokerConnectionSerializer(serializers.ModelSerializer):
             "last_error",
             "last_checked_at",
             "is_active",
+            "symbol_map",
+            "live_approval_status",
+            "live_requested_by_email",
+            "live_approval_requested_at",
+            "live_approved_by_email",
+            "live_approved_at",
+            "live_rejection_reason",
             "created_by_email",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+
+class BrokerConnectionUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120, required=False)
+    symbol_map = serializers.DictField(required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Provide at least one field to update.")
+        return attrs
+
+
+class BrokerLiveApprovalSerializer(serializers.Serializer):
+    accept_risk = serializers.BooleanField(required=False, default=False)
+    reason = serializers.CharField(max_length=300, required=False, allow_blank=True)
 
 
 class BrokerConnectionCreateSerializer(serializers.Serializer):
@@ -52,6 +86,7 @@ class BrokerOrderSerializer(serializers.ModelSerializer):
             "connection_id",
             "instrument_id",
             "symbol",
+            "broker_symbol",
             "side",
             "order_type",
             "quantity",
@@ -130,3 +165,52 @@ class BrokerStrategyLinkUpdateSerializer(serializers.Serializer):
         max_digits=24, decimal_places=8, required=False
     )
     parameters = serializers.DictField(required=False)
+
+
+class BrokerReconciliationReportSerializer(serializers.ModelSerializer):
+    connection_id = serializers.UUIDField(read_only=True)
+
+    class Meta:
+        model = BrokerReconciliationReport
+        fields = [
+            "id",
+            "connection_id",
+            "status",
+            "mismatch_count",
+            "summary",
+            "error",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class BrokerIncidentSerializer(serializers.ModelSerializer):
+    connection_id = serializers.UUIDField(read_only=True)
+    connection_name = serializers.CharField(source="connection.name", read_only=True)
+    acknowledged_by_email = serializers.EmailField(
+        source="acknowledged_by.email", read_only=True, allow_null=True
+    )
+    resolved_by_email = serializers.EmailField(
+        source="resolved_by.email", read_only=True, allow_null=True
+    )
+
+    class Meta:
+        model = BrokerIncident
+        fields = [
+            "id",
+            "connection_id",
+            "connection_name",
+            "kind",
+            "severity",
+            "status",
+            "summary",
+            "detail",
+            "metadata",
+            "opened_at",
+            "last_seen_at",
+            "acknowledged_by_email",
+            "acknowledged_at",
+            "resolved_by_email",
+            "resolved_at",
+        ]
+        read_only_fields = fields

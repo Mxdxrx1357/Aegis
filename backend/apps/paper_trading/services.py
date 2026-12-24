@@ -1367,6 +1367,34 @@ def _clean_parameters(parameters) -> dict:
         raise ValidationError({"parameters": str(exc)}) from exc
 
 
+def _validate_link_route(route, broker_connection, workspace_id):
+    errors = {}
+    if route not in dict(PaperStrategyLink.ROUTE_CHOICES):
+        errors["route"] = "Route must be paper or broker."
+    if route == PaperStrategyLink.ROUTE_BROKER:
+        if broker_connection is None:
+            errors["broker_connection_id"] = "Choose a broker connection for this route."
+        elif broker_connection.workspace_id != workspace_id:
+            errors["broker_connection_id"] = "Broker connection must belong to this workspace."
+        elif not broker_connection.is_active:
+            errors["broker_connection_id"] = "This broker connection is disabled."
+        elif broker_connection.mode == "live":
+            from django.conf import settings
+
+            from apps.brokers.services import _require_live_approval
+
+            if not settings.ALLOW_LIVE_TRADING:
+                errors["broker_connection_id"] = "Live trading is disabled on this server."
+            else:
+                try:
+                    _require_live_approval(broker_connection)
+                except ValidationError:
+                    errors["broker_connection_id"] = (
+                        "This live broker connection needs approval by a second workspace member."
+                    )
+    return errors
+
+
 def create_strategy_link(
     *,
     account: PaperAccount,
@@ -1375,10 +1403,17 @@ def create_strategy_link(
     timeframe: str,
     quantity,
     parameters=None,
+    route=None,
+    broker_connection=None,
     created_by=None,
 ) -> PaperStrategyLink:
-    """Link a strategy version to a paper account for automatic trading."""
+    """Link a strategy version to a paper account for automatic trading.
+
+    Set ``route`` to ``broker`` and pass ``broker_connection`` to send the
+    target-position orders to a broker account instead of the paper account.
+    """
     errors = {}
+    route = route or PaperStrategyLink.ROUTE_PAPER
     if strategy_version.strategy.workspace_id != account.workspace_id:
         errors["strategy_version"] = "Strategy version must belong to this workspace."
     if timeframe not in Candle.Timeframe.values:
@@ -1392,6 +1427,7 @@ def create_strategy_link(
         errors["quantity"] = "Quantity must be greater than zero."
     if not account.is_active:
         errors["account"] = "This paper account is not active."
+    errors.update(_validate_link_route(route, broker_connection, account.workspace_id))
     if errors:
         raise ValidationError(errors)
     parameters = _clean_parameters(parameters)
@@ -1412,6 +1448,8 @@ def create_strategy_link(
             timeframe=timeframe,
             quantity=_quantity(quantity),
             parameters=parameters,
+            route=route,
+            broker_connection=broker_connection if route == PaperStrategyLink.ROUTE_BROKER else None,
             last_candle_at=_latest_candle_time(instrument, timeframe),
             created_by=created_by,
         )
@@ -1421,7 +1459,11 @@ def create_strategy_link(
             actor=created_by,
             target_type="paper_strategy_link",
             target_id=str(link.id),
-            metadata={"timeframe": timeframe, "instrument": instrument.symbol},
+            metadata={
+                "timeframe": timeframe,
+                "instrument": instrument.symbol,
+                "route": link.route,
+            },
         )
     return link
 
@@ -1432,10 +1474,26 @@ def update_strategy_link(
     is_active: bool | None = None,
     quantity=None,
     parameters=None,
+    route=None,
+    broker_connection=None,
     actor=None,
 ) -> PaperStrategyLink:
-    """Change the active flag, order size or parameters of a link."""
+    """Change the active flag, order size, parameters or route of a link."""
     changes = {}
+    if route is not None or broker_connection is not None:
+        next_route = route or link.route
+        next_connection = (
+            broker_connection if broker_connection is not None else link.broker_connection
+        )
+        route_errors = _validate_link_route(
+            next_route, next_connection, link.account.workspace_id
+        )
+        if route_errors:
+            raise ValidationError(route_errors)
+        changes["route"] = next_route
+        changes["broker_connection"] = (
+            next_connection if next_route == PaperStrategyLink.ROUTE_BROKER else None
+        )
     if is_active is not None:
         changes["is_active"] = bool(is_active)
     if quantity is not None:
@@ -1651,7 +1709,7 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
     with transaction.atomic():
         locked = (
             PaperStrategyLink.objects.select_for_update()
-            .select_related("account", "instrument", "strategy_version")
+            .select_related("account", "instrument", "strategy_version", "broker_connection")
             .filter(pk=link.pk)
             .first()
         )
@@ -1721,34 +1779,53 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
     signal = result.signals[-1]
     # Signals are target positions: 1 long, 0 flat, -1 short.
     target = locked.quantity * Decimal(signal)
-    held = held_quantity(locked.account, locked.instrument)
     error = ""
-    try:
-        if target > held:
-            place_order(
-                account=locked.account,
-                instrument=locked.instrument,
-                side=PaperOrder.Side.BUY,
-                quantity=target - held,
-                created_by=None,
-                source_link=locked,
-                source_candle_at=candle_timestamp,
-            )
-        elif target < held:
-            place_order(
-                account=locked.account,
-                instrument=locked.instrument,
-                side=PaperOrder.Side.SELL,
-                quantity=held - target,
-                created_by=None,
-                source_link=locked,
-                source_candle_at=candle_timestamp,
-            )
-    except ValidationError as exc:
-        error = _first_error_message(exc)[:200]
-    except IntegrityError:
-        # Another worker placed the order for this link and candle.
-        error = ""
+    if locked.route == PaperStrategyLink.ROUTE_BROKER:
+        connection = locked.broker_connection
+        if connection is None or not connection.is_active:
+            error = "Broker connection is missing or disabled."
+        else:
+            try:
+                from apps.brokers.broker_ops import execute_target_position_order
+
+                execute_target_position_order(
+                    connection=connection,
+                    instrument=locked.instrument,
+                    target_quantity=target,
+                    actor=locked.created_by,
+                )
+            except ValidationError as exc:
+                error = _first_error_message(exc)[:200]
+            except Exception as exc:  # noqa: BLE001 - broker error must not fail the link.
+                error = str(exc)[:200]
+    else:
+        held = held_quantity(locked.account, locked.instrument)
+        try:
+            if target > held:
+                place_order(
+                    account=locked.account,
+                    instrument=locked.instrument,
+                    side=PaperOrder.Side.BUY,
+                    quantity=target - held,
+                    created_by=None,
+                    source_link=locked,
+                    source_candle_at=candle_timestamp,
+                )
+            elif target < held:
+                place_order(
+                    account=locked.account,
+                    instrument=locked.instrument,
+                    side=PaperOrder.Side.SELL,
+                    quantity=held - target,
+                    created_by=None,
+                    source_link=locked,
+                    source_candle_at=candle_timestamp,
+                )
+        except ValidationError as exc:
+            error = _first_error_message(exc)[:200]
+        except IntegrityError:
+            # Another worker placed the order for this link and candle.
+            error = ""
     _finish_link_candle(
         locked.pk, candle_timestamp, signal=signal, error=error, update_signal=True
     )

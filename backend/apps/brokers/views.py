@@ -13,9 +13,11 @@ from apps.workspaces.access import get_membership_or_404, require_write_role
 from apps.strategies.models import StrategyVersion
 
 from .models import BrokerConnection, BrokerOrder, BrokerStrategyLink
+from .broker_ops import update_broker_connection
 from .serializers import (
     BrokerConnectionCreateSerializer,
     BrokerConnectionSerializer,
+    BrokerConnectionUpdateSerializer,
     BrokerOrderCreateSerializer,
     BrokerOrderSerializer,
     BrokerStrategyLinkCreateSerializer,
@@ -87,6 +89,20 @@ class BrokerConnectionDetailView(APIView):
     def get(self, request, workspace_id, connection_id):
         get_membership_or_404(request.user, workspace_id)
         connection = _get_connection_or_404(workspace_id, connection_id)
+        return Response(BrokerConnectionSerializer(connection).data)
+
+    def patch(self, request, workspace_id, connection_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        connection = _get_connection_or_404(workspace_id, connection_id)
+        serializer = BrokerConnectionUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            connection = update_broker_connection(
+                connection, serializer.validated_data, actor=request.user
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
         return Response(BrokerConnectionSerializer(connection).data)
 
 

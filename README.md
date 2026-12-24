@@ -154,6 +154,29 @@ process. Aegis separates them:
   partial unique constraint prevents duplicate orders from retries or
   duplicate tasks.
 
+### Brokers and live trading
+
+- Broker connections for simulated, Alpaca, Binance Spot, Interactive Brokers
+  and MT5 bridge accounts. Credentials are encrypted with Fernet and never
+  returned by the API.
+- Automatic strategy links route to broker connections from `/brokers` or from
+  `/paper` with the **Broker connection** execution route. The worker sends
+  target-position changes as market orders on new candles.
+- Live positions, account snapshot and orders stream to the page over
+  server-sent events (`GET .../brokers/{connection_id}/stream/`) instead of
+  polling.
+- Pre-trade checks: symbol mapping per connection, broker minimum quantity and
+  notional, instrument lot and tick sizes, buying power and trading hours.
+- Live mode needs two-person approval: a connection request and an approval by
+  a second workspace owner or admin who confirms the risk terms.
+- Credential key rotation with `AEGIS_BROKER_ENCRYPTION_KEYS` and
+  `python manage.py rotate_broker_credentials`. Withdrawal or transfer
+  permission on credentials is rejected.
+- Scheduled connection monitoring and reconciliation reports, workspace alerts
+  and incidents with acknowledge and resolve actions.
+- Legal and compliance checklist in
+  `documentation/compliance/broker-trading-review.md`.
+
 ### Dashboard
 
 - Next.js App Router dashboard with these pages:
@@ -162,9 +185,10 @@ process. Aegis separates them:
   - `/paper` — accounts, equity history chart, risk limits, kill switch,
     account safety pause, orders, fills, strategy links, workspace portfolio
     limits and exposures, and per-link performance with backtest comparison
-  - `/brokers` — connect simulated or Alpaca broker accounts, verify them,
-    view account equity and positions, send orders, cancel open orders and
-    link strategy versions for automatic broker execution
+  - `/brokers` — connect broker accounts, verify them, stream live equity,
+    positions and orders, run pre-trade order checks, manage symbol maps and
+    live approval, run reconciliation, handle incidents and link strategy
+    versions for automatic broker execution
   - `/operations` — account security (2FA setup and disable), alert settings,
     test send, alert deliveries, runner health, market data quality, service
     health, alert actions, market data incidents, API tokens, scheduled
@@ -452,6 +476,9 @@ development only.
 | `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
 | `AEGIS_ALLOW_LIVE_TRADING` | `false` | Set to `true` to allow live broker connections and orders. |
 | `AEGIS_BROKER_ENCRYPTION_KEY` | Django secret key | Key for encrypting broker credentials at rest. Set it in production. |
+| `AEGIS_BROKER_ENCRYPTION_KEYS` | unset | Comma-separated rotation keys. The first key encrypts new data; old keys decrypt old data until rotation. |
+| `AEGIS_BROKER_REQUIRE_LIVE_APPROVAL` | `true` | Live mode needs approval by a second workspace member. |
+| `AEGIS_BROKER_ENFORCE_TRADING_HOURS` | `true` | Block orders when the instrument market session is closed. |
 | `AEGIS_BROKER_HTTP_TIMEOUT_SECONDS` | `10` | Broker HTTP request timeout in seconds. |
 | `AEGIS_CELERY_TASK_ALWAYS_EAGER` | `false` | Run Celery `.delay()` tasks inline. The desktop app sets this to `true`. |
 
@@ -603,11 +630,17 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/` | Create an API token with `read` and optional `write` scopes. The raw token shows once |
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/` | Revoke an API token |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/` | List broker connections |
-| POST | `/api/v1/workspaces/{workspace_id}/brokers/` | Add a simulated or Alpaca broker connection |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/` | Add a simulated, Alpaca, Binance, Interactive Brokers or MT5 bridge connection |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/` | One broker connection (no credentials) |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/verify/` | Check the broker connection |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/disable/` | Disable a broker connection |
+| PATCH | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/` | Update connection name or symbol map |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/account/` | Broker account snapshot and positions |
+| GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/stream/` | Server-sent events with live positions, account and orders |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/live-approval/{request,approve,reject}/` | Request, approve or reject live mode (two-person rule) |
+| GET/POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/reconciliation/` | List or run reconciliation reports |
+| GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/incidents/` | List broker incidents |
+| POST | `/api/v1/workspaces/{workspace_id}/brokers/incidents/{incident_id}/{acknowledge,resolve}/` | Acknowledge or resolve an incident |
 | GET | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | List broker orders |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/` | Send a broker order |
 | POST | `/api/v1/workspaces/{workspace_id}/brokers/{connection_id}/orders/{order_id}/cancel/` | Cancel an open broker order |
@@ -806,11 +839,11 @@ Key decisions to read first:
 | 6 | Backtesting framework and dashboard page | Done |
 | 7 | Paper trading engine, risk limits and dashboard page | Done |
 | 8 | Frontend dashboard and analytics | Done |
-| 9 | Broker connections, encrypted credentials and live order ticket | In progress |
+| 9 | Broker connections, encrypted credentials, live order ticket, streaming, routing and order checks | Done |
 
-Planned next steps: fill open limit orders on new candles, add streaming
-broker position updates, expand adapters beyond Alpaca and finish compliance
-and production hardening for live orders.
+Planned next steps: fill open limit orders on new candles, add more broker
+adapters and finish the legal and compliance review before public live
+trading.
 
 ## Safety and limitations
 
@@ -820,7 +853,11 @@ and production hardening for live orders.
   live order. Broker credentials are encrypted at rest and never returned by
   the API. Automatic broker strategy links run strategy code only in the
   sandbox and send target-position changes as market orders. New links start
-  from the latest stored candle. Use paper mode until you verify the full flow.
+  from the latest stored candle. Live connections also need approval by a
+  second workspace owner or admin. Use paper mode until you verify the full
+  flow. Read
+  `documentation/compliance/broker-trading-review.md` before you enable live
+  trading.
 - **Strategy code is isolated.** Untrusted Python runs only in the Docker
   sandbox. In Compose, only the dedicated runner service mounts the Docker
   socket. Without Docker or a configured runner service, run and backtest

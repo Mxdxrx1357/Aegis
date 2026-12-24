@@ -20,6 +20,8 @@ import type {
   StrategyVersion,
   Workspace,
 } from "@/features/strategies/types";
+import { listBrokerConnections } from "@/features/brokers/api";
+import type { BrokerConnection } from "@/features/brokers/types";
 
 import {
   cancelOrder,
@@ -195,6 +197,9 @@ export default function PaperPage() {
   const [linkInstrumentId, setLinkInstrumentId] = useState("");
   const [linkTimeframe, setLinkTimeframe] = useState("1h");
   const [linkQuantity, setLinkQuantity] = useState("1");
+  const [linkRoute, setLinkRoute] = useState("paper");
+  const [linkBrokerId, setLinkBrokerId] = useState("");
+  const [brokerConnections, setBrokerConnections] = useState<BrokerConnection[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -254,6 +259,27 @@ export default function PaperPage() {
       active = false;
     };
   }, [user]);
+
+  useEffect(() => {
+    setBrokerConnections([]);
+    setLinkBrokerId("");
+    if (!user || !workspaceId) return;
+    let active = true;
+    listBrokerConnections(workspaceId)
+      .then((list) => {
+        if (!active) return;
+        setBrokerConnections(list);
+        setLinkBrokerId((current) =>
+          list.some((item) => item.id === current && item.is_active)
+            ? current
+            : (list.find((item) => item.is_active)?.id ?? ""),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId]);
 
   async function refreshAccounts(targetWorkspace: string, preferId?: string) {
     const list = await listAccounts(targetWorkspace);
@@ -511,6 +537,10 @@ export default function PaperPage() {
         instrument_id: linkInstrumentId,
         timeframe: linkTimeframe,
         quantity: linkQuantity,
+        route: linkRoute,
+        ...(linkRoute === "broker"
+          ? { broker_connection_id: linkBrokerId }
+          : {}),
       });
       await refreshAccountDetail(workspaceId, accountId);
     } catch (error) {
@@ -1117,6 +1147,7 @@ export default function PaperPage() {
                           <thead>
                             <tr>
                               <th>Strategy</th>
+                              <th>Route</th>
                               <th>Version</th>
                               <th>Instrument</th>
                               <th>Timeframe</th>
@@ -1132,6 +1163,11 @@ export default function PaperPage() {
                             {links.map((link) => (
                               <tr key={link.id}>
                                 <td>{link.strategy_name}</td>
+                                <td>
+                                  {link.route === "broker"
+                                    ? `Broker: ${link.broker_connection_name ?? "unknown"}`
+                                    : "Paper account"}
+                                </td>
                                 <td>v{link.version_number}</td>
                                 <td>
                                   {link.instrument_exchange}:{link.instrument_symbol}
@@ -1261,11 +1297,44 @@ export default function PaperPage() {
                               onChange={(event) => setLinkQuantity(event.target.value)}
                             />
                           </div>
+                          <div className="field">
+                            <label htmlFor="link-route">Execution</label>
+                            <select
+                              id="link-route"
+                              value={linkRoute}
+                              onChange={(event) => setLinkRoute(event.target.value)}
+                            >
+                              <option value="paper">Paper account</option>
+                              <option value="broker">Broker connection</option>
+                            </select>
+                          </div>
+                          {linkRoute === "broker" ? (
+                            <div className="field">
+                              <label htmlFor="link-broker">Broker connection</label>
+                              <select
+                                id="link-broker"
+                                value={linkBrokerId}
+                                onChange={(event) => setLinkBrokerId(event.target.value)}
+                              >
+                                {brokerConnections.length === 0 ? (
+                                  <option value="">No broker connections</option>
+                                ) : null}
+                                {brokerConnections.map((item) => (
+                                  <option key={item.id} value={item.id}>
+                                    {item.name} — {item.provider} ({item.mode})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ) : null}
                         </div>
                         <button
                           type="submit"
                           disabled={
-                            busy === "link" || !versionId || !linkInstrumentId
+                            busy === "link" ||
+                            !versionId ||
+                            !linkInstrumentId ||
+                            (linkRoute === "broker" && !linkBrokerId)
                           }
                         >
                           {busy === "link" ? "Linking…" : "Link strategy version"}

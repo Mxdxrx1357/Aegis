@@ -96,6 +96,9 @@ export type PaperTradingControl = {
 export type PaperStrategyLink = {
   id: string;
   account_id: string;
+  route: string;
+  broker_connection_id: string | null;
+  broker_connection_name: string | null;
   strategy_id: string;
   strategy_name: string;
   version_id: string;

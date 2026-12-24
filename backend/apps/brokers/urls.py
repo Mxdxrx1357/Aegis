@@ -1,5 +1,12 @@
 from django.urls import path
 
+from .extra_views import (
+    BrokerIncidentActionView,
+    BrokerIncidentListView,
+    BrokerLiveApprovalView,
+    BrokerReconciliationView,
+    BrokerStreamView,
+)
 from .views import (
     BrokerAccountView,
     BrokerConnectionDetailView,
@@ -16,6 +23,16 @@ app_name = "brokers"
 
 urlpatterns = [
     path("", BrokerConnectionListCreateView.as_view(), name="connection-list-create"),
+    path(
+        "incidents/",
+        BrokerIncidentListView.as_view(),
+        name="incident-list",
+    ),
+    path(
+        "incidents/<uuid:incident_id>/<str:action>/",
+        BrokerIncidentActionView.as_view(),
+        name="incident-action",
+    ),
     path(
         "<uuid:connection_id>/",
         BrokerConnectionDetailView.as_view(),
@@ -35,6 +52,26 @@ urlpatterns = [
         "<uuid:connection_id>/account/",
         BrokerAccountView.as_view(),
         name="connection-account",
+    ),
+    path(
+        "<uuid:connection_id>/stream/",
+        BrokerStreamView.as_view(),
+        name="connection-stream",
+    ),
+    path(
+        "<uuid:connection_id>/live-approval/<str:action>/",
+        BrokerLiveApprovalView.as_view(),
+        name="live-approval",
+    ),
+    path(
+        "<uuid:connection_id>/reconciliation/",
+        BrokerReconciliationView.as_view(),
+        name="reconciliation",
+    ),
+    path(
+        "<uuid:connection_id>/incidents/",
+        BrokerIncidentListView.as_view(),
+        name="connection-incident-list",
     ),
     path(
         "<uuid:connection_id>/orders/",

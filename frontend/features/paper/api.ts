@@ -36,6 +36,8 @@ export type CreateStrategyLinkInput = {
   timeframe: string;
   quantity: string;
   parameters?: Record<string, unknown>;
+  route?: string;
+  broker_connection_id?: string | null;
 };
 
 export type UpdateStrategyLinkInput = {

@@ -230,16 +230,35 @@ token with `POST .../api-tokens/{token_id}/revoke/`.
 ### Broker connections
 
 Use `/brokers` or `POST /api/v1/workspaces/{workspace_id}/brokers/` to add a
-`simulated` or `alpaca` connection. Simulated accounts fill market orders at
-the latest stored candle. Alpaca paper mode uses
-`https://paper-api.alpaca.markets`; live mode uses `https://api.alpaca.markets`.
-Credentials are encrypted with `AEGIS_BROKER_ENCRYPTION_KEY` and are never
-returned. Live mode is refused unless `AEGIS_ALLOW_LIVE_TRADING=true`. Orders
-go through `POST .../brokers/{connection_id}/orders/` and can be canceled while
-open. Automatic broker strategy links run on new candles through the strategy
-sandbox and send target-position changes as market orders. New links start
-from the latest stored candle. A Celery Beat task catches up missed candles
-every 60 seconds, and live links need the same live-trading flag.
+`simulated`, `alpaca`, `binance`, `interactive_brokers` or `mt5_bridge`
+connection. Simulated accounts fill market orders at the latest stored candle.
+Alpaca paper mode uses `https://paper-api.alpaca.markets`; live mode uses
+`https://api.alpaca.markets`. Interactive Brokers needs the Client Portal
+gateway base URL, account id and optional token. The MT5 bridge needs a base
+URL and must expose `GET /account`, `GET /positions`, `POST /orders` and
+`DELETE /orders/{id}`. Credentials are encrypted with
+`AEGIS_BROKER_ENCRYPTION_KEY` (or the first key in `AEGIS_BROKER_ENCRYPTION_KEYS`)
+and are never returned. Rotate keys by putting the new key first in
+`AEGIS_BROKER_ENCRYPTION_KEYS` and running
+`python manage.py rotate_broker_credentials`. Withdrawal or transfer
+permissions on credentials are rejected.
+
+Live mode is refused unless `AEGIS_ALLOW_LIVE_TRADING=true`. A live connection
+starts as pending and needs approval by a second workspace owner or admin
+through `POST .../live-approval/approve/` with `accept_risk=true`. Orders go
+through `POST .../brokers/{connection_id}/orders/` and pass symbol mapping,
+minimums, lot and tick size, buying power and trading-hour checks first.
+Positions and orders stream to the page over
+`GET .../brokers/{connection_id}/stream/` (server-sent events).
+
+Automatic broker strategy links run on new candles through the strategy
+sandbox and send target-position changes as market orders. Paper strategy
+links on `/paper` can also choose the `broker` route and a broker connection.
+New links start from the latest stored candle. A Celery Beat task catches up
+missed candles every 60 seconds, monitors connection health every 5 minutes
+and runs reconciliation every 15 minutes. Reconciliation mismatches and
+connection failures open incidents and workspace alerts. See
+`documentation/compliance/broker-trading-review.md` before live trading.
 
 ### Data quality incidents and second provider
 

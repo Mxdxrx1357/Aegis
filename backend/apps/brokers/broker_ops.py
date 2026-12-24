@@ -1,0 +1,336 @@
+"""Connection updates, incidents, monitoring and reconciliation."""
+
+from decimal import Decimal, InvalidOperation
+
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+
+from apps.workspaces.services import raise_alert, resolve_alerts
+
+from .adapters import BrokerError, get_adapter
+from .models import (
+    BrokerConnection,
+    BrokerIncident,
+    BrokerOrder,
+    BrokerReconciliationReport,
+)
+from .order_checks import resolve_broker_symbol
+from .services import _audit, _position_quantity, place_broker_order
+
+
+def update_broker_connection(
+    connection: BrokerConnection, data: dict, actor=None
+) -> BrokerConnection:
+    """Update the connection name or symbol map. Credentials are not changed."""
+    fields = []
+    if "name" in data:
+        name = str(data["name"]).strip()
+        if not name:
+            raise ValidationError({"name": "Connection name cannot be empty."})
+        if (
+            BrokerConnection.objects.filter(
+                workspace=connection.workspace, name=name, is_active=True
+            )
+            .exclude(pk=connection.pk)
+            .exists()
+        ):
+            raise ValidationError({"name": "An active connection with this name exists."})
+        connection.name = name
+        fields.append("name")
+    if "symbol_map" in data:
+        mapping = data["symbol_map"] or {}
+        if not isinstance(mapping, dict):
+            raise ValidationError({"symbol_map": "Symbol map must be a JSON object."})
+        clean = {}
+        for key, value in mapping.items():
+            key_text = str(key).strip().upper()
+            value_text = str(value).strip().upper()
+            if key_text and value_text:
+                clean[key_text] = value_text
+        connection.symbol_map = clean
+        fields.append("symbol_map")
+    if fields:
+        connection.save(update_fields=[*fields, "updated_at"])
+        _audit(
+            connection,
+            "broker.connection_updated",
+            actor,
+            {"fields": fields},
+        )
+    return connection
+
+
+# --- Incidents, monitoring and reconciliation -------------------------------
+
+def _open_incident(connection, kind, summary, detail="", metadata=None):
+    now = timezone.now()
+    existing = BrokerIncident.objects.filter(
+        connection=connection,
+        kind=kind,
+        status__in=[BrokerIncident.STATUS_OPEN, BrokerIncident.STATUS_ACKNOWLEDGED],
+    ).first()
+    if existing is not None:
+        existing.last_seen_at = now
+        existing.detail = detail or existing.detail
+        existing.summary = summary[:250]
+        existing.save(update_fields=["last_seen_at", "detail", "summary"])
+        return existing
+    return BrokerIncident.objects.create(
+        connection=connection,
+        kind=kind,
+        summary=summary[:250],
+        detail=detail or "",
+        metadata=metadata or {},
+        last_seen_at=now,
+    )
+
+
+def _resolve_incidents(connection, kind=None, actor=None):
+    queryset = BrokerIncident.objects.filter(
+        connection=connection,
+        status__in=[BrokerIncident.STATUS_OPEN, BrokerIncident.STATUS_ACKNOWLEDGED],
+    )
+    if kind:
+        queryset = queryset.filter(kind=kind)
+    now = timezone.now()
+    return queryset.update(
+        status=BrokerIncident.STATUS_RESOLVED,
+        resolved_by=actor,
+        resolved_at=now,
+    )
+
+
+def open_connection_incident(connection, summary, detail):
+    """Open a connection incident and a workspace alert."""
+    _open_incident(connection, BrokerIncident.KIND_CONNECTION_ERROR, summary, detail)
+    try:
+        raise_alert(
+            workspace=connection.workspace,
+            kind="broker_health",
+            summary=summary[:200],
+            detail=detail or "",
+            source_type="broker_connection",
+            source_id=str(connection.pk),
+        )
+    except Exception:  # noqa: BLE001 - alert storage must not hide the check error.
+        pass
+
+
+def acknowledge_incident(incident: BrokerIncident, actor=None) -> BrokerIncident:
+    if incident.status == BrokerIncident.STATUS_OPEN:
+        incident.status = BrokerIncident.STATUS_ACKNOWLEDGED
+        incident.acknowledged_by = actor
+        incident.acknowledged_at = timezone.now()
+        incident.save(update_fields=["status", "acknowledged_by", "acknowledged_at"])
+        _audit(
+            incident.connection,
+            "broker.incident_acknowledged",
+            actor,
+            {"incident_id": str(incident.id), "kind": incident.kind},
+        )
+    return incident
+
+
+def resolve_incident(incident: BrokerIncident, actor=None) -> BrokerIncident:
+    if incident.status != BrokerIncident.STATUS_RESOLVED:
+        incident.status = BrokerIncident.STATUS_RESOLVED
+        incident.resolved_by = actor
+        incident.resolved_at = timezone.now()
+        incident.save(update_fields=["status", "resolved_by", "resolved_at"])
+        _audit(
+            incident.connection,
+            "broker.incident_resolved",
+            actor,
+            {"incident_id": str(incident.id), "kind": incident.kind},
+        )
+    return incident
+
+
+def monitor_broker_connections() -> dict:
+    """Check all active connections and raise alerts for failures."""
+    from .services import verify_broker_connection
+
+    results = {"checked": 0, "ok": 0, "failed": 0}
+    for connection in BrokerConnection.objects.filter(is_active=True).select_related(
+        "workspace"
+    ):
+        results["checked"] += 1
+        try:
+            verify_broker_connection(connection, actor=None)
+        except ValidationError:
+            results["failed"] += 1
+            raise_alert(
+                workspace=connection.workspace,
+                kind="broker_health",
+                summary=f"Broker connection failed: {connection.name}",
+                detail=connection.last_error or "Connection check failed.",
+                source_type="broker_connection",
+                source_id=str(connection.pk),
+            )
+        else:
+            results["ok"] += 1
+    return results
+
+
+def reconcile_broker_connection(
+    connection: BrokerConnection, actor=None
+) -> BrokerReconciliationReport:
+    """Compare local broker orders with the broker account and store a report."""
+    try:
+        adapter = get_adapter(connection)
+        account = adapter.get_account()
+        positions = adapter.list_positions()
+    except BrokerError as exc:
+        report = BrokerReconciliationReport.objects.create(
+            connection=connection,
+            status=BrokerReconciliationReport.STATUS_ERROR,
+            error=str(exc),
+            created_by=actor,
+        )
+        _open_incident(
+            connection,
+            BrokerIncident.KIND_RECONCILIATION_MISMATCH,
+            f"Reconciliation failed for {connection.name}",
+            str(exc),
+            {"report_id": str(report.id)},
+        )
+        raise_alert(
+            workspace=connection.workspace,
+            kind="broker_reconciliation",
+            summary=f"Reconciliation failed: {connection.name}",
+            detail=str(exc),
+            source_type="broker_connection",
+            source_id=str(connection.pk),
+        )
+        _audit(connection, "broker.reconciliation_run", actor, {"status": "error"})
+        return report
+
+    local: dict[str, Decimal] = {}
+    for order in connection.orders.filter(status=BrokerOrder.STATUS_FILLED):
+        symbol = (order.broker_symbol or order.symbol).upper()
+        amount = order.filled_quantity or Decimal("0")
+        local[symbol] = local.get(symbol, Decimal("0")) + (
+            amount if order.side == BrokerOrder.SIDE_BUY else -amount
+        )
+    remote: dict[str, Decimal] = {}
+    for row in positions:
+        symbol = str(row.get("symbol", "")).upper()
+        if not symbol:
+            continue
+        try:
+            remote[symbol] = remote.get(symbol, Decimal("0")) + Decimal(
+                str(row.get("qty", "0"))
+            )
+        except (InvalidOperation, ValueError):
+            continue
+    rows = []
+    mismatches = []
+    for symbol in sorted(set(local) | set(remote)):
+        local_qty = local.get(symbol, Decimal("0"))
+        remote_qty = remote.get(symbol, Decimal("0"))
+        difference = local_qty - remote_qty
+        row = {
+            "symbol": symbol,
+            "local_qty": format(local_qty.normalize(), "f"),
+            "broker_qty": format(remote_qty.normalize(), "f"),
+            "difference": format(difference.normalize(), "f"),
+        }
+        rows.append(row)
+        if abs(difference) > Decimal("0.00000001"):
+            mismatches.append(row)
+    status = (
+        BrokerReconciliationReport.STATUS_MISMATCH
+        if mismatches
+        else BrokerReconciliationReport.STATUS_OK
+    )
+    report = BrokerReconciliationReport.objects.create(
+        connection=connection,
+        status=status,
+        mismatch_count=len(mismatches),
+        summary={
+            "account": account,
+            "positions": rows,
+            "open_orders": connection.orders.filter(
+                status__in=[BrokerOrder.STATUS_PENDING, BrokerOrder.STATUS_SUBMITTED]
+            ).count(),
+        },
+        created_by=actor,
+    )
+    if mismatches:
+        _open_incident(
+            connection,
+            BrokerIncident.KIND_RECONCILIATION_MISMATCH,
+            f"Reconciliation mismatch on {connection.name}",
+            f"{len(mismatches)} symbol(s) differ between local orders and the broker.",
+            {"report_id": str(report.id), "symbols": [row["symbol"] for row in mismatches]},
+        )
+        raise_alert(
+            workspace=connection.workspace,
+            kind="broker_reconciliation",
+            summary=f"Reconciliation mismatch: {connection.name}",
+            detail=f"{len(mismatches)} symbol(s) differ between local orders and the broker.",
+            source_type="broker_connection",
+            source_id=str(connection.pk),
+        )
+    else:
+        resolve_alerts(
+            workspace=connection.workspace,
+            source_type="broker_connection",
+            source_id=str(connection.pk),
+            kind="broker_reconciliation",
+        )
+        _resolve_incidents(connection, BrokerIncident.KIND_RECONCILIATION_MISMATCH)
+    _audit(
+        connection,
+        "broker.reconciliation_run",
+        actor,
+        {"status": status, "mismatches": len(mismatches)},
+    )
+    return report
+
+
+def reconcile_broker_connections() -> dict:
+    results = {"checked": 0, "ok": 0, "mismatch": 0, "error": 0}
+    for connection in BrokerConnection.objects.filter(is_active=True).select_related(
+        "workspace"
+    ):
+        report = reconcile_broker_connection(connection)
+        results["checked"] += 1
+        results[report.status] = results.get(report.status, 0) + 1
+    return results
+
+
+# --- Target position helper for routed strategy links -----------------------
+
+def execute_target_position_order(
+    *,
+    connection: BrokerConnection,
+    instrument,
+    target_quantity,
+    actor=None,
+) -> BrokerOrder | None:
+    """Send a market order so the broker position matches ``target_quantity``."""
+    broker_symbol = resolve_broker_symbol(connection, instrument.symbol)
+    held = _position_quantity(connection, broker_symbol)
+    target = Decimal(target_quantity)
+    if target > held:
+        return place_broker_order(
+            connection=connection,
+            instrument=instrument,
+            symbol=instrument.symbol,
+            side=BrokerOrder.SIDE_BUY,
+            order_type=BrokerOrder.TYPE_MARKET,
+            quantity=target - held,
+            actor=actor,
+        )
+    if target < held:
+        return place_broker_order(
+            connection=connection,
+            instrument=instrument,
+            symbol=instrument.symbol,
+            side=BrokerOrder.SIDE_SELL,
+            order_type=BrokerOrder.TYPE_MARKET,
+            quantity=held - target,
+            actor=actor,
+        )
+    return None

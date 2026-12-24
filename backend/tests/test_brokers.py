@@ -255,6 +255,17 @@ class AlpacaAdapterTests(BrokerTestCase):
                 }
             ),
             FakeResponse([]),
+            # Pre-trade check reads buying power before the order is sent.
+            FakeResponse(
+                {
+                    "id": "acct",
+                    "cash": "1000",
+                    "equity": "1000",
+                    "buying_power": "2000",
+                    "currency": "USD",
+                    "status": "ACTIVE",
+                }
+            ),
             FakeResponse(
                 {
                     "id": "order-1",
