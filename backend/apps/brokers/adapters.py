@@ -192,6 +192,9 @@ class SimulatedBrokerAdapter:
             "filled_price": filled_price,
         }
 
+    def get_order_by_client_order_id(self, client_order_id: str) -> dict | None:
+        return None
+
 
 class AlpacaBrokerAdapter:
     """Alpaca REST adapter. Paper and live accounts use different base URLs."""
