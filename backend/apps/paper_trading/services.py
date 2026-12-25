@@ -2675,7 +2675,7 @@ def evaluate_paper_drift(*, workspace=None, now=None) -> int:
     max_return_gap = Decimal(str(getattr(settings, "PAPER_DRIFT_MAX_RETURN_GAP", 0.10)))
     max_drawdown_gap = Decimal(str(getattr(settings, "PAPER_DRIFT_MAX_DRAWDOWN_GAP", 0.10)))
     min_trades = int(getattr(settings, "PAPER_DRIFT_MIN_TRADES", 5))
-    auto_pause = bool(getattr(settings, "PAPER_DRIFT_AUTO_PAUSE_ENABLED", False))
+    auto_pause = bool(getattr(settings, "PAPER_DRIFT_AUTO_PAUSE_ENABLED", True))
     links = PaperStrategyLink.objects.filter(
         is_active=True,
         auto_paused=False,
@@ -2752,6 +2752,22 @@ def evaluate_paper_drift(*, workspace=None, now=None) -> int:
                 source_id=str(link.id),
                 kind=Alert.Kind.BACKTEST_DRIFT,
             )
+            if auto_pause and link.auto_paused and (
+                link.auto_pause_reason or ""
+            ).startswith("Paused by backtest-to-paper drift"):
+                link.auto_paused = False
+                link.auto_pause_reason = ""
+                link.auto_paused_at = None
+                link.last_error = ""
+                link.save(
+                    update_fields=[
+                        "auto_paused",
+                        "auto_pause_reason",
+                        "auto_paused_at",
+                        "last_error",
+                        "updated_at",
+                    ]
+                )
     return triggered
 
 
