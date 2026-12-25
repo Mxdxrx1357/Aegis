@@ -1,5 +1,7 @@
-import PaperPage from "@/features/paper/PaperPage";
+import dynamic from "next/dynamic";
 
-export default function Page() {
-  return <PaperPage />;
+const Page = dynamic(() => import("@/features/paper/PaperPage"));
+
+export default function Route() {
+  return <Page />;
 }

@@ -1,5 +1,7 @@
-import BrokersPage from "@/features/brokers/BrokersPage";
+import dynamic from "next/dynamic";
 
-export default function Page() {
-  return <BrokersPage />;
+const Page = dynamic(() => import("@/features/brokers/BrokersPage"));
+
+export default function Route() {
+  return <Page />;
 }

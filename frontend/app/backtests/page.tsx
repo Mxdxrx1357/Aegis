@@ -1,5 +1,7 @@
-import BacktestsPage from "@/features/backtesting/BacktestsPage";
+import dynamic from "next/dynamic";
 
-export default function Page() {
-  return <BacktestsPage />;
+const Page = dynamic(() => import("@/features/backtesting/BacktestsPage"));
+
+export default function Route() {
+  return <Page />;
 }
