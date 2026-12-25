@@ -848,7 +848,7 @@ class OperationsSummaryView(APIView):
         membership = get_membership_or_404(request.user, workspace_id)
         workspace = membership.workspace
         open_alerts = Alert.objects.filter(
-            workspace=workspace, status=Alert.Status.OPEN
+            workspace=workspace, is_resolved=False
         ).count()
         heartbeats = [
             {

@@ -371,7 +371,7 @@ class AlertDelivery(models.Model):
                 name="alert_delivery_unique_event_recipient",
             ),
             models.CheckConstraint(
-                condition=Q(channel__in=["email", "webhook"]),
+                condition=Q(channel__in=["email", "webhook", "push"]),
                 name="alert_delivery_valid_channel",
             ),
             models.CheckConstraint(

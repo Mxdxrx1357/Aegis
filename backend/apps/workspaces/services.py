@@ -577,6 +577,8 @@ def update_notification_settings(
     quiet_hours_end=_UNSET,
     email_min_severity=_UNSET,
     webhook_min_severity=_UNSET,
+    push_device_tokens=_UNSET,
+    push_min_severity=_UNSET,
     escalation_minutes=_UNSET,
     webhook_format=_UNSET,
     actor: User | None = None,
@@ -585,6 +587,8 @@ def update_notification_settings(
     changes = {}
     if email_enabled is not None:
         changes["email_enabled"] = bool(email_enabled)
+    if push_device_tokens is not _UNSET:
+        changes["push_device_tokens"] = list(push_device_tokens or [])
     if webhook_url is not None:
         url = str(webhook_url).strip()
         if url and not (url.startswith("http://") or url.startswith("https://")):
@@ -603,6 +607,7 @@ def update_notification_settings(
     for field, value in (
         ("email_min_severity", email_min_severity),
         ("webhook_min_severity", webhook_min_severity),
+        ("push_min_severity", push_min_severity),
     ):
         if value is _UNSET:
             continue
