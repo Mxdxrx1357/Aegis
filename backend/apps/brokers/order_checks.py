@@ -214,6 +214,17 @@ def check_broker_order(
 
     # Daily loss limit for live connections.
     max_daily_loss = getattr(settings, "BROKER_MAX_DAILY_LOSS", None)
+    # Prefer the workspace-level portfolio limit when it is configured.
+    try:
+        from apps.workspaces.models import WorkspacePortfolioLimits
+
+        workspace_limits = WorkspacePortfolioLimits.objects.filter(
+            workspace=connection.workspace
+        ).first()
+        if workspace_limits is not None and workspace_limits.max_daily_loss is not None:
+            max_daily_loss = workspace_limits.max_daily_loss
+    except Exception:  # noqa: BLE001
+        pass
     if (
         max_daily_loss
         and connection.mode == BrokerConnection.MODE_LIVE
