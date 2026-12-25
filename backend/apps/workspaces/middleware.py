@@ -55,13 +55,18 @@ class ApiTokenScopeMiddleware:
                 minute_bucket = int(time.time() // 60)
                 cache_key = f"ratelimit:api_token:{token.id}:{minute_bucket}"
                 try:
-                    current = cache.get(cache_key, 0)
-                    if current >= limit:
+                    if not cache.add(cache_key, 0, timeout=120):
+                        pass
+                    try:
+                        current = cache.incr(cache_key)
+                    except ValueError:
+                        cache.set(cache_key, 1, timeout=120)
+                        current = 1
+                    if current > limit:
                         return JsonResponse(
                             {"detail": "Rate limit exceeded.", "code": "rate_limited"},
                             status=429,
                         )
-                    cache.set(cache_key, current + 1, timeout=120)
                 except Exception:  # noqa: BLE001
                     pass
         return self.get_response(request)

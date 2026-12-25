@@ -3,8 +3,6 @@
 import os
 import uuid
 
-from django.conf import settings
-
 
 def feature_enabled(name: str, *, user_id=None) -> bool:
     """Return True if the named feature flag is on for the given user."""
