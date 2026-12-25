@@ -6,7 +6,6 @@ duplicate bars, price outliers and clock drift (future timestamps).
 """
 
 from datetime import datetime, timedelta, timezone as dt_timezone
-import math
 from decimal import Decimal
 
 from django.conf import settings
@@ -163,31 +162,19 @@ def check_candle_quality(
             if len(invalid_samples) < 5:
                 invalid_samples.append(_iso(timestamp))
             continue
-        try:
-            bad = False
-            for v in values:
-                if v is None:
-                    bad = True
-                    break
-                try:
-                    if not getattr(v, "is_finite", lambda: True)():
-                        bad = True
-                        break
-                except (TypeError, ValueError):
-                    pass
-                if v <= 0:
-                    bad = True
-                    break
-            if bad:
-                invalid_count += 1
-                if len(invalid_samples) < 5:
-                    invalid_samples.append(_iso(timestamp))
-                continue
-            if volume is not None and volume < 0:
-                invalid_count += 1
-                if len(invalid_samples) < 5:
-                    invalid_samples.append(_iso(timestamp))
-        except Exception:  # noqa: BLE001
+        bad = False
+        for v in values:
+            if v is None:
+                bad = True
+                break
+            finite = getattr(v, "is_finite", None)
+            if finite is not None and not finite():
+                bad = True
+                break
+            if v <= 0:
+                bad = True
+                break
+        if bad or (volume is not None and volume < 0):
             invalid_count += 1
             if len(invalid_samples) < 5:
                 invalid_samples.append(_iso(timestamp))

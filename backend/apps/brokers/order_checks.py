@@ -208,7 +208,9 @@ def check_broker_order(
                 )
         except (BrokerError, InvalidOperation, ValueError):
             pass
-    checks["position_limit"] = "ok" if max_position else "disabled"
+    checks["position_limit"] = (
+        "ok" if (max_position and connection.mode == BrokerConnection.MODE_LIVE) else "disabled"
+    )
 
     # Daily loss limit for live connections.
     max_daily_loss = getattr(settings, "BROKER_MAX_DAILY_LOSS", None)
@@ -243,7 +245,9 @@ def check_broker_order(
                 )
         except (InvalidOperation, ValueError):
             pass
-    checks["daily_loss_limit"] = "ok" if max_daily_loss else "disabled"
+    checks["daily_loss_limit"] = (
+        "ok" if (max_daily_loss and connection.mode == BrokerConnection.MODE_LIVE) else "disabled"
+    )
 
     # Buying power for buy orders.
     if side == "buy":
