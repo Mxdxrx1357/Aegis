@@ -240,6 +240,40 @@ class AlpacaAdapterTests(BrokerTestCase):
         self.assertEqual(paper.base_url, "https://paper-api.alpaca.markets")
         self.assertEqual(live.base_url, "https://api.alpaca.markets")
 
+    @patch("apps.brokers.services.get_adapter")
+    def test_timeout_recovery_updates_order_instead_of_rejecting(self, mock_get_adapter):
+        connection = self.make_connection()
+        mock_adapter = mock_get_adapter.return_value
+        mock_adapter.submit_order.side_effect = BrokerError("timeout")
+        mock_adapter.list_positions.return_value = []
+        mock_adapter.get_latest_price.return_value = None
+        mock_adapter.get_order_by_client_order_id.return_value = {
+            "broker_order_id": "broker-1",
+            "status": "filled",
+            "filled_quantity": Decimal("1"),
+            "filled_price": Decimal("100"),
+        }
+        # Pre-trade check: buying power sufficient.
+        mock_adapter.get_account.return_value = {
+            "buying_power": "2000",
+            "cash": "1000",
+            "equity": "1000",
+            "currency": "USD",
+            "status": "ACTIVE",
+        }
+        order = place_broker_order(
+            connection=connection,
+            symbol="AAPL",
+            side="buy",
+            order_type="market",
+            quantity="1",
+            client_order_id="cid-1",
+            actor=self.user,
+        )
+        self.assertEqual(order.status, "filled")
+        self.assertEqual(order.broker_order_id, "broker-1")
+        self.assertEqual(order.filled_quantity, Decimal("1"))
+
     def test_account_and_order_mapping(self):
         connection = self.make_connection()
         responses = [
