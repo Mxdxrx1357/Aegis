@@ -167,39 +167,44 @@ def approve_version_live_approval(
         raise ValidationError({"detail": "An actor is required."})
     if not confirm_review:
         raise ValidationError({"confirm_review": "Confirm that you reviewed this version diff."})
-    approval = _approval(version)
-    if approval is None or approval.status != StrategyVersionApproval.Status.PENDING:
-        raise ValidationError(
-            {"detail": "Live approval must be pending before it can be approved."}
+    with transaction.atomic():
+        approval = (
+            StrategyVersionApproval.objects.select_for_update()
+            .filter(strategy_version=version)
+            .first()
         )
-    if approval.requested_by_id is not None and approval.requested_by_id == actor.id:
-        raise ValidationError(
-            {"detail": "A different workspace member must approve this strategy version."}
+        if approval is None or approval.status != StrategyVersionApproval.Status.PENDING:
+            raise ValidationError(
+                {"detail": "Live approval must be pending before it can be approved."}
+            )
+        if approval.requested_by_id is not None and approval.requested_by_id == actor.id:
+            raise ValidationError(
+                {"detail": "A different workspace member must approve this strategy version."}
+            )
+        if version.created_by_id is not None and version.created_by_id == actor.id:
+            raise ValidationError(
+                {"detail": "The version creator cannot approve their own strategy version."}
+            )
+        now = timezone.now()
+        digest = version_content_hash(version)
+        approval.status = StrategyVersionApproval.Status.APPROVED
+        approval.content_hash = digest
+        approval.approved_by = actor
+        approval.approved_at = now
+        approval.rejection_reason = ""
+        approval.save()
+        record_audit_event(
+            workspace=version.strategy.workspace,
+            action="strategy.version_live_approval_granted",
+            actor=actor,
+            target_type="strategy_version",
+            target_id=str(version.id),
+            metadata={
+                "strategy_id": str(version.strategy_id),
+                "version": version.version,
+                "content_hash": digest,
+            },
         )
-    if version.created_by_id is not None and version.created_by_id == actor.id:
-        raise ValidationError(
-            {"detail": "The version creator cannot approve their own strategy version."}
-        )
-    now = timezone.now()
-    digest = version_content_hash(version)
-    approval.status = StrategyVersionApproval.Status.APPROVED
-    approval.content_hash = digest
-    approval.approved_by = actor
-    approval.approved_at = now
-    approval.rejection_reason = ""
-    approval.save()
-    record_audit_event(
-        workspace=version.strategy.workspace,
-        action="strategy.version_live_approval_granted",
-        actor=actor,
-        target_type="strategy_version",
-        target_id=str(version.id),
-        metadata={
-            "strategy_id": str(version.strategy_id),
-            "version": version.version,
-            "content_hash": digest,
-        },
-    )
     return approval
 
 
@@ -208,28 +213,33 @@ def reject_version_live_approval(
 ) -> StrategyVersionApproval:
     if actor is None:
         raise ValidationError({"detail": "An actor is required."})
-    approval = _approval(version)
-    if approval is None or approval.status != StrategyVersionApproval.Status.PENDING:
-        raise ValidationError(
-            {"detail": "Live approval must be pending before it can be rejected."}
+    with transaction.atomic():
+        approval = (
+            StrategyVersionApproval.objects.select_for_update()
+            .filter(strategy_version=version)
+            .first()
         )
-    approval.status = StrategyVersionApproval.Status.REJECTED
-    approval.approved_by = None
-    approval.approved_at = None
-    approval.rejection_reason = (reason or "").strip()[:1000]
-    approval.save()
-    record_audit_event(
-        workspace=version.strategy.workspace,
-        action="strategy.version_live_approval_rejected",
-        actor=actor,
-        target_type="strategy_version",
-        target_id=str(version.id),
-        metadata={
-            "strategy_id": str(version.strategy_id),
-            "version": version.version,
-            "reason": approval.rejection_reason,
-        },
-    )
+        if approval is None or approval.status != StrategyVersionApproval.Status.PENDING:
+            raise ValidationError(
+                {"detail": "Live approval must be pending before it can be rejected."}
+            )
+        approval.status = StrategyVersionApproval.Status.REJECTED
+        approval.approved_by = None
+        approval.approved_at = None
+        approval.rejection_reason = (reason or "").strip()[:1000]
+        approval.save()
+        record_audit_event(
+            workspace=version.strategy.workspace,
+            action="strategy.version_live_approval_rejected",
+            actor=actor,
+            target_type="strategy_version",
+            target_id=str(version.id),
+            metadata={
+                "strategy_id": str(version.strategy_id),
+                "version": version.version,
+                "reason": approval.rejection_reason,
+            },
+        )
     return approval
 
 

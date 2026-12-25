@@ -213,6 +213,7 @@ def place_broker_order(
     instrument=None,
     client_order_id: str | None = None,
     actor=None,
+    now=None,
 ) -> BrokerOrder:
     client_order_id = str(client_order_id or "").strip()
     if len(client_order_id) > 120:
@@ -267,6 +268,7 @@ def place_broker_order(
             quantity=quantity,
             limit_price=limit_price,
             instrument=instrument,
+            now=now,
         )
     except BrokerError as exc:
         raise ValidationError({"detail": str(exc)}) from exc
@@ -972,73 +974,79 @@ def approve_live_approval(
 ) -> BrokerConnection:
     if not settings.ALLOW_LIVE_TRADING:
         raise ValidationError({"detail": "Live trading is disabled on this server."})
-    if connection.workspace.live_trading_paused:
-        raise ValidationError(
-            {"detail": "Live trading is paused for this workspace."}
-        )
-    if connection.mode != BrokerConnection.MODE_LIVE:
-        raise ValidationError({"detail": "Only a live connection needs approval."})
-    if connection.live_approval_status != BrokerConnection.LIVE_APPROVAL_PENDING:
-        raise ValidationError({"detail": "No live approval request is pending."})
+    if actor is None:
+        raise ValidationError({"detail": "An approver is required."})
     if not accept_risk:
         raise ValidationError(
             {"accept_risk": "Confirm the live trading risk terms before approval."}
         )
-    if actor is None:
-        raise ValidationError({"detail": "An approver is required."})
-    if connection.live_approval_requested_by_id == actor.id:
-        raise ValidationError(
-            {"detail": "A different workspace member must approve live mode."}
+    with transaction.atomic():
+        locked = BrokerConnection.objects.select_for_update().get(pk=connection.pk)
+        if locked.workspace.live_trading_paused:
+            raise ValidationError(
+                {"detail": "Live trading is paused for this workspace."}
+            )
+        if locked.mode != BrokerConnection.MODE_LIVE:
+            raise ValidationError({"detail": "Only a live connection needs approval."})
+        if locked.live_approval_status != BrokerConnection.LIVE_APPROVAL_PENDING:
+            raise ValidationError({"detail": "No live approval request is pending."})
+        if locked.live_approval_requested_by_id == actor.id:
+            raise ValidationError(
+                {"detail": "A different workspace member must approve live mode."}
+            )
+        locked.live_approval_status = BrokerConnection.LIVE_APPROVAL_APPROVED
+        locked.live_approved_by = actor
+        locked.live_approved_at = timezone.now()
+        locked.live_rejection_reason = ""
+        locked.save(
+            update_fields=[
+                "live_approval_status",
+                "live_approved_by",
+                "live_approved_at",
+                "live_rejection_reason",
+                "updated_at",
+            ]
         )
-    connection.live_approval_status = BrokerConnection.LIVE_APPROVAL_APPROVED
-    connection.live_approved_by = actor
-    connection.live_approved_at = timezone.now()
-    connection.live_rejection_reason = ""
-    connection.save(
-        update_fields=[
-            "live_approval_status",
-            "live_approved_by",
-            "live_approved_at",
-            "live_rejection_reason",
-            "updated_at",
-        ]
-    )
-    _audit(
-        connection,
-        "broker.live_approval_granted",
-        actor,
-        {
-            "terms_version": getattr(settings, "BROKER_LIVE_TERMS_VERSION", ""),
-            "risk_acknowledged": True,
-        },
-    )
-    return connection
+        _audit(
+            locked,
+            "broker.live_approval_granted",
+            actor,
+            {
+                "terms_version": getattr(settings, "BROKER_LIVE_TERMS_VERSION", ""),
+                "risk_acknowledged": True,
+            },
+        )
+    return locked
 
 
 def reject_live_approval(
     connection: BrokerConnection, actor, reason: str = ""
 ) -> BrokerConnection:
-    if connection.mode != BrokerConnection.MODE_LIVE:
-        raise ValidationError({"detail": "Only a live connection needs approval."})
-    connection.live_approval_status = BrokerConnection.LIVE_APPROVAL_REJECTED
-    connection.live_approved_by = None
-    connection.live_approved_at = None
-    connection.live_rejection_reason = (reason or "")[:300]
-    connection.save(
-        update_fields=[
-            "live_approval_status",
-            "live_approved_by",
-            "live_approved_at",
-            "live_rejection_reason",
-            "updated_at",
-        ]
-    )
-    _audit(
-        connection,
-        "broker.live_approval_rejected",
-        actor,
-        {"reason": connection.live_rejection_reason},
-    )
-    return connection
+    with transaction.atomic():
+        locked = BrokerConnection.objects.select_for_update().get(pk=connection.pk)
+        if locked.mode != BrokerConnection.MODE_LIVE:
+            raise ValidationError({"detail": "Only a live connection needs approval."})
+        if locked.live_approval_status != BrokerConnection.LIVE_APPROVAL_PENDING:
+            raise ValidationError({"detail": "No live approval request is pending."})
+        locked.live_approval_status = BrokerConnection.LIVE_APPROVAL_REJECTED
+        locked.live_approved_by = None
+        locked.live_approved_at = None
+        locked.live_rejection_reason = (reason or "")[:300]
+        locked.save(
+            update_fields=[
+                "live_approval_status",
+                "live_approved_by",
+                "live_approved_at",
+                "live_rejection_reason",
+                "updated_at",
+            ]
+        )
+        _audit(
+            locked,
+            "broker.live_approval_rejected",
+            actor,
+            {"reason": locked.live_rejection_reason},
+        )
+    return locked
 
 

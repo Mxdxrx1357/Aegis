@@ -194,6 +194,7 @@ class OrderCheckTests(BrokerBase):
                 order_type="market",
                 quantity="1",
                 actor=self.user,
+                now=utc(12),
             )
         self.assertIn("market is closed", str(ctx.exception))
 

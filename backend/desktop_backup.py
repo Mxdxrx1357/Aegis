@@ -17,6 +17,25 @@ def database_path() -> Path:
     return Path(__file__).resolve().parent / "db.sqlite3"
 
 
+def required_migrations() -> dict[str, str]:
+    """Return the latest migration file for each app that has migrations."""
+    base = Path(__file__).resolve().parent
+    result: dict[str, str] = {}
+    apps_dir = base / "apps"
+    for app_dir in sorted(apps_dir.iterdir()):
+        migrations_dir = app_dir / "migrations"
+        if not migrations_dir.is_dir():
+            continue
+        files = sorted(
+            path.name
+            for path in migrations_dir.glob("[0-9]*.py")
+            if path.name != "__init__.py"
+        )
+        if files:
+            result[app_dir.name] = files[-1]
+    return result
+
+
 def _validate_sqlite(path: Path) -> None:
     if not path.is_file():
         raise FileNotFoundError(f"Database file not found: {path}")

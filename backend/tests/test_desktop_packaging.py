@@ -127,3 +127,30 @@ class DesktopSchedulerTests(SimpleTestCase):
         self.assertTrue(scheduler.is_running)
         scheduler.stop(timeout=2.0)
         self.assertFalse(scheduler.is_running)
+
+
+EXPECTED_DESKTOP_MIGRATIONS = {
+    "accounts": "0003_usersession.py",
+    "backtesting": "0006_backtestrun_cache_key.py",
+    "brokers": "0004_brokerorder_client_order_id_and_more.py",
+    "mailer": "0001_initial.py",
+    "markets": "0004_remove_marketqualityincident_market_quality_unique_open_incident_and_more.py",
+    "paper_trading": "0008_paperstrategylink_broker_connection_and_more.py",
+    "reporting": "0001_initial.py",
+    "strategies": "0004_strategyversionapproval.py",
+    "workspaces": "0015_workspaceinvitation.py",
+}
+
+
+class DesktopMigrationDriftTests(SimpleTestCase):
+    def test_required_migration_list_matches_migration_folders(self):
+        from desktop_backup import required_migrations
+
+        actual = required_migrations()
+        self.assertEqual(
+            actual,
+            EXPECTED_DESKTOP_MIGRATIONS,
+            "Desktop required migration list drifted. Update "
+            "EXPECTED_DESKTOP_MIGRATIONS and desktop_backup.required_migrations "
+            "together when a migration is added.",
+        )
