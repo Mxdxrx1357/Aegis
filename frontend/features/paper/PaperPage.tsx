@@ -1,5 +1,6 @@
 "use client";
 
+import Page from "@/components/Page";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -690,7 +691,7 @@ export default function PaperPage() {
   }
 
   return (
-    <main className="page">
+    <Page>
       <AppHeader
         title="Paper trading"
         user={user}
@@ -1723,6 +1724,6 @@ export default function PaperPage() {
           ) : null}
         </>
       )}
-    </main>
+    </Page>
   );
 }

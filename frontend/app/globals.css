@@ -145,6 +145,54 @@ body {
   white-space: nowrap;
 }
 
+.page[data-mobile="true"] .table-wrap {
+  overflow-x: visible;
+}
+
+.page[data-mobile="true"] .table,
+.page[data-mobile="true"] .table tbody,
+.page[data-mobile="true"] .table tr,
+.page[data-mobile="true"] .table td {
+  display: block;
+  width: 100%;
+}
+
+.page[data-mobile="true"] .table thead {
+  display: none;
+}
+
+.page[data-mobile="true"] .table tr {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  margin-bottom: 10px;
+  padding: 4px 10px;
+}
+
+.page[data-mobile="true"] .table tr:last-child {
+  margin-bottom: 0;
+}
+
+.page[data-mobile="true"] .table td {
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--border);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.page[data-mobile="true"] .table td:last-child {
+  border-bottom: 0;
+}
+
+.page[data-mobile="true"] .table td[data-label]::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
 .header-user {
   display: flex;
   align-items: center;

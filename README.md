@@ -469,6 +469,7 @@ development only.
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `aegis` / `aegis` | Database credentials. |
 | `POSTGRES_HOST` / `POSTGRES_PORT` | `127.0.0.1` / `5432` | Database address. |
 | `CELERY_BROKER_URL` | `redis://127.0.0.1:6379/0` | Celery broker. |
+| `EVENTS_REDIS_URL` | `CELERY_BROKER_URL` | Redis pub/sub URL for event wakes. Set empty to keep notifications in one process. |
 | `BINANCE_KLINE_STREAM_URL` | `wss://stream.binance.com:9443` | Binance websocket base URL. |
 | `REALTIME_STREAM_REFRESH_SECONDS` | `60` | Seconds between stream subscription refreshes. |
 | `REALTIME_STREAM_DISCOVERY_SECONDS` | `2` | Seconds between checks for active stream list changes. |

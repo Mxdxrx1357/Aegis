@@ -607,28 +607,21 @@ def _check_risk_limits(
     price: Decimal,
 ) -> None:
     """Raise ``ValidationError`` when an order breaks an account risk limit."""
-    errors = {}
-    notional = quantity * price
-    if account.max_order_value is not None and notional > account.max_order_value:
-        errors["order_value"] = "Order value exceeds the account maximum order value."
+    from apps.risk import check_account_risk_limits
+
     current = held_quantity(account, instrument)
-    delta = quantity if side == PaperOrder.Side.BUY else -quantity
-    new_quantity = current + delta
-    # Position and daily loss limits only block orders that increase risk.
-    # Orders that reduce or close a long or short position always pass.
-    increasing = abs(new_quantity) > abs(current)
-    if increasing and account.max_position_value is not None:
-        if abs(new_quantity) * price > account.max_position_value:
-            errors["position"] = (
-                "Position value would exceed the account maximum position value."
-            )
-    if increasing and account.daily_loss_limit is not None:
-        if _daily_loss(account) >= account.daily_loss_limit:
-            errors["daily_loss"] = (
-                "Daily loss limit reached. New risk is blocked until the next UTC day."
-            )
-    if errors:
-        raise ValidationError(errors)
+    daily_loss_reached = (
+        account.daily_loss_limit is not None
+        and _daily_loss(account) >= account.daily_loss_limit
+    )
+    check_account_risk_limits(
+        account=account,
+        quantity=quantity,
+        side=side,
+        price=price,
+        current_quantity=current,
+        daily_loss_reached=daily_loss_reached,
+    )
 
 
 def _workspace_exposure_inputs(workspace_id):
@@ -1386,6 +1379,17 @@ def place_order(
     else:
         check_price = _slippage_price(account, side, market_price)
     _check_risk_limits(account, instrument, side, quantity, check_price)
+    if source_link is not None:
+        from apps.risk import check_strategy_link_risk_limits
+
+        check_strategy_link_risk_limits(
+            max_order_value=source_link.max_order_value,
+            max_position_value=source_link.max_position_value,
+            quantity=quantity,
+            side=side,
+            price=check_price,
+            current_quantity=held_quantity(source_link.account, instrument),
+        )
     _check_portfolio_limits(
         account,
         instrument,
@@ -1677,6 +1681,9 @@ def _validate_link_route(route, broker_connection, workspace_id, strategy_versio
     return errors
 
 
+_UNSET = object()
+
+
 def create_strategy_link(
     *,
     account: PaperAccount,
@@ -1687,6 +1694,8 @@ def create_strategy_link(
     parameters=None,
     route=None,
     broker_connection=None,
+    max_order_value=None,
+    max_position_value=None,
     created_by=None,
 ) -> PaperStrategyLink:
     """Link a strategy version to a paper account for automatic trading.
@@ -1732,6 +1741,8 @@ def create_strategy_link(
             parameters=parameters,
             route=route,
             broker_connection=broker_connection if route == PaperStrategyLink.ROUTE_BROKER else None,
+            max_order_value=max_order_value,
+            max_position_value=max_position_value,
             last_candle_at=_latest_candle_time(instrument, timeframe),
             created_by=created_by,
         )
@@ -1758,6 +1769,8 @@ def update_strategy_link(
     parameters=None,
     route=None,
     broker_connection=None,
+    max_order_value=_UNSET,
+    max_position_value=_UNSET,
     actor=None,
 ) -> PaperStrategyLink:
     """Change the active flag, order size, parameters or route of a link."""
@@ -1788,6 +1801,10 @@ def update_strategy_link(
         changes["quantity"] = _quantity(value)
     if parameters is not None:
         changes["parameters"] = _clean_parameters(parameters)
+    if max_order_value is not _UNSET:
+        changes["max_order_value"] = max_order_value
+    if max_position_value is not _UNSET:
+        changes["max_position_value"] = max_position_value
     with transaction.atomic():
         locked = PaperStrategyLink.objects.select_for_update().get(pk=link.pk)
         was_auto_paused = locked.auto_paused
@@ -1827,7 +1844,20 @@ def update_strategy_link(
                 actor=actor,
                 target_type="paper_strategy_link",
                 target_id=str(locked.id),
-                metadata={"is_active": locked.is_active},
+                metadata={
+                    "is_active": locked.is_active,
+                    "fields": sorted(changes),
+                    "max_order_value": (
+                        None
+                        if locked.max_order_value is None
+                        else format(locked.max_order_value, "f")
+                    ),
+                    "max_position_value": (
+                        None
+                        if locked.max_position_value is None
+                        else format(locked.max_position_value, "f")
+                    ),
+                },
             )
             if was_auto_paused and resuming:
                 resolve_alerts(
@@ -2081,6 +2111,8 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
                     instrument=locked.instrument,
                     target_quantity=target,
                     actor=locked.created_by,
+                    max_order_value=locked.max_order_value,
+                    max_position_value=locked.max_position_value,
                 )
             except ValidationError as exc:
                 error = _first_error_message(exc)[:200]

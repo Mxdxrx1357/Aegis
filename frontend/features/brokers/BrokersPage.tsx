@@ -1,5 +1,6 @@
 "use client";
 
+import Page from "@/components/Page";
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -588,7 +589,7 @@ export default function BrokersPage() {
   }
 
   return (
-    <main className="page">
+    <Page>
       <AppHeader
         title="Brokers"
         user={user}
@@ -1451,6 +1452,6 @@ export default function BrokersPage() {
           ) : null}
         </>
       )}
-    </main>
+    </Page>
   );
 }

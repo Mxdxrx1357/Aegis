@@ -111,6 +111,8 @@ class PaperStrategyLinkSerializer(serializers.ModelSerializer):
             "timeframe",
             "quantity",
             "parameters",
+            "max_order_value",
+            "max_position_value",
             "is_active",
             "auto_paused",
             "auto_pause_reason",
@@ -135,6 +137,12 @@ class PaperStrategyLinkCreateSerializer(serializers.Serializer):
     timeframe = serializers.CharField(max_length=4)
     quantity = serializers.DecimalField(max_digits=36, decimal_places=12)
     parameters = serializers.JSONField(required=False, default=dict)
+    max_order_value = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_position_value = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
     route = serializers.ChoiceField(choices=PaperStrategyLink.ROUTE_CHOICES, required=False)
     broker_connection_id = serializers.UUIDField(required=False, allow_null=True)
 
@@ -150,6 +158,12 @@ class PaperStrategyLinkUpdateSerializer(serializers.Serializer):
         max_digits=36, decimal_places=12, required=False
     )
     parameters = serializers.JSONField(required=False)
+    max_order_value = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_position_value = serializers.DecimalField(
+        max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
     route = serializers.ChoiceField(choices=PaperStrategyLink.ROUTE_CHOICES, required=False)
     broker_connection_id = serializers.UUIDField(required=False, allow_null=True)
 

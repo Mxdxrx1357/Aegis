@@ -54,6 +54,8 @@ class LocalProcessSandboxRunner:
         *,
         timeout: float = LOCAL_TIMEOUT,
         max_output_bytes: int = LOCAL_MAX_OUTPUT_BYTES,
+        memory_limit_mb: int = 256,
+        max_processes: int = 64,
         python_command: Sequence[str] | None = None,
         harness: str | Path | None = None,
     ):
@@ -61,10 +63,39 @@ class LocalProcessSandboxRunner:
             raise ValueError("timeout must be greater than zero.")
         if max_output_bytes < 1:
             raise ValueError("max_output_bytes must be at least 1.")
+        if memory_limit_mb < 16:
+            raise ValueError("memory_limit_mb must be at least 16.")
+        if max_processes < 0:
+            raise ValueError("max_processes cannot be negative.")
         self.timeout = timeout
         self.max_output_bytes = max_output_bytes
+        self.memory_limit_mb = memory_limit_mb
+        self.max_processes = max_processes
         self.python_command = list(python_command) if python_command else [sys.executable]
         self.harness = Path(harness) if harness is not None else default_harness_path()
+
+    def _resource_limits(self):
+        """Return a pre-exec hook that caps memory, CPU time and processes."""
+        if os.name == "nt":
+            return None
+        memory_bytes = self.memory_limit_mb * 1024 * 1024
+        cpu_seconds = max(1, int(self.timeout) + 1)
+        max_processes = self.max_processes
+
+        def apply_limits():
+            import resource
+
+            resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
+            resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+            if max_processes:
+                try:
+                    resource.setrlimit(
+                        resource.RLIMIT_NPROC, (max_processes, max_processes)
+                    )
+                except (ValueError, OSError):
+                    pass
+
+        return apply_limits
 
     def build_command(self) -> list[str]:
         if getattr(sys, "frozen", False):
@@ -106,6 +137,7 @@ class LocalProcessSandboxRunner:
                     cwd=workdir,
                     env=self._environment(workdir),
                     creationflags=creationflags,
+                    preexec_fn=self._resource_limits(),
                 )
         except FileNotFoundError as exc:
             raise StrategySandboxError(

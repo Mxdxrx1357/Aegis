@@ -1,0 +1,169 @@
+"""Change notifications for streaming views.
+
+Each process keeps a local version counter for every topic. Streams wait on
+that counter and wake as soon as the topic changes.
+
+``notify`` also publishes the topic to Redis pub/sub when a Redis URL is
+configured. Every process that waits on a stream subscribes to the wildcard
+channel, so a change made by a Celery worker or another web process wakes the
+stream at once. When Redis is not configured (for example ``memory://`` in
+tests) or cannot be reached, notifications stay inside the process and the
+stream fallback poll still picks up the change.
+"""
+
+import contextlib
+import logging
+import threading
+import time
+
+logger = logging.getLogger(__name__)
+
+CHANNEL_PREFIX = "aegis:events:"
+PUBLISH_RETRY_SECONDS = 5.0
+LISTEN_RETRY_MIN_SECONDS = 0.5
+LISTEN_RETRY_MAX_SECONDS = 30.0
+
+_condition = threading.Condition()
+_versions: dict[str, int] = {}
+_publisher = None
+_publisher_lock = threading.Lock()
+_unavailable_until = 0.0
+_listener = None
+_listener_lock = threading.Lock()
+_stop_listener = threading.Event()
+
+
+def _redis_url() -> str:
+    try:
+        from django.conf import settings
+
+        url = getattr(settings, "EVENTS_REDIS_URL", "")
+    except Exception:  # noqa: BLE001 - keep notifications usable without settings
+        return ""
+    url = str(url or "").strip()
+    return url if url.startswith(("redis://", "rediss://")) else ""
+
+
+def _redis_from_url(url: str, **kwargs):
+    import redis
+
+    return redis.Redis.from_url(url, **kwargs)
+
+
+def _close(client) -> None:
+    if client is not None:
+        with contextlib.suppress(Exception):
+            client.close()
+
+
+def _bump(topic: str) -> None:
+    with _condition:
+        _versions[topic] = _versions.get(topic, 0) + 1
+        _condition.notify_all()
+
+
+def notify(topic: str) -> None:
+    """Publish a change on ``topic`` and wake waiters in every process."""
+    _bump(topic)
+    _publish(topic)
+
+
+def _publish(topic: str) -> None:
+    global _publisher, _unavailable_until
+    url = _redis_url()
+    if not url:
+        return
+    with _publisher_lock:
+        if time.monotonic() < _unavailable_until:
+            return
+        try:
+            if _publisher is None:
+                _publisher = _redis_from_url(
+                    url, socket_connect_timeout=0.25, socket_timeout=0.25
+                )
+            _publisher.publish(CHANNEL_PREFIX + topic, topic)
+        except Exception as exc:  # noqa: BLE001 - Redis is an optional wake path
+            _close(_publisher)
+            _publisher = None
+            _unavailable_until = time.monotonic() + PUBLISH_RETRY_SECONDS
+            logger.debug("Event publish failed for %s: %s", topic, exc)
+
+
+def _handle_message(message) -> None:
+    if not message or message.get("type") not in ("message", "pmessage"):
+        return
+    channel = message.get("channel") or ""
+    if isinstance(channel, bytes):
+        channel = channel.decode("utf-8", "replace")
+    if channel.startswith(CHANNEL_PREFIX):
+        _bump(channel[len(CHANNEL_PREFIX):])
+
+
+def _listen_forever() -> None:
+    backoff = LISTEN_RETRY_MIN_SECONDS
+    while not _stop_listener.is_set():
+        url = _redis_url()
+        if not url:
+            return
+        client = None
+        try:
+            client = _redis_from_url(
+                url, socket_connect_timeout=1.0, socket_keepalive=True
+            )
+            pubsub = client.pubsub(ignore_subscribe_messages=True)
+            pubsub.psubscribe(CHANNEL_PREFIX + "*")
+            backoff = LISTEN_RETRY_MIN_SECONDS
+            while not _stop_listener.is_set():
+                _handle_message(pubsub.get_message(timeout=0.5))
+        except Exception as exc:  # noqa: BLE001 - reconnect with backoff
+            if not _stop_listener.is_set():
+                logger.debug("Event listener disconnected: %s", exc)
+        finally:
+            _close(client)
+        if not _stop_listener.is_set():
+            _stop_listener.wait(backoff)
+            backoff = min(backoff * 2, LISTEN_RETRY_MAX_SECONDS)
+
+
+def _ensure_listener() -> None:
+    global _listener
+    if not _redis_url():
+        return
+    with _listener_lock:
+        if _listener is not None and _listener.is_alive():
+            return
+        _stop_listener.clear()
+        _listener = threading.Thread(
+            target=_listen_forever, name="aegis-events", daemon=True
+        )
+        _listener.start()
+
+
+def current_version(topic: str) -> int:
+    with _condition:
+        return _versions.get(topic, 0)
+
+
+def wait_for_change(topic: str, version: int, timeout: float) -> int:
+    """Wait until ``topic`` changes past ``version`` or ``timeout`` passes."""
+    _ensure_listener()
+    with _condition:
+        if _versions.get(topic, 0) == version:
+            _condition.wait(timeout)
+        return _versions.get(topic, 0)
+
+
+def _reset_for_tests() -> None:
+    """Clear module state between tests."""
+    global _publisher, _listener, _unavailable_until
+    _stop_listener.set()
+    with _listener_lock:
+        listener, _listener = _listener, None
+    if listener is not None and listener.is_alive():
+        listener.join(timeout=2.0)
+    with _publisher_lock:
+        client, _publisher = _publisher, None
+    _close(client)
+    _unavailable_until = 0.0
+    with _condition:
+        _versions.clear()

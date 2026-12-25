@@ -46,6 +46,28 @@ class SessionActivityMiddleware:
                 )
             return self.get_response(request)
         else:
+            current_user_agent = (request.META.get("HTTP_USER_AGENT") or "")[:1000]
+            current_ip = client_ip(request)
+            if (
+                tracked.ip_address
+                and tracked.ip_address != current_ip
+            ) or (
+                tracked.user_agent
+                and tracked.user_agent != current_user_agent
+            ):
+                revoke_session_record(
+                    tracked, UserSession.RevokeReason.SECURITY, now
+                )
+                session.flush()
+                if request.path.startswith("/api/"):
+                    return JsonResponse(
+                        {
+                            "detail": "This session ended because the device or network changed.",
+                            "code": "session_security_event",
+                        },
+                        status=401,
+                    )
+                return self.get_response(request)
             timeout = idle_timeout()
             if timeout is not None and tracked.last_seen_at <= now - timeout:
                 revoke_session_record(tracked, UserSession.RevokeReason.IDLE, now)

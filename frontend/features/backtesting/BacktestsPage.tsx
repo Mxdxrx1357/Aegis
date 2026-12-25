@@ -1,5 +1,6 @@
 "use client";
 
+import Page from "@/components/Page";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -307,7 +308,7 @@ export default function BacktestsPage() {
   }
 
   return (
-    <main className="page">
+    <Page>
       <AppHeader
         title="Backtests"
         user={user}
@@ -678,6 +679,6 @@ export default function BacktestsPage() {
           ) : null}
         </>
       )}
-    </main>
+    </Page>
   );
 }

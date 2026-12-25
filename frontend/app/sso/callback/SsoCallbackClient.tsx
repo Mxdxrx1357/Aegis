@@ -1,5 +1,6 @@
 "use client";
 
+import Page from "@/components/Page";
 import { useEffect, useState } from "react";
 
 import { completeSsoCallback } from "@/features/strategies/api";
@@ -29,7 +30,7 @@ export default function SsoCallbackClient() {
   }, []);
 
   return (
-    <main className="page">
+    <Page>
       <section className="card">
         <h2>Single sign-on</h2>
         {error ? (
@@ -43,6 +44,6 @@ export default function SsoCallbackClient() {
           <a href="/">Back to sign in</a>
         </p>
       </section>
-    </main>
+    </Page>
   );
 }

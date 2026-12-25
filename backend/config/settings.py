@@ -125,7 +125,7 @@ else:
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": os.environ.get("AEGIS_DB_PATH", BASE_DIR / "db.sqlite3"),
-            "OPTIONS": {"timeout": 20},
+            "OPTIONS": {"timeout": 30, "transaction_mode": "IMMEDIATE"},
         }
     }
 
@@ -191,6 +191,10 @@ REST_FRAMEWORK = {
 # Redis is the broker. Workers and Beat read the same settings module.
 
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://127.0.0.1:6379/0")
+# Server-sent event streams use Redis pub/sub on this URL so a change made by
+# a worker wakes streams in every web process. Set it to an empty string to
+# keep notifications in one process.
+EVENTS_REDIS_URL = os.environ.get("EVENTS_REDIS_URL", CELERY_BROKER_URL)
 CELERY_TASK_ALWAYS_EAGER = os.environ.get(
     "AEGIS_CELERY_TASK_ALWAYS_EAGER", ""
 ).strip().lower() in {"1", "true", "yes", "on"}
@@ -425,6 +429,12 @@ ALLOW_LIVE_TRADING = os.environ.get("AEGIS_ALLOW_LIVE_TRADING", "false").strip()
     "yes",
     "on",
 }
+BROKER_LIVE_DRY_RUN = os.environ.get("AEGIS_BROKER_LIVE_DRY_RUN", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 BROKER_ENCRYPTION_KEY = os.environ.get("AEGIS_BROKER_ENCRYPTION_KEY", "")
 # Comma-separated rotation keys. The first key encrypts new credentials; the
 # other keys only decrypt old data until it is rotated.
@@ -545,3 +555,6 @@ if "test" in sys.argv or "pytest" in _ARGV0:
     # gate with override_settings when they test it.
     if "PAPER_DATA_QUALITY_BLOCK_ENABLED" not in os.environ:
         PAPER_DATA_QUALITY_BLOCK_ENABLED = False
+    # Unit tests need no Redis. Stream event tests override this setting.
+    if "EVENTS_REDIS_URL" not in os.environ:
+        EVENTS_REDIS_URL = "memory://"

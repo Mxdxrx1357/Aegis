@@ -1,4 +1,5 @@
 import csv
+import io
 import json
 from datetime import datetime, time
 from django.utils import timezone
@@ -6,7 +7,7 @@ from django.utils.dateparse import parse_date, parse_datetime
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import F
-from django.http import HttpResponse
+from django.http import HttpResponse, StreamingHttpResponse
 from rest_framework import status
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -373,21 +374,35 @@ class WorkspaceAuditExportView(APIView):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)
         queryset = _filtered_audit_queryset(membership.workspace, request)
-        response = HttpResponse(content_type="text/csv")
-        response["Content-Disposition"] = f'attachment; filename="audit-{workspace_id}.csv"'
-        writer = csv.writer(response)
-        writer.writerow(["created_at", "action", "actor", "target_type", "target_id", "metadata"])
-        for entry in queryset:
+
+        def rows():
+            buffer = io.StringIO()
+            writer = csv.writer(buffer)
             writer.writerow(
-                [
-                    entry.created_at.isoformat(),
-                    entry.action,
-                    entry.actor.email if entry.actor_id else "",
-                    entry.target_type,
-                    entry.target_id,
-                    json.dumps(entry.metadata or {}),
-                ]
+                ["created_at", "action", "actor", "target_type", "target_id", "metadata"]
             )
+            yield buffer.getvalue()
+            buffer.seek(0)
+            buffer.truncate(0)
+            for entry in queryset.iterator(chunk_size=500):
+                writer.writerow(
+                    [
+                        entry.created_at.isoformat(),
+                        entry.action,
+                        entry.actor.email if entry.actor_id else "",
+                        entry.target_type,
+                        entry.target_id,
+                        json.dumps(entry.metadata or {}),
+                    ]
+                )
+                yield buffer.getvalue()
+                buffer.seek(0)
+                buffer.truncate(0)
+
+        response = StreamingHttpResponse(rows(), content_type="text/csv")
+        response["Content-Disposition"] = (
+            f'attachment; filename="audit-{workspace_id}.csv"'
+        )
         return response
 
 

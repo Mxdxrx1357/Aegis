@@ -260,6 +260,8 @@ class BrokerStrategyLinkListCreateView(APIView):
                 timeframe=data["timeframe"],
                 quantity=data["quantity"],
                 parameters=data.get("parameters") or {},
+                max_order_value=data.get("max_order_value"),
+                max_position_value=data.get("max_position_value"),
                 actor=request.user,
             )
         except DjangoValidationError as exc:

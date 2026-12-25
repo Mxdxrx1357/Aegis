@@ -1,5 +1,6 @@
 "use client";
 
+import Page from "@/components/Page";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -267,7 +268,7 @@ export default function OperationsPage() {
   }
 
   return (
-    <main className="page">
+    <Page>
       <AppHeader
         title="Operations"
         user={user}
@@ -970,6 +971,6 @@ export default function OperationsPage() {
           ) : null}
         </>
       )}
-    </main>
+    </Page>
   );
 }

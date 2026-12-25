@@ -64,6 +64,9 @@ def record_login_session(request, user) -> UserSession | None:
             "revoked_reason": "",
         },
     )
+    from apps.events import notify
+
+    notify(f"sessions:{user.pk}")
     return tracked
 
 
@@ -80,6 +83,9 @@ def revoke_session_record(tracked: UserSession, reason: str, now=None) -> None:
     tracked.revoked_reason = reason
     tracked.save(update_fields=["revoked_at", "revoked_reason"])
     Session.objects.filter(session_key=tracked.session_key).delete()
+    from apps.events import notify
+
+    notify(f"sessions:{tracked.user_id}")
 
 
 def list_active_sessions(user, now=None) -> list[UserSession]:

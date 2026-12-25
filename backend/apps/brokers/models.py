@@ -143,12 +143,14 @@ class BrokerOrder(models.Model):
     STATUS_FILLED = "filled"
     STATUS_CANCELED = "canceled"
     STATUS_REJECTED = "rejected"
+    STATUS_DRY_RUN = "dry_run"
     STATUS_CHOICES = [
         (STATUS_PENDING, "Pending"),
         (STATUS_SUBMITTED, "Submitted"),
         (STATUS_FILLED, "Filled"),
         (STATUS_CANCELED, "Canceled"),
         (STATUS_REJECTED, "Rejected"),
+        (STATUS_DRY_RUN, "Dry run"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -241,6 +243,20 @@ class BrokerStrategyLink(models.Model):
         max_digits=QUANTITY_MAX_DIGITS, decimal_places=QUANTITY_DECIMAL_PLACES
     )
     parameters = models.JSONField(default=dict, blank=True)
+    max_order_value = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Largest notional value allowed for one order from this link. Empty means no limit.",
+    )
+    max_position_value = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Largest market value allowed for the instrument position from this link. Empty means no limit.",
+    )
     is_active = models.BooleanField(default=True)
     last_signal = models.SmallIntegerField(null=True, blank=True)
     last_candle_at = models.DateTimeField(null=True, blank=True)
@@ -272,6 +288,14 @@ class BrokerStrategyLink(models.Model):
                 condition=models.Q(last_signal__isnull=True)
                 | models.Q(last_signal__in=[-1, 0, 1]),
                 name="broker_strategy_link_valid_signal",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(max_order_value__isnull=True) | models.Q(max_order_value__gt=0),
+                name="broker_strategy_link_positive_max_order_value",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(max_position_value__isnull=True) | models.Q(max_position_value__gt=0),
+                name="broker_strategy_link_positive_max_position_value",
             ),
         ]
 

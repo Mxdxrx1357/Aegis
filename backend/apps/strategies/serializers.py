@@ -1,13 +1,13 @@
 from rest_framework import serializers
 
-from .models import Strategy, StrategyVersion
+from .models import Strategy, StrategyVersion, StrategyVersionApproval
 from .services import version_content_hash, version_live_approval_status
 
 
 def _approval(version):
     try:
         return version.live_approval
-    except Exception:  # noqa: BLE001
+    except StrategyVersionApproval.DoesNotExist:
         return None
 
 

@@ -38,6 +38,7 @@ from .serializers import (
     RebalanceSimulationSerializer,
 )
 from .services import (
+    _UNSET,
     account_snapshot,
     adjust_account_cash,
     bulk_paper_control,
@@ -503,6 +504,8 @@ class PaperStrategyLinkListCreateView(APIView):
                 parameters=data.get("parameters") or {},
                 route=data.get("route"),
                 broker_connection=broker_connection,
+                max_order_value=data.get("max_order_value"),
+                max_position_value=data.get("max_position_value"),
                 created_by=request.user,
             )
         except DjangoValidationError as exc:
@@ -570,6 +573,16 @@ class PaperStrategyLinkDetailView(APIView):
                 route=data.get("route"),
                 broker_connection=(
                     broker_connection if "broker_connection_id" in data else None
+                ),
+                max_order_value=(
+                    data["max_order_value"]
+                    if "max_order_value" in data
+                    else _UNSET
+                ),
+                max_position_value=(
+                    data["max_position_value"]
+                    if "max_position_value" in data
+                    else _UNSET
                 ),
                 actor=request.user,
             )

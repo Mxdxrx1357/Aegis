@@ -1,5 +1,6 @@
 "use client";
 
+import Page from "@/components/Page";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
@@ -22,6 +23,22 @@ import {
   runVersion,
 } from "./api";
 import type { Strategy, StrategyVersion, Workspace } from "./types";
+
+function approvalStatusLabel(status?: string): string {
+  switch ((status || "").toLowerCase()) {
+    case "pending":
+      return "Pending approval";
+    case "approved":
+      return "Approved for live trading";
+    case "rejected":
+      return "Rejected";
+    case "not_requested":
+    case "":
+      return "Not requested";
+    default:
+      return status || "Not requested";
+  }
+}
 
 const SAMPLE_CODE =
   "def generate_signals(prices, parameters):\n    return [0] * len(prices)\n";
@@ -146,6 +163,40 @@ export default function StrategiesPage() {
       active = false;
     };
   }, [user, workspaceId, strategyId]);
+
+  useEffect(() => {
+    if (!user || !workspaceId || !strategyId || !versionId) return;
+    const url = `/api/v1/workspaces/${workspaceId}/strategies/${strategyId}/versions/${versionId}/live-approval/stream/`;
+    const source = new EventSource(url);
+    const applySnapshot = (event: MessageEvent) => {
+      try {
+        const data = JSON.parse(event.data) as {
+          status?: string;
+          requested_by?: string | null;
+          approved_by?: string | null;
+          rejection_reason?: string;
+        };
+        setVersions((current) =>
+          current.map((item) =>
+            item.id === versionId
+              ? {
+                  ...item,
+                  live_approval_status:
+                    data.status === "not_requested" ? "" : data.status,
+                  live_approval_requested_by_email: data.requested_by ?? null,
+                  live_approval_approved_by_email: data.approved_by ?? null,
+                  live_approval_rejection_reason: data.rejection_reason ?? "",
+                }
+              : item,
+          ),
+        );
+      } catch {
+        // Ignore malformed stream events.
+      }
+    };
+    source.addEventListener("snapshot", applySnapshot as EventListener);
+    return () => source.close();
+  }, [user, workspaceId, strategyId, versionId]);
 
   async function handleCreateWorkspace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -323,7 +374,7 @@ ${result.parameters_diff}`);
   const selectedVersion = versions.find((item) => item.id === versionId);
 
   return (
-    <main className="page">
+    <Page>
       <AppHeader
         title="Strategies"
         user={user}
@@ -596,8 +647,15 @@ ${result.parameters_diff}`);
                       ) : null}
                       <p className="muted">
                         Live approval status:{" "}
-                        {selectedVersion.live_approval_status || "not requested"}
+                        <strong>
+                          {approvalStatusLabel(selectedVersion.live_approval_status)}
+                        </strong>
                       </p>
+                      {selectedVersion.live_approval_rejection_reason ? (
+                        <p className="muted">
+                          Reason: {selectedVersion.live_approval_rejection_reason}
+                        </p>
+                      ) : null}
                       {selectedVersion.live_approval_requested_by_email ? (
                         <p className="muted">
                           Requested by{" "}
@@ -687,6 +745,6 @@ ${result.parameters_diff}`);
           )}
         </>
       )}
-    </main>
+    </Page>
   );
 }

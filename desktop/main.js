@@ -18,6 +18,78 @@ let quitting = false;
 let startupComplete = false;
 let updateCheckRunning = false;
 
+function updateStatePath() {
+  return path.join(app.getPath("userData"), "update-state.json");
+}
+
+function readUpdateState() {
+  try {
+    return JSON.parse(fs.readFileSync(updateStatePath(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function writeUpdateState(state) {
+  try {
+    fs.mkdirSync(path.dirname(updateStatePath()), { recursive: true });
+    fs.writeFileSync(updateStatePath(), JSON.stringify(state, null, 2));
+  } catch {
+    // State is best-effort; rollback is unavailable if it cannot be saved.
+  }
+}
+
+function rememberVersionForRollback() {
+  const state = readUpdateState();
+  const current = app.getVersion();
+  if (!state.version) {
+    writeUpdateState({ ...state, previousVersion: current, version: current });
+  } else if (state.version !== current) {
+    writeUpdateState({ ...state, previousVersion: state.version, version: current });
+  }
+  return readUpdateState();
+}
+
+async function rollbackUpdate() {
+  const state = rememberVersionForRollback();
+  const target = state.previousVersion;
+  if (!target || target === app.getVersion()) {
+    dialog.showMessageBox({
+      type: "info",
+      title: "Roll Back Update",
+      message: "No previous version is recorded.",
+      detail: `Version ${app.getVersion()} is installed.`,
+    });
+    return;
+  }
+  const base = process.env.AEGIS_UPDATE_URL || DEFAULT_UPDATE_URL;
+  const url = base.replace(/\/latest(\?.*)?$/, `/tags/${encodeURIComponent(target)}`);
+  try {
+    const release = await fetchLatestRelease(url);
+    const page = release && (release.html_url || release.url);
+    if (!page) throw new Error("No download page found for the previous version.");
+    const result = await dialog.showMessageBox({
+      type: "info",
+      title: "Roll Back Update",
+      message: `Reinstall Aegis ${target}?`,
+      detail: "Open the previous release page and download its installer.",
+      buttons: ["Open download page", "Cancel"],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (result.response === 0 && /^https?:\/\//i.test(page)) {
+      shell.openExternal(page).catch(() => undefined);
+    }
+  } catch (error) {
+    dialog.showMessageBox({
+      type: "warning",
+      title: "Roll Back Update",
+      message: "Could not load the previous release.",
+      detail: `${error.message}`,
+    });
+  }
+}
+
 const DEFAULT_UPDATE_URL =
   "https://api.github.com/repos/Mxdxrx1357/Aegis/releases/latest";
 
@@ -327,7 +399,7 @@ function fetchLatestRelease(url) {
   });
 }
 
-async function checkForUpdates() {
+async function checkForUpdates(silent = false) {
   if (updateCheckRunning) return;
   updateCheckRunning = true;
   try {
@@ -335,6 +407,7 @@ async function checkForUpdates() {
     const release = await fetchLatestRelease(url);
     const current = app.getVersion();
     if (!release) {
+      if (silent) return;
       dialog.showMessageBox({
         type: "info",
         title: "Check for Updates",
@@ -359,10 +432,12 @@ async function checkForUpdates() {
         cancelId: 1,
       });
       if (result.response === 0 && /^https?:\/\//i.test(page)) {
+        rememberVersionForRollback();
         shell.openExternal(page).catch(() => undefined);
       }
       return;
     }
+    if (silent) return;
     dialog.showMessageBox({
       type: "info",
       title: "Check for Updates",
@@ -370,6 +445,7 @@ async function checkForUpdates() {
       detail: `Version ${current} is installed.`,
     });
   } catch (error) {
+    if (silent) return;
     dialog.showMessageBox({
       type: "warning",
       title: "Check for Updates",
@@ -571,6 +647,10 @@ function setupMenu() {
           label: "Check for Updates",
           click: () => checkForUpdates(),
         },
+        {
+          label: "Roll Back Update",
+          click: () => rollbackUpdate(),
+        },
         { type: "separator" },
         {
           label: "About Aegis",
@@ -638,6 +718,7 @@ async function main() {
     return;
   }
   startupComplete = true;
+  setTimeout(() => checkForUpdates(true), 10000);
   attachNavigationRules(mainWindow, new URL(baseUrl).origin);
   mainWindow.loadURL(baseUrl).catch((error) => {
     dialog.showErrorBox("Aegis could not open", error.message);

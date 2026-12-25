@@ -274,3 +274,28 @@ class StrategyVersionLiveApprovalRejectView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(StrategyVersionSerializer(version).data)
+
+from django.http import StreamingHttpResponse
+
+from .stream import version_approval_stream_events
+
+
+class StrategyVersionLiveApprovalStreamView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, strategy_id, version_id):
+        get_membership_or_404(request.user, workspace_id)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        max_events = 0
+        try:
+            max_events = int(request.query_params.get("max_events", "0"))
+        except (TypeError, ValueError):
+            max_events = 0
+        max_events = max(0, min(max_events, 100))
+        response = StreamingHttpResponse(
+            version_approval_stream_events(version, max_events=max_events),
+            content_type="text/event-stream",
+        )
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response

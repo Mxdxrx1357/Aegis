@@ -3,6 +3,7 @@
 import Link from "next/link";
 
 import type { User } from "@/features/strategies/types";
+import { useIsMobile } from "@/hooks/useIsMobile";
 
 type Props = {
   title: string;
@@ -20,11 +21,23 @@ const LINKS = [
 ];
 
 export default function AppHeader({ title, user, onSignOut, signingOut }: Props) {
+  const isMobile = useIsMobile();
   return (
-    <header className="header">
-      <div>
+    <header
+      className="header"
+      style={
+        isMobile
+          ? { flexDirection: "column", alignItems: "flex-start", gap: 8 }
+          : undefined
+      }
+    >
+      <div style={isMobile ? { width: "100%" } : undefined}>
         <h1>Aegis — {title}</h1>
-        <nav className="nav" aria-label="Main navigation">
+        <nav
+          className="nav"
+          aria-label="Main navigation"
+          style={isMobile ? { gap: 8 } : undefined}
+        >
           {LINKS.map((link) => (
             <Link key={link.href} href={link.href}>
               {link.label}
@@ -33,7 +46,10 @@ export default function AppHeader({ title, user, onSignOut, signingOut }: Props)
         </nav>
       </div>
       {user ? (
-        <div className="header-user">
+        <div
+          className="header-user"
+          style={isMobile ? { flexWrap: "wrap", width: "100%" } : undefined}
+        >
           <span>{user.email}</span>
           <button
             type="button"

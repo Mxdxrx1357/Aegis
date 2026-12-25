@@ -150,6 +150,8 @@ class BrokerStrategyLinkSerializer(serializers.ModelSerializer):
             "timeframe",
             "quantity",
             "parameters",
+            "max_order_value",
+            "max_position_value",
             "is_active",
             "last_signal",
             "last_candle_at",
@@ -166,6 +168,12 @@ class BrokerStrategyLinkCreateSerializer(serializers.Serializer):
     timeframe = serializers.ChoiceField(choices=Candle.Timeframe.choices)
     quantity = serializers.DecimalField(max_digits=24, decimal_places=8)
     parameters = serializers.DictField(required=False)
+    max_order_value = serializers.DecimalField(
+        max_digits=24, decimal_places=8, required=False, allow_null=True
+    )
+    max_position_value = serializers.DecimalField(
+        max_digits=24, decimal_places=8, required=False, allow_null=True
+    )
 
 
 class BrokerStrategyLinkUpdateSerializer(serializers.Serializer):
@@ -174,6 +182,12 @@ class BrokerStrategyLinkUpdateSerializer(serializers.Serializer):
         max_digits=24, decimal_places=8, required=False
     )
     parameters = serializers.DictField(required=False)
+    max_order_value = serializers.DecimalField(
+        max_digits=24, decimal_places=8, required=False, allow_null=True
+    )
+    max_position_value = serializers.DecimalField(
+        max_digits=24, decimal_places=8, required=False, allow_null=True
+    )
 
 
 class BrokerReconciliationReportSerializer(serializers.ModelSerializer):

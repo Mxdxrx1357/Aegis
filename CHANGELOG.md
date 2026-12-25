@@ -7,6 +7,11 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Shared event wakes for server-sent event streams. `apps.events.notify` now
+  publishes the topic to Redis pub/sub, and each streaming process listens on
+  the wildcard channel. A change made by a Celery worker or another web
+  process wakes streams at once. Without Redis the notifier stays in-process
+  and streams keep their fallback poll.
 - Desktop database backup and restore. The File menu now has **Back Up
   Database...** and **Restore Database...**. Backups use SQLite's online
   backup API; restore validates the file, keeps a `.pre-restore` copy and

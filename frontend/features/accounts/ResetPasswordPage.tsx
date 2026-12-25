@@ -1,5 +1,6 @@
 "use client";
 
+import Page from "@/components/Page";
 import Link from "next/link";
 import { useState } from "react";
 import type { FormEvent } from "react";
@@ -57,7 +58,7 @@ export default function ResetPasswordPage({ uid, token }: Props) {
   }
 
   return (
-    <main className="page">
+    <Page>
       <AppHeader
         title="Reset password"
         user={session.user}
@@ -121,6 +122,6 @@ export default function ResetPasswordPage({ uid, token }: Props) {
           <Link href="/">Back to sign in</Link>
         </p>
       </section>
-    </main>
+    </Page>
   );
 }

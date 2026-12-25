@@ -686,6 +686,54 @@ class BrokerOperationsTests(BrokerBase):
             Alert.objects.filter(kind="broker_reconciliation", is_resolved=False).exists()
         )
 
+    def test_reconciliation_auto_fix_cancels_stale_and_missing_id_orders(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        connection = self.sim()
+        stale = self.open_order(connection)
+        stale.submitted_at = timezone.now() - timedelta(minutes=10)
+        stale.save(update_fields=["submitted_at"])
+        missing = BrokerOrder.objects.create(
+            connection=connection,
+            symbol="BTCUSDT",
+            broker_symbol="BTCUSDT",
+            side="buy",
+            order_type="market",
+            quantity=Decimal("1"),
+            status=BrokerOrder.STATUS_SUBMITTED,
+            broker_order_id="",
+            submitted_at=timezone.now(),
+        )
+
+        class AutoFixAdapter(self.SyncAdapter):
+            def __init__(self):
+                super().__init__({"status": "submitted"})
+                self.canceled = []
+
+            def cancel_order(self, broker_order_id, symbol=None):
+                self.canceled.append(broker_order_id)
+                return {"status": "canceled"}
+
+            def get_account(self):
+                return {"cash": "0", "equity": "0", "buying_power": "0"}
+
+            def list_positions(self):
+                return []
+
+        adapter = AutoFixAdapter()
+        with patch("apps.brokers.broker_ops.get_adapter", return_value=adapter):
+            report = reconcile_broker_connection(
+                connection, actor=self.user, auto_fix=True
+            )
+        stale.refresh_from_db()
+        missing.refresh_from_db()
+        self.assertEqual(stale.status, BrokerOrder.STATUS_CANCELED)
+        self.assertEqual(missing.status, BrokerOrder.STATUS_CANCELED)
+        self.assertEqual(report.summary["auto_fixed"], 2)
+        self.assertEqual(adapter.canceled, ["broker-open-1"])
+
     def test_monitor_opens_incident_and_alert_on_failure(self):
         connection = self.sim()
         with patch("apps.brokers.services.get_adapter") as mocked:

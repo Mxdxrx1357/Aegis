@@ -382,6 +382,20 @@ class PaperStrategyLink(models.Model):
         blank=True,
         help_text="Caller parameter overrides for this link.",
     )
+    max_order_value = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Largest notional value allowed for one order from this link. Empty means no limit.",
+    )
+    max_position_value = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Largest market value allowed for the instrument position from this link. Empty means no limit.",
+    )
     ROUTE_PAPER = "paper"
     ROUTE_BROKER = "broker"
     ROUTE_CHOICES = [(ROUTE_PAPER, "Paper account"), (ROUTE_BROKER, "Broker connection")]
@@ -441,6 +455,14 @@ class PaperStrategyLink(models.Model):
                 condition=Q(retry_count__gte=0),
                 name="paper_strategy_link_non_negative_retry_count",
             ),
+            models.CheckConstraint(
+                condition=Q(max_order_value__isnull=True) | Q(max_order_value__gt=0),
+                name="paper_strategy_link_positive_max_order_value",
+            ),
+            models.CheckConstraint(
+                condition=Q(max_position_value__isnull=True) | Q(max_position_value__gt=0),
+                name="paper_strategy_link_positive_max_position_value",
+            ),
         ]
 
     def clean(self):
@@ -458,6 +480,10 @@ class PaperStrategyLink(models.Model):
             errors["quantity"] = "Quantity must be greater than zero."
         if self.parameters is not None and not isinstance(self.parameters, dict):
             errors["parameters"] = "Parameters must be a JSON object."
+        for field in ("max_order_value", "max_position_value"):
+            value = getattr(self, field, None)
+            if value is not None and value <= 0:
+                errors[field] = "Limit must be greater than zero or empty."
         if errors:
             raise ValidationError(errors)
 

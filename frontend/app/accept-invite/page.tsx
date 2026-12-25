@@ -1,5 +1,6 @@
 "use client";
 
+import Page from "@/components/Page";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -62,7 +63,7 @@ export default function AcceptInvitePage() {
   }
 
   return (
-    <main className="page">
+    <Page>
       <section className="card">
         <h2>Workspace invitation</h2>
         {error ? (
@@ -115,6 +116,6 @@ export default function AcceptInvitePage() {
           </p>
         )}
       </section>
-    </main>
+    </Page>
   );
 }

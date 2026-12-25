@@ -18,6 +18,7 @@ from apps.strategies.runner import (
     StrategySandboxError,
     run_strategy_version,
 )
+from apps.workspaces.models import Membership
 from apps.workspaces.services import (
     raise_alert,
     record_audit_event,
@@ -214,8 +215,11 @@ def place_broker_order(
     client_order_id: str | None = None,
     actor=None,
     now=None,
+    dry_run: bool | None = None,
 ) -> BrokerOrder:
     client_order_id = str(client_order_id or "").strip()
+    if dry_run is None:
+        dry_run = bool(getattr(settings, "BROKER_LIVE_DRY_RUN", False))
     if len(client_order_id) > 120:
         raise ValidationError(
             {"client_order_id": "Client order id must be 120 characters or less."}
@@ -257,6 +261,33 @@ def place_broker_order(
         required=order_type == BrokerOrder.TYPE_LIMIT,
         positive=True,
     )
+    if dry_run:
+        order = BrokerOrder.objects.create(
+            connection=connection,
+            instrument=instrument,
+            symbol=symbol,
+            broker_symbol=resolve_broker_symbol(connection, symbol),
+            side=side,
+            order_type=order_type,
+            quantity=quantity,
+            limit_price=limit_price,
+            client_order_id=client_order_id,
+            created_by=actor,
+            status=BrokerOrder.STATUS_DRY_RUN,
+            submitted_at=timezone.now(),
+        )
+        _audit(
+            connection,
+            "broker.order_dry_run",
+            actor,
+            {
+                "symbol": symbol,
+                "side": side,
+                "order_type": order_type,
+                "quantity": format(quantity, "f"),
+            },
+        )
+        return order
     adapter = get_adapter(connection)
     try:
         broker_symbol, checks = check_broker_order(
@@ -508,6 +539,8 @@ def create_broker_strategy_link(
     timeframe: str,
     quantity,
     parameters=None,
+    max_order_value=None,
+    max_position_value=None,
     actor=None,
 ) -> BrokerStrategyLink:
     if not connection.is_active:
@@ -550,6 +583,8 @@ def create_broker_strategy_link(
         timeframe=timeframe,
         quantity=quantity_number,
         parameters=parameters,
+        max_order_value=max_order_value,
+        max_position_value=max_position_value,
         last_candle_at=_latest_candle_time(instrument, timeframe),
         created_by=actor,
     )
@@ -603,13 +638,32 @@ def update_broker_strategy_link(
             raise ValidationError({"parameters": "Parameters must be a JSON object."})
         link.parameters = parameters
         fields.append("parameters")
+    if "max_order_value" in data:
+        link.max_order_value = data["max_order_value"]
+        fields.append("max_order_value")
+    if "max_position_value" in data:
+        link.max_position_value = data["max_position_value"]
+        fields.append("max_position_value")
     if fields:
         link.save(update_fields=[*fields, "updated_at"])
         _audit(
             link.connection,
             "broker.strategy_link_updated",
             actor,
-            {"link_id": str(link.id), "fields": fields},
+            {
+                "link_id": str(link.id),
+                "fields": fields,
+                "max_order_value": (
+                    None
+                    if link.max_order_value is None
+                    else format(link.max_order_value, "f")
+                ),
+                "max_position_value": (
+                    None
+                    if link.max_position_value is None
+                    else format(link.max_position_value, "f")
+                ),
+            },
         )
     return link
 
@@ -732,27 +786,55 @@ def _process_broker_link_candle(
     broker_symbol = resolve_broker_symbol(locked.connection, locked.instrument.symbol)
     try:
         held = _position_quantity(locked.connection, broker_symbol)
+        price = None
+        try:
+            candle = Candle.objects.filter(instrument=locked.instrument).order_by("-timestamp").first()
+            price = candle.close if candle is not None else None
+        except Exception:  # noqa: BLE001
+            price = None
         if target > held:
+            quantity = target - held
+            from apps.risk import check_strategy_link_risk_limits
+
+            check_strategy_link_risk_limits(
+                max_order_value=locked.max_order_value,
+                max_position_value=locked.max_position_value,
+                quantity=quantity,
+                side="buy",
+                price=price,
+                current_quantity=held,
+            )
             place_broker_order(
                 connection=locked.connection,
                 instrument=locked.instrument,
                 symbol=locked.instrument.symbol,
                 side=BrokerOrder.SIDE_BUY,
                 order_type=BrokerOrder.TYPE_MARKET,
-                quantity=target - held,
+                quantity=quantity,
                 client_order_id=(
                     f"link:{locked.id}:{candle_timestamp.isoformat()}:buy"
                 ),
                 actor=None,
             )
         elif target < held:
+            quantity = held - target
+            from apps.risk import check_strategy_link_risk_limits
+
+            check_strategy_link_risk_limits(
+                max_order_value=locked.max_order_value,
+                max_position_value=locked.max_position_value,
+                quantity=quantity,
+                side="sell",
+                price=price,
+                current_quantity=held,
+            )
             place_broker_order(
                 connection=locked.connection,
                 instrument=locked.instrument,
                 symbol=locked.instrument.symbol,
                 side=BrokerOrder.SIDE_SELL,
                 order_type=BrokerOrder.TYPE_MARKET,
-                quantity=held - target,
+                quantity=quantity,
                 client_order_id=(
                     f"link:{locked.id}:{candle_timestamp.isoformat()}:sell"
                 ),
@@ -936,37 +1018,39 @@ def _require_live_approval(connection: BrokerConnection) -> None:
 def request_live_approval(connection: BrokerConnection, actor=None) -> BrokerConnection:
     if not settings.ALLOW_LIVE_TRADING:
         raise ValidationError({"detail": "Live trading is disabled on this server."})
-    if connection.workspace.live_trading_paused:
-        raise ValidationError(
-            {"detail": "Live trading is paused for this workspace."}
-        )
-    if connection.mode != BrokerConnection.MODE_LIVE:
-        raise ValidationError({"detail": "Only a live connection needs approval."})
     now = timezone.now()
-    connection.live_approval_status = BrokerConnection.LIVE_APPROVAL_PENDING
-    connection.live_approval_requested_by = actor
-    connection.live_approval_requested_at = now
-    connection.live_approved_by = None
-    connection.live_approved_at = None
-    connection.live_rejection_reason = ""
-    connection.save(
-        update_fields=[
-            "live_approval_status",
-            "live_approval_requested_by",
-            "live_approval_requested_at",
-            "live_approved_by",
-            "live_approved_at",
-            "live_rejection_reason",
-            "updated_at",
-        ]
-    )
-    _audit(
-        connection,
-        "broker.live_approval_requested",
-        actor,
-        {"status": connection.live_approval_status},
-    )
-    return connection
+    with transaction.atomic():
+        locked = BrokerConnection.objects.select_for_update().get(pk=connection.pk)
+        if locked.workspace.live_trading_paused:
+            raise ValidationError(
+                {"detail": "Live trading is paused for this workspace."}
+            )
+        if locked.mode != BrokerConnection.MODE_LIVE:
+            raise ValidationError({"detail": "Only a live connection needs approval."})
+        locked.live_approval_status = BrokerConnection.LIVE_APPROVAL_PENDING
+        locked.live_approval_requested_by = actor
+        locked.live_approval_requested_at = now
+        locked.live_approved_by = None
+        locked.live_approved_at = None
+        locked.live_rejection_reason = ""
+        locked.save(
+            update_fields=[
+                "live_approval_status",
+                "live_approval_requested_by",
+                "live_approval_requested_at",
+                "live_approved_by",
+                "live_approved_at",
+                "live_rejection_reason",
+                "updated_at",
+            ]
+        )
+        _audit(
+            locked,
+            "broker.live_approval_requested",
+            actor,
+            {"status": locked.live_approval_status},
+        )
+    return locked
 
 
 def approve_live_approval(
@@ -982,6 +1066,14 @@ def approve_live_approval(
         )
     with transaction.atomic():
         locked = BrokerConnection.objects.select_for_update().get(pk=connection.pk)
+        if not Membership.objects.filter(
+            workspace=locked.workspace,
+            user=actor,
+            role__in=[Membership.Role.OWNER, Membership.Role.ADMIN],
+        ).exists():
+            raise ValidationError(
+                {"detail": "Approver must be a workspace owner or admin."}
+            )
         if locked.workspace.live_trading_paused:
             raise ValidationError(
                 {"detail": "Live trading is paused for this workspace."}

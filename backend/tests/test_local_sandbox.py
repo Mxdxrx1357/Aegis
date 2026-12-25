@@ -76,3 +76,19 @@ class RunnerSelectionTests(TestCase):
         health = runner_health(workspace)
         self.assertEqual(health["mode"], "local")
         self.assertIsNone(health["service_reachable"])
+
+
+class Run_ResourceLimitTests(SimpleTestCase):
+    def test_rejects_invalid_memory_limit(self):
+        with self.assertRaises(ValueError):
+            LocalProcessSandboxRunner(memory_limit_mb=8)
+
+    def test_resource_limit_hook_only_on_posix(self):
+        import os
+
+        runner = LocalProcessSandboxRunner(memory_limit_mb=64, max_processes=8)
+        hook = runner._resource_limits()
+        if os.name == "nt":
+            self.assertIsNone(hook)
+        else:
+            self.assertTrue(callable(hook))

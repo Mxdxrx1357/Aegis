@@ -129,6 +129,7 @@ class UserSession(models.Model):
     class RevokeReason(models.TextChoices):
         LOGOUT = "logout", "Signed out"
         USER = "user", "Ended by user"
+        SECURITY = "security", "Security event"
         IDLE = "idle", "Idle timeout"
         EXPIRED = "expired", "Expired"
 

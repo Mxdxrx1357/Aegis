@@ -188,5 +188,25 @@ class DesktopBackupTests(TestCase):
                 check.close()
             self.assertEqual(value, "ok")
 
+    def test_verify_backup_restore_drill(self):
+        from desktop_backup import verify_backup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source.sqlite3"
+            backup = Path(tmp) / "backup.sqlite3.enc"
+            conn = sqlite3.connect(str(source))
+            conn.execute("create table demo (value text)")
+            conn.execute("insert into demo values ('drill')")
+            conn.commit()
+            conn.close()
+            os.environ["AEGIS_DB_PATH"] = str(source)
+            try:
+                backup_database(backup, encrypt=True, password="secret")
+                result = verify_backup(backup, password="secret")
+            finally:
+                os.environ.pop("AEGIS_DB_PATH", None)
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["encrypted"])
+
     def test_required_migrations_are_present(self):
-        self.assertEqual(required_migrations()["accounts"], "0003_usersession.py")
+        self.assertEqual(required_migrations()["accounts"], "0004_alter_usersession_revoked_reason.py")

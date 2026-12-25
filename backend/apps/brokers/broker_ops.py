@@ -1,5 +1,6 @@
 """Connection updates, incidents, monitoring and reconciliation."""
 
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
@@ -283,9 +284,13 @@ def sync_broker_connections() -> dict:
 
 
 def reconcile_broker_connection(
-    connection: BrokerConnection, actor=None
+    connection: BrokerConnection, actor=None, *, auto_fix: bool = False
 ) -> BrokerReconciliationReport:
-    """Sync open orders, compare broker positions and store a report."""
+    """Sync open orders, compare broker positions and store a report.
+
+    With ``auto_fix=True``, stale submitted orders are canceled at the broker
+    and orders without a broker id are closed locally.
+    """
     try:
         adapter = get_adapter(connection)
         order_sync = _sync_connection_open_orders(connection, adapter, actor=actor)
@@ -323,6 +328,41 @@ def reconcile_broker_connection(
         local[symbol] = local.get(symbol, Decimal("0")) + (
             amount if order.side == BrokerOrder.SIDE_BUY else -amount
         )
+
+    from django.utils import timezone as _tz
+
+    now = _tz.now()
+    cutoff = now - timedelta(minutes=5)
+    stale_qs = connection.orders.filter(
+        status=BrokerOrder.STATUS_SUBMITTED, submitted_at__lt=cutoff
+    )
+    missing_id_qs = connection.orders.filter(
+        status__in=[BrokerOrder.STATUS_SUBMITTED, BrokerOrder.STATUS_FILLED],
+        broker_order_id="",
+    )
+    auto_fixed = 0
+    if auto_fix:
+        for order in stale_qs.exclude(broker_order_id=""):
+            try:
+                adapter.cancel_order(
+                    order.broker_order_id,
+                    symbol=order.broker_symbol or order.symbol,
+                )
+            except BrokerError:
+                continue
+            order.status = BrokerOrder.STATUS_CANCELED
+            order.canceled_at = now
+            order.save(update_fields=["status", "canceled_at", "updated_at"])
+            auto_fixed += 1
+        for order in connection.orders.filter(
+            status=BrokerOrder.STATUS_SUBMITTED, broker_order_id=""
+        ):
+            order.status = BrokerOrder.STATUS_CANCELED
+            order.canceled_at = now
+            order.save(update_fields=["status", "canceled_at", "updated_at"])
+            auto_fixed += 1
+    stale_submitted = stale_qs.exclude(status=BrokerOrder.STATUS_CANCELED).count()
+    missing_broker_id = missing_id_qs.count()
     remote: dict[str, Decimal] = {}
     for row in positions:
         symbol = str(row.get("symbol", "")).upper()
@@ -365,6 +405,21 @@ def reconcile_broker_connection(
             "open_orders": connection.orders.filter(
                 status__in=[BrokerOrder.STATUS_PENDING, BrokerOrder.STATUS_SUBMITTED]
             ).count(),
+            "filled_orders": connection.orders.filter(
+                status=BrokerOrder.STATUS_FILLED
+            ).count(),
+            "stale_submitted": stale_submitted,
+            "missing_broker_id": missing_broker_id,
+            "auto_fixed": auto_fixed,
+            "remote_cash": account.get("cash") if isinstance(account, dict) else None,
+            "issues": [
+                issue
+                for issue in (
+                    ("stale_submitted_orders" if stale_submitted else ""),
+                    ("missing_broker_order_id" if missing_broker_id else ""),
+                )
+                if issue
+            ],
         },
         created_by=actor,
     )
@@ -402,11 +457,12 @@ def reconcile_broker_connection(
 
 
 def reconcile_broker_connections() -> dict:
-    results = {"checked": 0, "ok": 0, "mismatch": 0, "error": 0}
+    results = {"checked": 0, "ok": 0, "mismatch": 0, "error": 0, "auto_fixed": 0}
     for connection in BrokerConnection.objects.filter(is_active=True).select_related(
         "workspace"
     ):
-        report = reconcile_broker_connection(connection)
+        report = reconcile_broker_connection(connection, auto_fix=True)
+        results["auto_fixed"] += (report.summary or {}).get("auto_fixed", 0)
         results["checked"] += 1
         results[report.status] = results.get(report.status, 0) + 1
     return results
@@ -414,35 +470,69 @@ def reconcile_broker_connections() -> dict:
 
 # --- Target position helper for routed strategy links -----------------------
 
+
 def execute_target_position_order(
     *,
     connection: BrokerConnection,
     instrument,
     target_quantity,
     actor=None,
+    max_order_value=None,
+    max_position_value=None,
 ) -> BrokerOrder | None:
     """Send a market order so the broker position matches ``target_quantity``."""
     broker_symbol = resolve_broker_symbol(connection, instrument.symbol)
     held = _position_quantity(connection, broker_symbol)
     target = Decimal(target_quantity)
+    # Per-strategy risk limits, when supplied by the caller.
+    price = None
+    try:
+        from apps.markets.models import Candle
+
+        candle = Candle.objects.filter(instrument=instrument).order_by("-timestamp").first()
+        price = candle.close if candle is not None else None
+    except Exception:  # noqa: BLE001
+        price = None
     if target > held:
+        quantity = target - held
+        from apps.risk import check_strategy_link_risk_limits
+
+        check_strategy_link_risk_limits(
+            max_order_value=max_order_value,
+            max_position_value=max_position_value,
+            quantity=quantity,
+            side="buy",
+            price=price,
+            current_quantity=held,
+        )
         return place_broker_order(
             connection=connection,
             instrument=instrument,
             symbol=instrument.symbol,
             side=BrokerOrder.SIDE_BUY,
             order_type=BrokerOrder.TYPE_MARKET,
-            quantity=target - held,
+            quantity=quantity,
             actor=actor,
         )
     if target < held:
+        quantity = held - target
+        from apps.risk import check_strategy_link_risk_limits
+
+        check_strategy_link_risk_limits(
+            max_order_value=max_order_value,
+            max_position_value=max_position_value,
+            quantity=quantity,
+            side="sell",
+            price=price,
+            current_quantity=held,
+        )
         return place_broker_order(
             connection=connection,
             instrument=instrument,
             symbol=instrument.symbol,
             side=BrokerOrder.SIDE_SELL,
             order_type=BrokerOrder.TYPE_MARKET,
-            quantity=held - target,
+            quantity=quantity,
             actor=actor,
         )
     return None

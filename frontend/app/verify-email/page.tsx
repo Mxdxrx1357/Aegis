@@ -1,5 +1,6 @@
 "use client";
 
+import Page from "@/components/Page";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -29,7 +30,7 @@ export default function VerifyEmailPage() {
   }, []);
 
   return (
-    <main className="page">
+    <Page>
       <section className="card">
         <h2>Email verification</h2>
         <p role="status" className={status === "failed" ? "error" : "muted"}>
@@ -39,6 +40,6 @@ export default function VerifyEmailPage() {
           <Link href="/">Back to sign in</Link>
         </p>
       </section>
-    </main>
+    </Page>
   );
 }

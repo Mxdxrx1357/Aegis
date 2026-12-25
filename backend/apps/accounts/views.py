@@ -478,3 +478,26 @@ class SessionRevokeOthersView(APIView):
         current_key = getattr(getattr(request, "session", None), "session_key", None)
         count = revoke_other_sessions(request.user, current_key)
         return Response({"revoked": count})
+
+from django.http import StreamingHttpResponse
+
+from .stream import session_stream_events
+
+
+class SessionStreamView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        max_events = 0
+        try:
+            max_events = int(request.query_params.get("max_events", "0"))
+        except (TypeError, ValueError):
+            max_events = 0
+        max_events = max(0, min(max_events, 100))
+        response = StreamingHttpResponse(
+            session_stream_events(request.user, max_events=max_events),
+            content_type="text/event-stream",
+        )
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response

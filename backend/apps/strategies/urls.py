@@ -8,6 +8,7 @@ from .views import (
     StrategyVersionListCreateView,
     StrategyVersionLiveApprovalApproveView,
     StrategyVersionLiveApprovalRejectView,
+    StrategyVersionLiveApprovalStreamView,
     StrategyVersionLiveApprovalRequestView,
     StrategyVersionRunView,
 )
@@ -51,5 +52,10 @@ urlpatterns = [
         "<uuid:strategy_id>/versions/<uuid:version_id>/live-approval/reject/",
         StrategyVersionLiveApprovalRejectView.as_view(),
         name="version-live-approval-reject",
+    ),
+    path(
+        "<uuid:strategy_id>/versions/<uuid:version_id>/live-approval/stream/",
+        StrategyVersionLiveApprovalStreamView.as_view(),
+        name="version-live-approval-stream",
     ),
 ]

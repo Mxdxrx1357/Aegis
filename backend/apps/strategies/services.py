@@ -5,14 +5,20 @@ workspace. Versions are created only through ``add_strategy_version`` so the
 version number is always the next number for that strategy.
 """
 
+import hashlib
+import json
+from difflib import unified_diff
+
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max
+from django.utils import timezone
 
-from apps.workspaces.models import Workspace
+from apps.workspaces.models import Membership, Workspace
 from apps.workspaces.services import record_audit_event
 
-from .models import Strategy, StrategyVersion
+from .models import Strategy, StrategyVersion, StrategyVersionApproval
 
 
 def create_strategy(
@@ -91,16 +97,6 @@ def add_strategy_version(
         )
     return version
 
-import hashlib
-import json
-from difflib import unified_diff
-
-from django.conf import settings
-from django.utils import timezone
-
-from .models import StrategyVersionApproval
-
-
 def version_content_hash(version: StrategyVersion) -> str:
     payload = {
         "code": version.code,
@@ -113,7 +109,7 @@ def version_content_hash(version: StrategyVersion) -> str:
 def _approval(version: StrategyVersion) -> StrategyVersionApproval | None:
     try:
         return version.live_approval
-    except Exception:  # noqa: BLE001 - reverse relation absent.
+    except StrategyVersionApproval.DoesNotExist:
         return None
 
 
@@ -128,7 +124,9 @@ def request_version_live_approval(version: StrategyVersion, actor=None) -> Strat
     digest = version_content_hash(version)
     now = timezone.now()
     with transaction.atomic():
-        approval, _ = StrategyVersionApproval.objects.select_for_update().get_or_create(
+        # Lock the immutable version row so concurrent requests serialize.
+        StrategyVersion.objects.select_for_update().get(pk=version.pk)
+        approval, _ = StrategyVersionApproval.objects.get_or_create(
             strategy_version=version,
             defaults={
                 "status": StrategyVersionApproval.Status.PENDING,
@@ -145,6 +143,9 @@ def request_version_live_approval(version: StrategyVersion, actor=None) -> Strat
         approval.approved_at = None
         approval.rejection_reason = ""
         approval.save()
+        from .stream import notify_approval_changed
+
+        notify_approval_changed(version.id)
         record_audit_event(
             workspace=version.strategy.workspace,
             action="strategy.version_live_approval_requested",
@@ -173,6 +174,14 @@ def approve_version_live_approval(
             .filter(strategy_version=version)
             .first()
         )
+        if not Membership.objects.filter(
+            workspace=version.strategy.workspace,
+            user=actor,
+            role__in=[Membership.Role.OWNER, Membership.Role.ADMIN],
+        ).exists():
+            raise ValidationError(
+                {"detail": "Approver must be a workspace owner or admin."}
+            )
         if approval is None or approval.status != StrategyVersionApproval.Status.PENDING:
             raise ValidationError(
                 {"detail": "Live approval must be pending before it can be approved."}
@@ -193,6 +202,9 @@ def approve_version_live_approval(
         approval.approved_at = now
         approval.rejection_reason = ""
         approval.save()
+        from .stream import notify_approval_changed
+
+        notify_approval_changed(version.id)
         record_audit_event(
             workspace=version.strategy.workspace,
             action="strategy.version_live_approval_granted",
@@ -228,6 +240,9 @@ def reject_version_live_approval(
         approval.approved_at = None
         approval.rejection_reason = (reason or "").strip()[:1000]
         approval.save()
+        from .stream import notify_approval_changed
+
+        notify_approval_changed(version.id)
         record_audit_event(
             workspace=version.strategy.workspace,
             action="strategy.version_live_approval_rejected",
