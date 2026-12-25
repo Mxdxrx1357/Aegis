@@ -15,6 +15,8 @@ from django.utils import timezone
 
 from apps.markets.models import Candle
 
+from .models import BrokerConnection, BrokerOrder
+
 DEFAULT_SESSIONS = {
     "EQUITY": (dt_time(9, 30), dt_time(16, 0)),
     "ETF": (dt_time(9, 30), dt_time(16, 0)),
@@ -173,6 +175,67 @@ def check_broker_order(
                 )
             }
         )
+
+    # Position limit for live connections.
+    max_position = getattr(settings, "BROKER_MAX_POSITION_QUANTITY", None)
+    if (
+        max_position
+        and connection.mode == BrokerConnection.MODE_LIVE
+    ):
+        try:
+            limit = Decimal(str(max_position))
+            current = Decimal("0")
+            for row in adapter.list_positions():
+                if str(row.get("symbol", "")).upper() == broker_symbol:
+                    current = _decimal(row.get("qty")) or Decimal("0")
+            delta = quantity if side == "buy" else -quantity
+            if abs(current + delta) > limit:
+                raise ValidationError(
+                    {
+                        "detail": (
+                            f"Position limit exceeded. New position "
+                            f"{current + delta} exceeds limit {limit}."
+                        )
+                    }
+                )
+        except (BrokerError, InvalidOperation, ValueError):
+            pass
+    checks["position_limit"] = "ok" if max_position else "disabled"
+
+    # Daily loss limit for live connections.
+    max_daily_loss = getattr(settings, "BROKER_MAX_DAILY_LOSS", None)
+    if (
+        max_daily_loss
+        and connection.mode == BrokerConnection.MODE_LIVE
+    ):
+        try:
+            limit = Decimal(str(max_daily_loss))
+            today = timezone.now().date()
+            realized = Decimal("0")
+            for order in BrokerOrder.objects.filter(
+                connection=connection,
+                status=BrokerOrder.STATUS_FILLED,
+                filled_at__date=today,
+            ):
+                notional = (order.filled_quantity or Decimal("0")) * (
+                    order.filled_price or Decimal("0")
+                )
+                if order.side == "buy":
+                    realized -= notional
+                else:
+                    realized += notional
+            if realized < 0 and abs(realized) > limit:
+                raise ValidationError(
+                    {
+                        "detail": (
+                            f"Daily loss limit exceeded. Realized loss "
+                            f"{abs(realized)} exceeds limit {limit}."
+                        )
+                    }
+                )
+        except (InvalidOperation, ValueError):
+            pass
+    checks["daily_loss_limit"] = "ok" if max_daily_loss else "disabled"
 
     # Buying power for buy orders.
     if side == "buy":

@@ -34,6 +34,7 @@ from .models import (
     BrokerReconciliationReport,
     BrokerStrategyLink,
 )
+from .notifications import notify_broker_changed
 from .order_checks import check_broker_order, resolve_broker_symbol
 
 MAX_HISTORY_CANDLES = MAX_BACKTEST_CANDLES
@@ -160,6 +161,7 @@ def verify_broker_connection(connection: BrokerConnection, actor=None) -> Broker
         open_connection_incident(
             connection, f"Connection check failed: {connection.name}", str(exc)
         )
+        notify_broker_changed(connection.pk)
         raise ValidationError({"detail": str(exc)}) from exc
     connection.status = BrokerConnection.STATUS_CONNECTED
     connection.last_error = ""
@@ -176,6 +178,7 @@ def verify_broker_connection(connection: BrokerConnection, actor=None) -> Broker
     from .broker_ops import _resolve_incidents
 
     _resolve_incidents(connection, BrokerIncident.KIND_CONNECTION_ERROR)
+    notify_broker_changed(connection.pk)
     return connection
 
 
@@ -200,6 +203,7 @@ def disable_broker_connection(connection: BrokerConnection, actor=None) -> Broke
         connection.is_active = False
         connection.save(update_fields=["is_active", "updated_at"])
         _audit(connection, "broker.connection_disabled", actor)
+        notify_broker_changed(connection.pk)
     return connection
 
 
@@ -216,6 +220,7 @@ def place_broker_order(
     actor=None,
     now=None,
     dry_run: bool | None = None,
+    confirm: bool = False,
 ) -> BrokerOrder:
     client_order_id = str(client_order_id or "").strip()
     if dry_run is None:
@@ -247,6 +252,10 @@ def place_broker_order(
         raise ValidationError({"connection": "Live trading is disabled on this server."})
     if connection.mode == BrokerConnection.MODE_LIVE:
         _require_live_approval(connection)
+        if not confirm:
+            raise ValidationError(
+                {"confirm": "Live orders require explicit confirmation."}
+            )
     symbol = (symbol or "").strip().upper()
     if not symbol:
         raise ValidationError({"symbol": "Symbol is required."})
@@ -287,6 +296,7 @@ def place_broker_order(
                 "quantity": format(quantity, "f"),
             },
         )
+        notify_broker_changed(connection.pk)
         return order
     adapter = get_adapter(connection)
     try:
@@ -345,6 +355,7 @@ def place_broker_order(
             actor,
             {"symbol": symbol, "side": side, "error": str(exc)},
         )
+        notify_broker_changed(connection.pk)
         raise ValidationError({"detail": str(exc)}) from exc
     status = result.get("status", BrokerOrder.STATUS_SUBMITTED)
     if status not in dict(BrokerOrder.STATUS_CHOICES):
@@ -370,6 +381,7 @@ def place_broker_order(
             "checks": checks,
         },
     )
+    notify_broker_changed(connection.pk)
     return order
 
 
@@ -499,6 +511,7 @@ def cancel_broker_order(order: BrokerOrder, actor=None) -> BrokerOrder:
         actor,
         {"symbol": order.symbol, "side": order.side},
     )
+    notify_broker_changed(order.connection_id)
     return order
 
 

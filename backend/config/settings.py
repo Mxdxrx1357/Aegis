@@ -491,6 +491,9 @@ BROKER_HTTP_TIMEOUT_SECONDS = float(
 BROKER_REQUIRE_LIVE_APPROVAL = os.environ.get(
     "AEGIS_BROKER_REQUIRE_LIVE_APPROVAL", "true"
 ).strip().lower() in {"1", "true", "yes", "on"}
+# Safety gates for live broker orders. None disables the gate.
+BROKER_MAX_POSITION_QUANTITY = os.environ.get("AEGIS_BROKER_MAX_POSITION_QUANTITY", "").strip() or None
+BROKER_MAX_DAILY_LOSS = os.environ.get("AEGIS_BROKER_MAX_DAILY_LOSS", "").strip() or None
 # A strategy version also needs approval before a live broker link can use it.
 STRATEGY_REQUIRE_LIVE_APPROVAL = os.environ.get(
     "AEGIS_STRATEGY_REQUIRE_LIVE_APPROVAL", "true"
