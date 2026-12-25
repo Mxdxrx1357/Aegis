@@ -24,6 +24,12 @@ class TracingMiddleware:
                     span.record_exception(exc)
                 except Exception:  # noqa: BLE001
                     pass
+                try:
+                    import sentry_sdk
+
+                    sentry_sdk.capture_exception(exc)
+                except Exception:  # noqa: BLE001
+                    pass
                 raise
             try:
                 span.set_attribute("http.status_code", response.status_code)

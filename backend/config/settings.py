@@ -208,6 +208,25 @@ CELERY_TIMEZONE = "UTC"
 OTEL_ENABLED = os.environ.get("OTEL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 OTEL_SERVICE_NAME = os.environ.get("OTEL_SERVICE_NAME", "aegis").strip() or "aegis"
 OTEL_EXPORTER_OTLP_ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+
+# Error tracking (optional; no-op when DSN missing or package unavailable).
+SENTRY_DSN = os.environ.get("SENTRY_DSN", "").strip()
+SENTRY_ENVIRONMENT = os.environ.get("SENTRY_ENVIRONMENT", "").strip() or "development"
+SENTRY_TRACES_SAMPLE_RATE = float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0.0") or 0.0)
+try:
+    import sentry_sdk
+    from sentry_sdk.integrations.django import DjangoIntegration
+
+    if SENTRY_DSN:
+        sentry_sdk.init(
+            dsn=SENTRY_DSN,
+            environment=SENTRY_ENVIRONMENT,
+            traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
+            integrations=[DjangoIntegration()],
+            send_default_pii=False,
+        )
+except Exception:  # pragma: no cover - optional dependency
+    pass
 CELERY_BEAT_SCHEDULE = {
     "monitor-broker-connections": {
         "task": "apps.brokers.tasks.monitor_broker_connections_task",
