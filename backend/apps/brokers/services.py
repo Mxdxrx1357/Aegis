@@ -338,34 +338,45 @@ def place_broker_order(
     try:
         result = adapter.submit_order(order)
     except BrokerError as exc:
-        order.status = BrokerOrder.STATUS_REJECTED
-        order.error = str(exc)
-        order.save(update_fields=["status", "error", "updated_at"])
-        from .broker_ops import _open_incident
+        # A timeout or network error may hide a successful submission. Look
+        # the order up by client order id before marking it rejected.
+        recovered = None
+        if client_order_id and hasattr(adapter, "get_order_by_client_order_id"):
+            recovered = adapter.get_order_by_client_order_id(client_order_id)
+        if recovered is not None:
+            result = recovered
+            order.error = ""
+            # Fall through to normal result handling below.
+        else:
+            order.status = BrokerOrder.STATUS_REJECTED
+            order.error = str(exc)
+            order.save(update_fields=["status", "error", "updated_at"])
+            from .broker_ops import _open_incident
 
-        _open_incident(
-            connection,
-            BrokerIncident.KIND_ORDER_REJECTED,
-            f"Broker rejected an order on {connection.name}",
-            str(exc),
-        )
-        if connection.mode == BrokerConnection.MODE_LIVE:
-            raise_alert(
-                workspace=connection.workspace,
-                kind="broker_order_rejected",
-                summary=f"Broker rejected an order on {connection.name}",
-                detail=str(exc),
-                source_type="broker_connection",
-                source_id=str(connection.pk),
+            _open_incident(
+                connection,
+                BrokerIncident.KIND_ORDER_REJECTED,
+                f"Broker rejected an order on {connection.name}",
+                str(exc),
             )
-        _audit(
-            connection,
-            "broker.order_rejected",
-            actor,
-            {"symbol": symbol, "side": side, "error": str(exc)},
-        )
-        notify_broker_changed(connection.pk)
-        raise ValidationError({"detail": str(exc)}) from exc
+            if connection.mode == BrokerConnection.MODE_LIVE:
+                raise_alert(
+                    workspace=connection.workspace,
+                    kind="broker_order_rejected",
+                    summary=f"Broker rejected an order on {connection.name}",
+                    detail=str(exc),
+                    source_type="broker_connection",
+                    source_id=str(connection.pk),
+                )
+            _audit(
+                connection,
+                "broker.order_rejected",
+                actor,
+                {"symbol": symbol, "side": side, "error": str(exc)},
+            )
+            notify_broker_changed(connection.pk)
+            raise ValidationError({"detail": str(exc)}) from exc
+        # Normal result handling continues with `result`.
     status = result.get("status", BrokerOrder.STATUS_SUBMITTED)
     if status not in dict(BrokerOrder.STATUS_CHOICES):
         status = BrokerOrder.STATUS_SUBMITTED

@@ -342,6 +342,15 @@ class AlpacaBrokerAdapter:
         except (urllib.error.HTTPError, urllib.error.URLError):
             raise BrokerError("Alpaca market data unavailable.")
 
+    def get_order_by_client_order_id(self, client_order_id: str) -> dict | None:
+        if not client_order_id:
+            return None
+        try:
+            raw = self._request("GET", f"/v2/orders:by_client_order_id/{client_order_id}")
+        except BrokerError:
+            return None
+        return raw if isinstance(raw, dict) else None
+
     def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
         raw = self._request("GET", f"/v2/orders/{broker_order_id}")
         status = raw.get("status", "new")
