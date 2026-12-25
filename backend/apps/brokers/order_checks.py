@@ -186,79 +186,70 @@ def check_broker_order(
 
     # Position limit for live connections.
     max_position = getattr(settings, "BROKER_MAX_POSITION_QUANTITY", None)
-    if (
-        max_position
-        and connection.mode == BrokerConnection.MODE_LIVE
-    ):
-        try:
-            limit = Decimal(str(max_position))
-            current = Decimal("0")
-            for row in adapter.list_positions():
-                if str(row.get("symbol", "")).upper() == broker_symbol:
-                    current = _decimal(row.get("qty")) or Decimal("0")
-            delta = quantity if side == "buy" else -quantity
-            if abs(current + delta) > limit:
-                raise ValidationError(
-                    {
-                        "detail": (
-                            f"Position limit exceeded. New position "
-                            f"{current + delta} exceeds limit {limit}."
-                        )
-                    }
-                )
-        except (BrokerError, InvalidOperation, ValueError):
-            pass
-    checks["position_limit"] = (
-        "ok" if (max_position and connection.mode == BrokerConnection.MODE_LIVE) else "disabled"
-    )
+    position_ran = False
+    if max_position and connection.mode == BrokerConnection.MODE_LIVE:
+        limit = Decimal(str(max_position))
+        current = Decimal("0")
+        for row in adapter.list_positions():
+            if str(row.get("symbol", "")).upper() == broker_symbol:
+                current = _decimal(row.get("qty")) or Decimal("0")
+        delta = quantity if side == "buy" else -quantity
+        if abs(current + delta) > limit:
+            raise ValidationError(
+                {
+                    "detail": (
+                        f"Position limit exceeded. New position "
+                        f"{current + delta} exceeds limit {limit}."
+                    )
+                }
+            )
+        position_ran = True
+    if max_position and connection.mode == BrokerConnection.MODE_LIVE:
+        checks["position_limit"] = "ok" if position_ran else "error"
+    else:
+        checks["position_limit"] = "disabled"
 
     # Daily loss limit for live connections.
     max_daily_loss = getattr(settings, "BROKER_MAX_DAILY_LOSS", None)
     # Prefer the workspace-level portfolio limit when it is configured.
-    try:
-        from apps.workspaces.models import WorkspacePortfolioLimits
+    from apps.workspaces.models import WorkspacePortfolioLimits
 
-        workspace_limits = WorkspacePortfolioLimits.objects.filter(
-            workspace=connection.workspace
-        ).first()
-        if workspace_limits is not None and workspace_limits.max_daily_loss is not None:
-            max_daily_loss = workspace_limits.max_daily_loss
-    except Exception:  # noqa: BLE001
-        pass
-    if (
-        max_daily_loss
-        and connection.mode == BrokerConnection.MODE_LIVE
-    ):
-        try:
-            limit = Decimal(str(max_daily_loss))
-            today = timezone.now().date()
-            realized = Decimal("0")
-            for order in BrokerOrder.objects.filter(
-                connection=connection,
-                status=BrokerOrder.STATUS_FILLED,
-                filled_at__date=today,
-            ):
-                notional = (order.filled_quantity or Decimal("0")) * (
-                    order.filled_price or Decimal("0")
-                )
-                if order.side == "buy":
-                    realized -= notional
-                else:
-                    realized += notional
-            if realized < 0 and abs(realized) > limit:
-                raise ValidationError(
-                    {
-                        "detail": (
-                            f"Daily loss limit exceeded. Realized loss "
-                            f"{abs(realized)} exceeds limit {limit}."
-                        )
-                    }
-                )
-        except (InvalidOperation, ValueError):
-            pass
-    checks["daily_loss_limit"] = (
-        "ok" if (max_daily_loss and connection.mode == BrokerConnection.MODE_LIVE) else "disabled"
-    )
+    workspace_limits = WorkspacePortfolioLimits.objects.filter(
+        workspace=connection.workspace
+    ).first()
+    if workspace_limits is not None and workspace_limits.max_daily_loss is not None:
+        max_daily_loss = workspace_limits.max_daily_loss
+    daily_ran = False
+    if max_daily_loss and connection.mode == BrokerConnection.MODE_LIVE:
+        limit = Decimal(str(max_daily_loss))
+        today = timezone.now().date()
+        realized = Decimal("0")
+        for order in BrokerOrder.objects.filter(
+            connection=connection,
+            status=BrokerOrder.STATUS_FILLED,
+            filled_at__date=today,
+        ):
+            notional = (order.filled_quantity or Decimal("0")) * (
+                order.filled_price or Decimal("0")
+            )
+            if order.side == "buy":
+                realized -= notional
+            else:
+                realized += notional
+        if realized < 0 and abs(realized) > limit:
+            raise ValidationError(
+                {
+                    "detail": (
+                        f"Daily loss limit exceeded. Realized loss "
+                        f"{abs(realized)} exceeds limit {limit}."
+                    )
+                }
+            )
+        daily_ran = True
+    if max_daily_loss and connection.mode == BrokerConnection.MODE_LIVE:
+        checks["daily_loss_limit"] = "ok" if daily_ran else "error"
+    else:
+        checks["daily_loss_limit"] = "disabled"
 
     # Buying power for buy orders.
     if side == "buy":
