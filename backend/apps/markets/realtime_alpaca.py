@@ -100,13 +100,16 @@ async def run_alpaca_price_stream(
     reconnect_seconds: float = 5.0,
     max_connections: int | None = None,
     connect=None,
+    stop_event=None,
 ) -> int:
     """Run the Alpaca price stream, updating the cache. Returns connection count."""
     symbols = [s.strip().upper() for s in (symbols or []) if s and s.strip()]
     if not symbols:
         return 0
     connections = 0
-    while max_connections is None or connections < max_connections:
+    while not (stop_event is not None and stop_event.is_set()) and (
+        max_connections is None or connections < max_connections
+    ):
         try:
             connector = connect
             if connector is None:
@@ -124,7 +127,14 @@ async def run_alpaca_price_stream(
                         update_price(symbol, price)
         except Exception:  # noqa: BLE001
             logger.exception("Alpaca price stream connection failed.")
-        await asyncio.sleep(reconnect_seconds)
+        # Sleep in small steps so a stop event is honoured quickly.
+        waited = 0.0
+        step = 0.1
+        while waited < reconnect_seconds and not (
+            stop_event is not None and stop_event.is_set()
+        ):
+            await asyncio.sleep(min(step, reconnect_seconds - waited))
+            waited += step
     return connections
 
 
@@ -134,8 +144,12 @@ def start_alpaca_price_stream_thread(
     api_secret: str,
     symbols: list[str],
     base_url: str = DEFAULT_STREAM_URL,
-) -> threading.Thread:
+    stop_event=None,
+) -> tuple[threading.Thread, object]:
     """Start the stream in a daemon thread and return it."""
+
+    if stop_event is None:
+        stop_event = threading.Event()
 
     def runner():
         try:
@@ -145,6 +159,7 @@ def start_alpaca_price_stream_thread(
                     api_secret=api_secret,
                     symbols=symbols,
                     base_url=base_url,
+                    stop_event=stop_event,
                 )
             )
         except Exception:  # noqa: BLE001
@@ -152,4 +167,4 @@ def start_alpaca_price_stream_thread(
 
     thread = threading.Thread(target=runner, daemon=True, name="alpaca-price-stream")
     thread.start()
-    return thread
+    return thread, stop_event
