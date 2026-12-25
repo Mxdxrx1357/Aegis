@@ -49,3 +49,59 @@ class RealtimeAlpacaTests(TestCase):
         self.assertIsNone(get_cached_price("AAPL"))
         update_price("", "10")
         self.assertIsNone(get_cached_price(""))
+
+import asyncio
+import json
+
+from apps.markets.realtime_alpaca import run_alpaca_price_stream
+
+
+class FakeAlpacaConnection:
+    def __init__(self, messages):
+        self._messages = list(messages)
+        self.sent = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def send(self, data):
+        self.sent.append(data)
+
+    async def recv(self):
+        if self._messages:
+            return self._messages.pop(0)
+        raise ConnectionError("closed")
+
+
+class RealtimeAlpacaStreamTests:
+    pass
+
+
+def test_stream_supervisor_updates_cache():
+    clear_cache()
+    trade_msg = json.dumps([{"T": "t", "S": "AAPL", "p": "123.45"}])
+    auth_msg = json.dumps([{"T": "success", "msg": "authenticated"}])
+    sub_msg = json.dumps([{"T": "success", "msg": "subscribed"}])
+
+    def fake_connect(url, **kwargs):
+        conn = FakeAlpacaConnection([auth_msg, sub_msg, trade_msg])
+        # recv returns auth, sub, trade, then raises
+        return conn
+
+    # The supervisor expects auth response on first recv; our fake returns auth_msg first.
+    connections = asyncio.run(
+        run_alpaca_price_stream(
+            api_key="key",
+            api_secret="secret",
+            symbols=["AAPL"],
+            base_url="wss://stream.example.test",
+            reconnect_seconds=0.01,
+            max_connections=1,
+            connect=fake_connect,
+        )
+    )
+    assert connections == 1
+    assert get_cached_price("AAPL") == Decimal("123.45")
