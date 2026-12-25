@@ -349,6 +349,15 @@ def place_broker_order(
             f"Broker rejected an order on {connection.name}",
             str(exc),
         )
+        if connection.mode == BrokerConnection.MODE_LIVE:
+            raise_alert(
+                workspace=connection.workspace,
+                kind="broker_order_rejected",
+                summary=f"Broker rejected an order on {connection.name}",
+                detail=str(exc),
+                source_type="broker_connection",
+                source_id=str(connection.pk),
+            )
         _audit(
             connection,
             "broker.order_rejected",
