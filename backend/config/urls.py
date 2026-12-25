@@ -24,10 +24,11 @@ from apps.workspaces.views import (
 
 from apps.strategies.views import RunnerHealthView
 
-from .views import healthz, serve_frontend
+from .views import healthz, readyz, serve_frontend
 
 urlpatterns = [
     path("healthz/", healthz, name="healthz"),
+    path("readyz/", readyz, name="readyz"),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
     path("admin/", admin.site.urls),
