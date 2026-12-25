@@ -6,6 +6,7 @@ duplicate bars, price outliers and clock drift (future timestamps).
 """
 
 from datetime import datetime, timedelta, timezone as dt_timezone
+import math
 from decimal import Decimal
 
 from django.conf import settings
@@ -83,6 +84,8 @@ def check_candle_quality(
         "duplicate_samples": [],
         "price_jump_count": 0,
         "price_jump_samples": [],
+        "invalid_value_count": 0,
+        "invalid_value_samples": [],
         "outlier_count": 0,
         "outlier_samples": [],
         "clock_drift": False,
@@ -149,6 +152,50 @@ def check_candle_quality(
     if duplicate_count:
         result["warnings"].append(
             f"{duplicate_count} duplicate or repeated candles were found."
+        )
+
+    invalid_count = 0
+    invalid_samples: list[str] = []
+    for timestamp, _open, _high, _low, close, volume in rows:
+        values = (_open, _high, _low, close)
+        if any(v is None for v in values):
+            invalid_count += 1
+            if len(invalid_samples) < 5:
+                invalid_samples.append(_iso(timestamp))
+            continue
+        try:
+            bad = False
+            for v in values:
+                if v is None:
+                    bad = True
+                    break
+                try:
+                    if not getattr(v, "is_finite", lambda: True)():
+                        bad = True
+                        break
+                except (TypeError, ValueError):
+                    pass
+                if v <= 0:
+                    bad = True
+                    break
+            if bad:
+                invalid_count += 1
+                if len(invalid_samples) < 5:
+                    invalid_samples.append(_iso(timestamp))
+                continue
+            if volume is not None and volume < 0:
+                invalid_count += 1
+                if len(invalid_samples) < 5:
+                    invalid_samples.append(_iso(timestamp))
+        except Exception:  # noqa: BLE001
+            invalid_count += 1
+            if len(invalid_samples) < 5:
+                invalid_samples.append(_iso(timestamp))
+    result["invalid_value_count"] = invalid_count
+    result["invalid_value_samples"] = invalid_samples
+    if invalid_count:
+        result["warnings"].append(
+            f"{invalid_count} candles contain invalid or non-positive prices."
         )
 
     jumps = 0
