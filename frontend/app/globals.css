@@ -151,17 +151,26 @@ body {
 
 .page[data-mobile="true"] .table,
 .page[data-mobile="true"] .table tbody,
-.page[data-mobile="true"] .table tr,
+.page[data-mobile="true"] .table tbody tr,
 .page[data-mobile="true"] .table td {
   display: block;
   width: 100%;
 }
 
 .page[data-mobile="true"] .table thead {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.page[data-mobile="true"] .table tr {
+.page[data-mobile="true"] .table tbody tr {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: #fff;
@@ -169,7 +178,7 @@ body {
   padding: 4px 10px;
 }
 
-.page[data-mobile="true"] .table tr:last-child {
+.page[data-mobile="true"] .table tbody tr:last-child {
   margin-bottom: 0;
 }
 
@@ -185,7 +194,9 @@ body {
 }
 
 .page[data-mobile="true"] .table td[data-label]::before {
+  /* The first line is a fallback for browsers without the alt-text syntax. */
   content: attr(data-label);
+  content: attr(data-label) / "";
   display: block;
   color: var(--muted);
   font-size: 0.78rem;

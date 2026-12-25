@@ -4,24 +4,32 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { useIsMobile } from "@/hooks/useIsMobile";
 
-function labelTableCells(root: HTMLElement) {
-  const tables = root.querySelectorAll("table");
-  tables.forEach((table) => {
-    const headers = Array.from(table.querySelectorAll("thead th")).map((th) =>
-      (th.textContent || "").trim(),
-    );
-    if (headers.length === 0) return;
-    table.querySelectorAll("tbody tr").forEach((row) => {
-      let column = 0;
-      Array.from(row.children).forEach((cell) => {
-        if (cell.tagName !== "TD") return;
-        const span = (cell as HTMLTableCellElement).colSpan || 1;
-        if (span === 1 && headers[column]) {
-          cell.setAttribute("data-label", headers[column]);
-        }
-        column += span;
-      });
+function labelTable(table: HTMLTableElement) {
+  const headerRow = table.tHead?.rows[0];
+  if (!headerRow) return;
+  const headers = Array.from(headerRow.cells).map((cell) =>
+    (cell.textContent || "").trim(),
+  );
+  if (headers.length === 0) return;
+
+  table.querySelectorAll("tbody tr").forEach((row) => {
+    let column = 0;
+    Array.from(row.children).forEach((node) => {
+      if (node.tagName !== "TD") return;
+      const cell = node as HTMLTableCellElement;
+      const span = cell.colSpan || 1;
+      if (span === 1) {
+        const label = headers[column];
+        if (label) cell.setAttribute("data-label", label);
+      }
+      column += span;
     });
+  });
+}
+
+function labelTables(root: HTMLElement) {
+  root.querySelectorAll("table").forEach((table) => {
+    labelTable(table as HTMLTableElement);
   });
 }
 
@@ -32,9 +40,12 @@ export default function Page({ children }: { children: ReactNode }) {
   useEffect(() => {
     const root = mainRef.current;
     if (!isMobile || !root) return;
-    const run = () => labelTableCells(root);
-    run();
-    const observer = new MutationObserver(run);
+    labelTables(root);
+    const observer = new MutationObserver((mutations) => {
+      if (mutations.some((mutation) => mutation.addedNodes.length > 0)) {
+        labelTables(root);
+      }
+    });
     observer.observe(root, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, [isMobile]);
