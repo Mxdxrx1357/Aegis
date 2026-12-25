@@ -98,7 +98,7 @@ class StrategyListCreateView(APIView):
 
     def get(self, request, workspace_id):
         get_membership_or_404(request.user, workspace_id)
-        strategies = Strategy.objects.filter(workspace_id=workspace_id)
+        strategies = Strategy.objects.filter(workspace_id=workspace_id).select_related("created_by")
         return Response(StrategySerializer(strategies, many=True).data)
 
     def post(self, request, workspace_id):
