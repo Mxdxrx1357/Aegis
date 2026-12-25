@@ -76,9 +76,16 @@ def is_market_open(instrument, now=None) -> bool:
     return open_time <= local.time().replace(tzinfo=None) <= close_time
 
 
-def _estimated_price(*, instrument, symbol, limit_price, order_type) -> Decimal | None:
+def _estimated_price(*, instrument, symbol, limit_price, order_type, adapter=None) -> Decimal | None:
     if order_type == "limit":
         return _decimal(limit_price)
+    if adapter is not None and hasattr(adapter, "get_latest_price"):
+        try:
+            price = adapter.get_latest_price(symbol)
+            if price is not None:
+                return price
+        except Exception:  # noqa: BLE001
+            pass
     if instrument is not None:
         close = (
             Candle.objects.filter(instrument=instrument)
@@ -157,6 +164,7 @@ def check_broker_order(
         symbol=symbol,
         limit_price=limit_price,
         order_type=order_type,
+        adapter=adapter,
     )
     notional = quantity * price if price is not None else None
     if notional is not None:
@@ -166,7 +174,7 @@ def check_broker_order(
     min_notional = _decimal(
         getattr(settings, "BROKER_MIN_ORDER_NOTIONAL", {}).get(connection.provider, 0)
     )
-    if min_notional and notional is not None and notional < min_notional:
+    if min_notional and notional is not None and notional > 0 and notional < min_notional:
         raise ValidationError(
             {
                 "detail": (

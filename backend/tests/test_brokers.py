@@ -266,6 +266,8 @@ class AlpacaAdapterTests(BrokerTestCase):
                     "status": "ACTIVE",
                 }
             ),
+            # Market data lookup for the estimated price (empty -> fall back).
+            FakeResponse({}),
             FakeResponse(
                 {
                     "id": "order-1",

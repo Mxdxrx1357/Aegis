@@ -309,6 +309,39 @@ class AlpacaBrokerAdapter:
         self._request("DELETE", f"/v2/orders/{broker_order_id}")
         return {"broker_order_id": broker_order_id, "status": "canceled"}
 
+    def get_latest_price(self, symbol: str) -> Decimal | None:
+        """Fetch the latest trade price from Alpaca market data."""
+        try:
+            raw = self._data_request("GET", f"/v2/stocks/{symbol}/trades/latest")
+        except BaseException:  # noqa: BLE001
+            return None
+        trade = raw.get("trade") if isinstance(raw, dict) else None
+        price = (trade or {}).get("p") if isinstance(trade, dict) else None
+        return _decimal(price)
+
+    def _data_request(self, method: str, path: str, payload=None) -> dict | list:
+        if not self.api_key or not self.api_secret:
+            raise BrokerError("Alpaca API key and secret are required.")
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        request = urllib.request.Request(
+            f"https://data.alpaca.markets{path}",
+            data=data,
+            method=method,
+            headers={
+                "APCA-API-KEY-ID": self.api_key,
+                "APCA-API-SECRET-KEY": self.api_secret,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+        )
+        timeout = getattr(settings, "BROKER_HTTP_TIMEOUT_SECONDS", 10)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                body = response.read()
+                return json.loads(body) if body else {}
+        except (urllib.error.HTTPError, urllib.error.URLError):
+            raise BrokerError("Alpaca market data unavailable.")
+
     def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
         raw = self._request("GET", f"/v2/orders/{broker_order_id}")
         status = raw.get("status", "new")
