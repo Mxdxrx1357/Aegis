@@ -488,6 +488,16 @@ def execute_target_position_order(
     max_position_value=None,
 ) -> BrokerOrder | None:
     """Send a market order so the broker position matches ``target_quantity``."""
+    _audit(
+        connection,
+        "broker.strategy_link_execution",
+        actor,
+        {
+            "symbol": instrument.symbol,
+            "target_quantity": str(target_quantity),
+            "automated": True,
+        },
+    )
     broker_symbol = resolve_broker_symbol(connection, instrument.symbol)
     held = _position_quantity(connection, broker_symbol)
     target = Decimal(target_quantity)
@@ -520,6 +530,7 @@ def execute_target_position_order(
             order_type=BrokerOrder.TYPE_MARKET,
             quantity=quantity,
             actor=actor,
+            confirm=True,
         )
     if target < held:
         quantity = held - target
@@ -541,6 +552,7 @@ def execute_target_position_order(
             order_type=BrokerOrder.TYPE_MARKET,
             quantity=quantity,
             actor=actor,
+            confirm=True,
         )
     return None
 
