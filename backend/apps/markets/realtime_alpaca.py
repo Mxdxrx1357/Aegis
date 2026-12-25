@@ -6,7 +6,6 @@ this cache first and falls back to the REST endpoint when a price is missing.
 
 import asyncio
 import contextlib
-import inspect
 import json
 import logging
 import threading
@@ -90,23 +89,6 @@ async def _authenticate(connection, api_key: str, api_secret: str) -> None:
 
 async def _subscribe(connection, symbols: list[str]) -> None:
     await connection.send(json.dumps({"action": "subscribe", "trades": symbols}))
-
-
-async def consume_alpaca_stream(url, on_message, *, connect=None, **connect_options):
-    connector = connect
-    if connector is None:
-        from websockets.asyncio.client import connect as _connect
-
-        connector = _connect
-    async with connector(url, **connect_options) as connection:
-        while True:
-            raw = await connection.recv()
-            try:
-                result = on_message(raw)
-                if inspect.isawaitable(result):
-                    await result
-            except Exception:  # noqa: BLE001
-                logger.exception("Could not process an Alpaca stream message.")
 
 
 async def run_alpaca_price_stream(
