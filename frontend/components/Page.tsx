@@ -51,13 +51,20 @@ export default function Page({ children }: { children: ReactNode }) {
   }, [isMobile]);
 
   return (
-    <main
-      ref={mainRef}
-      className="page"
-      data-mobile={isMobile ? "true" : undefined}
-      style={isMobile ? { padding: "16px 12px 48px" } : undefined}
-    >
-      {children}
-    </main>
+    <>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+      <main
+        id="main-content"
+        ref={mainRef}
+        className="page"
+        data-mobile={isMobile ? "true" : undefined}
+        style={isMobile ? { padding: "16px 12px 48px" } : undefined}
+        tabIndex={-1}
+      >
+        {children}
+      </main>
+    </>
   );
 }
