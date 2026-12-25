@@ -214,6 +214,8 @@ API_TOKEN_RATE_LIMIT_PER_MINUTE = int(
     os.environ.get("API_TOKEN_RATE_LIMIT_PER_MINUTE", "60") or 0
 )
 
+PUSH_GATEWAY_URL = os.environ.get("PUSH_GATEWAY_URL", "").strip()
+
 # Error tracking (optional; no-op when DSN missing or package unavailable).
 SENTRY_DSN = os.environ.get("SENTRY_DSN", "").strip()
 SENTRY_ENVIRONMENT = os.environ.get("SENTRY_ENVIRONMENT", "").strip() or "development"

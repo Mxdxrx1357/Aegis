@@ -23,6 +23,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.text import slugify
 
+from apps import events
 from apps.accounts.models import User
 from apps.mailer.services import send_email_reliably
 
@@ -300,6 +301,35 @@ def _deliver_webhook(delivery: AlertDelivery) -> None:
             raise RuntimeError(f"Webhook returned HTTP {status}.")
 
 
+def _deliver_push(delivery: AlertDelivery) -> None:
+    gateway = getattr(settings, "PUSH_GATEWAY_URL", "").strip()
+    if not gateway:
+        raise RuntimeError("PUSH_GATEWAY_URL is not configured.")
+    alert = delivery.alert
+    payload = {
+        "device_token": delivery.recipient,
+        "title": alert.summary[:120],
+        "body": (alert.detail or alert.summary)[:500],
+        "data": {
+            "alert_id": str(alert.pk),
+            "workspace_id": str(alert.workspace_id),
+            "kind": alert.kind,
+            "severity": alert.severity,
+            "event": delivery.event,
+        },
+    }
+    request = urllib.request.Request(
+        gateway,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "Aegis-Alerts/1.0"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=settings.ALERT_WEBHOOK_TIMEOUT_SECONDS) as response:
+        status = getattr(response, "status", 200)
+        if status >= 400:
+            raise RuntimeError(f"Push gateway returned HTTP {status}.")
+
+
 def _coerce_time(value) -> time | None:
     if value is None or value == "":
         return None
@@ -346,6 +376,8 @@ def send_alert_delivery(delivery: AlertDelivery, *, now=None) -> bool:
             _deliver_email(delivery)
         elif delivery.channel == AlertDelivery.Channel.WEBHOOK:
             _deliver_webhook(delivery)
+        elif delivery.channel == AlertDelivery.Channel.PUSH:
+            _deliver_push(delivery)
         else:
             raise ValueError("Unknown alert delivery channel.")
     except Exception as exc:  # noqa: BLE001 - one failed channel must not stop others.
@@ -453,6 +485,14 @@ def queue_alert_deliveries(
         >= SEVERITY_RANK.get(notification_settings.webhook_min_severity, 0)
     ):
         targets.append((AlertDelivery.Channel.WEBHOOK, webhook_url))
+    tokens = notification_settings.push_device_tokens or []
+    if tokens and (
+        force
+        or alert_rank
+        >= SEVERITY_RANK.get(notification_settings.push_min_severity, 0)
+    ):
+        for token in tokens:
+            targets.append((AlertDelivery.Channel.PUSH, str(token)))
 
     quiet = False
     quiet_end = None
@@ -789,6 +829,7 @@ def service_health(*, now=None) -> dict:
             "pending_backtests_old": pending_backtests,
             "due_alert_deliveries_old": due_deliveries,
         },
+        "event_transport": events.transport_status(),
     }
 
 

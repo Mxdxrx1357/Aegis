@@ -329,6 +329,7 @@ class AlertDelivery(models.Model):
     class Channel(models.TextChoices):
         EMAIL = "email", "Email"
         WEBHOOK = "webhook", "Webhook"
+        PUSH = "push", "Push"
 
     class Event(models.TextChoices):
         OPENED = "opened", "Opened"
@@ -400,6 +401,10 @@ class WorkspaceNotificationSettings(models.Model):
     )
     email_enabled = models.BooleanField(default=True)
     webhook_url = models.CharField(max_length=500, blank=True)
+    push_device_tokens = models.JSONField(default=list, blank=True)
+    push_min_severity = models.CharField(
+        max_length=10, choices=Alert.Severity.choices, default=Alert.Severity.WARNING
+    )
     telegram_chat_id = models.CharField(max_length=120, blank=True)
     quiet_hours_start = models.TimeField(null=True, blank=True)
     quiet_hours_end = models.TimeField(null=True, blank=True)
