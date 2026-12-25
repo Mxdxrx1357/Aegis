@@ -52,6 +52,7 @@ from .services import (
     paper_incident_timeline,
     place_order,
     portfolio_risk_summary,
+    workspace_portfolio_risk,
     portfolio_snapshot,
     reset_account,
     simulate_rebalance,
@@ -213,6 +214,35 @@ class PaperAccountRiskView(APIView):
         return Response(
             portfolio_risk_summary(
                 account, confidence=confidence, shock_pct=shock_pct
+            )
+        )
+
+
+class PaperWorkspaceRiskView(APIView):
+    """Aggregate VaR and stress results across a workspace's paper accounts."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        from apps.workspaces.models import Workspace
+
+        workspace = Workspace.objects.filter(pk=workspace_id).first()
+        if workspace is None:
+            raise NotFound("Workspace not found.")
+        try:
+            confidence = Decimal(str(request.query_params.get("confidence", "0.95")))
+            shock_pct = Decimal(str(request.query_params.get("shock_pct", "-0.10")))
+        except Exception as exc:  # noqa: BLE001
+            raise DRFValidationError(
+                {"detail": "confidence and shock_pct must be decimal numbers."}
+            ) from exc
+        if not (Decimal("0") < confidence < Decimal("1")):
+            raise DRFValidationError({"confidence": "Confidence must be between 0 and 1."})
+
+        return Response(
+            workspace_portfolio_risk(
+                workspace, confidence=confidence, shock_pct=shock_pct
             )
         )
 

@@ -78,3 +78,14 @@ class PortfolioRiskTests(TestCase):
         self.client.force_authenticate(user=self.owner)
         response = self.client.get(self.risk_url() + "?confidence=1.5")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_workspace_risk_aggregates(self):
+        self.client.force_authenticate(user=self.owner)
+        url = reverse(
+            "paper_trading:portfolio-risk",
+            kwargs={"workspace_id": self.workspace.id},
+        )
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["account_count"], 1)
+        self.assertIn("total_equity", response.data)

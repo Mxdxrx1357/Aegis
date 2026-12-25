@@ -2807,3 +2807,77 @@ def portfolio_risk_summary(
         "stressed_equity": _money(stressed_equity),
         "stress_loss": _money(stress_loss),
     }
+
+
+def workspace_portfolio_risk(
+    workspace,
+    *,
+    confidence: Decimal = Decimal("0.95"),
+    shock_pct: Decimal = Decimal("-0.10"),
+) -> dict:
+    """Aggregate VaR and stress results across all paper accounts in a workspace."""
+    accounts = PaperAccount.objects.filter(workspace=workspace, is_active=True)
+    per_account = []
+    total_equity = Decimal("0")
+    total_cash = Decimal("0")
+    total_positions_value = Decimal("0")
+    total_var = Decimal("0")
+    total_stress_loss = Decimal("0")
+    has_var = False
+    for account in accounts:
+        summary = portfolio_risk_summary(
+            account, confidence=confidence, shock_pct=shock_pct
+        )
+        per_account.append(summary)
+        total_equity += Decimal(str(summary["equity"]))
+        total_cash += Decimal(str(summary["cash"]))
+        total_positions_value += Decimal(str(summary["positions_value"]))
+        if summary["var"] is not None:
+            total_var += Decimal(str(summary["var"]))
+            has_var = True
+        total_stress_loss += Decimal(str(summary["stress_loss"]))
+    return {
+        "workspace_id": str(workspace.id),
+        "account_count": len(per_account),
+        "confidence": str(confidence),
+        "shock_pct": str(shock_pct),
+        "total_equity": _money(total_equity),
+        "total_cash": _money(total_cash),
+        "total_positions_value": _money(total_positions_value),
+        "total_var": _money(total_var) if has_var else None,
+        "total_stress_loss": _money(total_stress_loss),
+        "accounts": per_account,
+    }
+
+
+def evaluate_paper_risk_alerts() -> int:
+    """Raise risk-limit alerts for accounts whose stress loss is material."""
+    from apps.workspaces.services import raise_alert
+
+    raised = 0
+    for account in PaperAccount.objects.filter(is_active=True).select_related("workspace"):
+        try:
+            summary = portfolio_risk_summary(account)
+        except Exception:  # noqa: BLE001
+            continue
+        equity = Decimal(str(summary["equity"]))
+        if equity <= 0:
+            continue
+        stress_loss = Decimal(str(summary["stress_loss"]))
+        if stress_loss <= 0:
+            continue
+        if stress_loss / equity < Decimal("0.05"):
+            continue
+        raise_alert(
+            workspace=account.workspace,
+            kind=Alert.Kind.RISK_LIMIT,
+            summary=f"Paper account {account.name} stress loss exceeds 5% of equity.",
+            detail=(
+                f"Stress loss {stress_loss} on equity {equity} "
+                f"(shock {summary['shock_pct']})."
+            ),
+            source_type="paper_account",
+            source_id=str(account.id),
+        )
+        raised += 1
+    return raised
