@@ -5,14 +5,14 @@ from pathlib import Path
 from unittest import mock
 
 from django.http import Http404
-from django.test import RequestFactory, SimpleTestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 
 import desktop_entry
 from config.views import serve_frontend
 from desktop_scheduler import DesktopScheduler
 
 
-class ServeFrontendTests(SimpleTestCase):
+class ServeFrontendTests(TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
