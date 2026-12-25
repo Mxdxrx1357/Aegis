@@ -310,7 +310,15 @@ class AlpacaBrokerAdapter:
         return {"broker_order_id": broker_order_id, "status": "canceled"}
 
     def get_latest_price(self, symbol: str) -> Decimal | None:
-        """Fetch the latest trade price from Alpaca market data."""
+        """Return the latest trade price, preferring the real-time cache."""
+        try:
+            from apps.markets.realtime_alpaca import get_cached_price
+
+            cached = get_cached_price(symbol)
+            if cached is not None:
+                return cached
+        except Exception:  # noqa: BLE001
+            pass
         try:
             raw = self._data_request("GET", f"/v2/stocks/{symbol}/trades/latest")
         except BrokerError:
@@ -349,7 +357,27 @@ class AlpacaBrokerAdapter:
             raw = self._request("GET", f"/v2/orders:by_client_order_id/{client_order_id}")
         except BrokerError:
             return None
-        return raw if isinstance(raw, dict) else None
+        if not isinstance(raw, dict):
+            return None
+        status = raw.get("status", "new")
+        if status == "filled":
+            mapped = "filled"
+        elif status in {"canceled", "expired", "pending_cancel"}:
+            mapped = "canceled"
+        elif status in {"rejected", "done_for_day"}:
+            mapped = "rejected"
+        else:
+            mapped = "submitted"
+        return {
+            "broker_order_id": str(raw.get("id", "")),
+            "status": mapped,
+            "filled_quantity": _decimal(raw.get("filled_qty")),
+            "filled_price": (
+                _decimal(raw.get("filled_avg_price"))
+                if raw.get("filled_avg_price")
+                else None
+            ),
+        }
 
     def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
         raw = self._request("GET", f"/v2/orders/{broker_order_id}")
