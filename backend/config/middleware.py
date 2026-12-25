@@ -7,34 +7,21 @@ back in the ``X-Request-ID`` response header so support and logs can be
 matched.
 """
 
+import re
 import uuid
 
-from django.utils.deprecation import MiddlewareMixin
-
-REQUEST_ID_HEADER = "HTTP_X_REQUEST_ID"
+REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,128}")
 RESPONSE_HEADER = "X-Request-ID"
-MAX_REQUEST_ID_LENGTH = 128
 
 
-def _clean(value: str) -> str:
-    value = (value or "").strip()
-    if not value or len(value) > MAX_REQUEST_ID_LENGTH:
-        return ""
-    # Keep only printable, header-safe characters.
-    if any(ord(char) < 32 or char in "\r\n" for char in value):
-        return ""
-    return value
+class RequestIdMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
 
-
-class RequestIdMiddleware(MiddlewareMixin):
-    def process_request(self, request):
-        request_id = _clean(request.META.get(REQUEST_ID_HEADER, ""))
-        if not request_id:
-            request_id = uuid.uuid4().hex
+    def __call__(self, request):
+        supplied = (request.META.get("HTTP_X_REQUEST_ID") or "").strip()
+        request_id = supplied if REQUEST_ID_PATTERN.fullmatch(supplied) else uuid.uuid4().hex
         request.request_id = request_id
-
-    def process_response(self, request, response):
-        request_id = getattr(request, "request_id", None)
-        if request_id:
-            response[RESPONSE_HEADER] = request_id
+        response = self.get_response(request)
+        response[RESPONSE_HEADER] = request_id
         return response

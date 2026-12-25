@@ -13,14 +13,14 @@ function labelTable(table: HTMLTableElement) {
   if (headers.length === 0) return;
 
   table.querySelectorAll("tbody tr").forEach((row) => {
+    const tr = row as HTMLTableRowElement;
     let column = 0;
-    Array.from(row.children).forEach((node) => {
-      if (node.tagName !== "TD") return;
-      const cell = node as HTMLTableCellElement;
-      const span = cell.colSpan || 1;
+    Array.from(tr.cells).forEach((cell) => {
+      const td = cell as HTMLTableCellElement;
+      const span = td.colSpan || 1;
       if (span === 1) {
         const label = headers[column];
-        if (label) cell.setAttribute("data-label", label);
+        if (label) td.setAttribute("data-label", label);
       }
       column += span;
     });
