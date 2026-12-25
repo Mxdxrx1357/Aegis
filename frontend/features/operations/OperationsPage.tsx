@@ -19,6 +19,7 @@ import {
   getNotificationSettings,
   getRunnerHealth,
   getWorkspaceUsage,
+  getOperationsSummary,
   updateWorkspaceUsage,
   listAlertDeliveries,
   listAlerts,
@@ -35,6 +36,7 @@ import type {
   NotificationSettings,
   RunnerHealth,
   WorkspaceUsage,
+  OperationsSummary,
   Severity,
   WorkspaceAlert,
 } from "./types";
@@ -82,6 +84,7 @@ export default function OperationsPage() {
   );
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
   const [usage, setUsage] = useState<WorkspaceUsage | null>(null);
+  const [summary, setSummary] = useState<OperationsSummary | null>(null);
   const [usageLimits, setUsageLimits] = useState({
     backtests_limit: "",
     paper_orders_limit: "",
@@ -135,6 +138,7 @@ export default function OperationsPage() {
     setRunnerHealth(null);
     setSettings(null);
     setUsage(null);
+    setSummary(null);
     if (!user || !workspaceId) return;
     let active = true;
     setLoadError(null);
@@ -145,8 +149,9 @@ export default function OperationsPage() {
       getRunnerHealth(workspaceId),
       getNotificationSettings(workspaceId),
       getWorkspaceUsage(workspaceId),
+      getOperationsSummary(workspaceId),
     ])
-      .then(([alertList, eventList, deliveryList, health, notification, usageData]) => {
+      .then(([alertList, eventList, deliveryList, health, notification, usageData, summaryData]) => {
         if (!active) return;
         setAlerts(alertList);
         setEvents(eventList);
@@ -154,6 +159,7 @@ export default function OperationsPage() {
         setRunnerHealth(health);
         setSettings(notification);
         setUsage(usageData);
+        setSummary(summaryData);
         setUsageLimits({
           backtests_limit:
             usageData.backtests_limit === null ? "" : String(usageData.backtests_limit),
@@ -876,6 +882,30 @@ export default function OperationsPage() {
                       </tbody>
                     </table>
                   </div>
+                )}
+              </section>
+
+              <section className="card">
+                <h2>Operations summary</h2>
+                {summary ? (
+                  <>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Open alerts</span>
+                        <strong>{summary.open_alerts}</strong>
+                      </div>
+                      {summary.heartbeats.map((hb) => (
+                        <div className="metric" key={hb.service}>
+                          <span className="muted">{hb.service}</span>
+                          <strong style={{ color: hb.stale ? "#b91c1c" : undefined }}>
+                            {hb.stale ? "Stale" : "Healthy"}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p className="muted">Loading summary…</p>
                 )}
               </section>
 

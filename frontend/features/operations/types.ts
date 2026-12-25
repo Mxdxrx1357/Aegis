@@ -1,3 +1,9 @@
+export type OperationsSummary = {
+  open_alerts: number;
+  heartbeats: { service: string; last_seen: string; stale: boolean }[];
+  usage: WorkspaceUsage;
+};
+
 export type WorkspaceUsage = {
   backtests_used: number;
   paper_orders_used: number;
@@ -49,6 +55,16 @@ export type SystemHealth = {
     status: string;
     pending_backtests_old: number;
     due_alert_deliveries_old: number;
+  };
+  event_transport?: {
+    configured: boolean;
+    mode: string;
+    degraded: boolean;
+    publish_failures: number;
+    listener_connected: boolean;
+    last_error: string;
+    last_error_at: string | null;
+    realtime_wakes: boolean;
   };
 };
 
