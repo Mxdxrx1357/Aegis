@@ -50,9 +50,10 @@ def purged_cv_splits(
         test_start = split * fold_size
         test_end = (split + 1) * fold_size if split < n_splits - 1 else n
         test = list(range(test_start, test_end))
+        test_set = set(test)
         train: list[int] = []
         for index in range(n):
-            if index in test:
+            if index in test_set:
                 continue
             if test_start - purge_gap <= index < test_start:
                 continue

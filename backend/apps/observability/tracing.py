@@ -99,7 +99,3 @@ def reset_tracing():
     _configured = False
 
 
-def span(name, attributes=None):
-    """Return a context manager span. Use as ``with span(...):``."""
-    tracer = get_tracer()
-    return tracer.start_as_current_span(name, attributes=attributes or {})

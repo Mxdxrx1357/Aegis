@@ -37,8 +37,10 @@ class PaperTaxLotsTests(TestCase):
         )
         from apps.paper_trading.models import PaperFill
 
+        from django.utils import timezone as tz
+
         PaperFill.objects.create(
-            order=buy, quantity=Decimal("10"), price=Decimal("100"), filled_at=__import__("django.utils.timezone", fromlist=["now"]).now()
+            order=buy, quantity=Decimal("10"), price=Decimal("100"), filled_at=tz.now()
         )
         sell = PaperOrder.objects.create(
             account=self.account,
@@ -49,7 +51,7 @@ class PaperTaxLotsTests(TestCase):
             status=PaperOrder.Status.FILLED,
         )
         PaperFill.objects.create(
-            order=sell, quantity=Decimal("4"), price=Decimal("110"), filled_at=__import__("django.utils.timezone", fromlist=["now"]).now()
+            order=sell, quantity=Decimal("4"), price=Decimal("110"), filled_at=tz.now()
         )
         self.client = APIClient()
         self.client.force_authenticate(user=self.owner)
