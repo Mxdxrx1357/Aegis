@@ -5,6 +5,8 @@ admins and members can create accounts, place orders and cancel orders.
 Prices come from the latest stored candle close on the server.
 """
 
+from decimal import Decimal
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
@@ -49,6 +51,7 @@ from .services import (
     delete_strategy_link,
     paper_incident_timeline,
     place_order,
+    portfolio_risk_summary,
     portfolio_snapshot,
     reset_account,
     simulate_rebalance,
@@ -188,6 +191,30 @@ class PaperAccountDetailView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(_account_detail_payload(account))
+
+
+class PaperAccountRiskView(APIView):
+    """Return a VaR and price-shock stress summary for one paper account."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, account_id):
+        get_membership_or_404(request.user, workspace_id)
+        account = _get_account_or_404(workspace_id, account_id)
+        try:
+            confidence = Decimal(str(request.query_params.get("confidence", "0.95")))
+            shock_pct = Decimal(str(request.query_params.get("shock_pct", "-0.10")))
+        except Exception as exc:  # noqa: BLE001
+            raise DRFValidationError(
+                {"detail": "confidence and shock_pct must be decimal numbers."}
+            ) from exc
+        if not (Decimal("0") < confidence < Decimal("1")):
+            raise DRFValidationError({"confidence": "Confidence must be between 0 and 1."})
+        return Response(
+            portfolio_risk_summary(
+                account, confidence=confidence, shock_pct=shock_pct
+            )
+        )
 
 
 class PaperAccountResetView(APIView):

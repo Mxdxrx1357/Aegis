@@ -2753,3 +2753,57 @@ def evaluate_paper_drift(*, workspace=None, now=None) -> int:
                 kind=Alert.Kind.BACKTEST_DRIFT,
             )
     return triggered
+
+
+def portfolio_risk_summary(
+    account: PaperAccount,
+    *,
+    confidence: Decimal = Decimal("0.95"),
+    shock_pct: Decimal = Decimal("-0.10"),
+) -> dict:
+    """Return a small portfolio risk summary for ``account``.
+
+    Phase 1 scope: historical value-at-risk from daily equity snapshots and a
+    single uniform price-shock stress scenario. VaR is the loss at the
+    (1 - confidence) quantile of daily returns; ``None`` when there are fewer
+    than two snapshots. The stress scenario revalues every position at
+    (1 + shock_pct) of its current market price.
+    """
+    snapshot = account_snapshot(account)
+    equity = Decimal(str(snapshot["equity"]))
+    cash = Decimal(str(snapshot["cash"]))
+    positions_value = Decimal(str(snapshot["positions_value"]))
+
+    # Historical VaR from daily equity snapshots.
+    snapshots = list(account.equity_snapshots.order_by("recorded_for"))
+    returns = []
+    for previous, current in zip(snapshots, snapshots[1:]):
+        prev_equity = Decimal(str(previous.equity))
+        if prev_equity == 0:
+            continue
+        returns.append((Decimal(str(current.equity)) - prev_equity) / prev_equity)
+    var = None
+    if returns:
+        returns_sorted = sorted(returns)
+        index = int((Decimal("1") - confidence) * len(returns_sorted))
+        index = max(0, min(index, len(returns_sorted) - 1))
+        quantile_return = returns_sorted[index]
+        var = -(quantile_return * equity)
+
+    # Uniform price-shock stress scenario.
+    stressed_positions_value = positions_value * (Decimal("1") + shock_pct)
+    stressed_equity = cash + stressed_positions_value
+    stress_loss = equity - stressed_equity
+
+    return {
+        "account_id": str(account.id),
+        "equity": _money(equity),
+        "cash": _money(cash),
+        "positions_value": _money(positions_value),
+        "confidence": str(confidence),
+        "var": _money(var) if var is not None else None,
+        "var_returns_used": len(returns),
+        "shock_pct": str(shock_pct),
+        "stressed_equity": _money(stressed_equity),
+        "stress_loss": _money(stress_loss),
+    }

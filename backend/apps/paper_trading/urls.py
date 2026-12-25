@@ -6,6 +6,7 @@ from .views import (
     PaperAccountCloneView,
     PaperAccountControlView,
     PaperAccountDetailView,
+    PaperAccountRiskView,
     PaperAccountListCreateView,
     PaperAccountResetView,
     PaperBulkControlView,
@@ -64,6 +65,11 @@ urlpatterns = [
         "accounts/<uuid:account_id>/equity-history/",
         PaperEquityHistoryView.as_view(),
         name="account-equity-history",
+    ),
+    path(
+        "accounts/<uuid:account_id>/risk/",
+        PaperAccountRiskView.as_view(),
+        name="account-risk",
     ),
     path(
         "accounts/<uuid:account_id>/orders/",
