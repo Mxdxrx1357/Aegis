@@ -293,6 +293,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.workspaces.tasks.send_api_token_expiry_reminders",
         "schedule": 60 * 60.0,
     },
+    "evaluate-broker-credential-rotation": {
+        "task": "apps.brokers.tasks.evaluate_broker_credential_rotation_task",
+        "schedule": 24 * 60 * 60.0,
+    },
     "send-scheduled-reports": {
         "task": "apps.reporting.tasks.send_scheduled_reports",
         "schedule": 15 * 60.0,

@@ -46,6 +46,7 @@ from .services import (
     reject_version_live_approval,
     request_version_live_approval,
     require_live_version_approval,
+    share_strategy,
 )
 
 logger = logging.getLogger(__name__)
@@ -313,6 +314,33 @@ class StrategyTemplateListView(APIView):
 
     def get(self, request):
         return Response(StrategyTemplateSerializer(list_templates(), many=True).data)
+
+
+class StrategyShareView(APIView):
+    """Share (clone) a strategy from this workspace into another workspace."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, strategy_id):
+        source_membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(source_membership)
+        target_workspace_id = request.data.get("target_workspace_id")
+        if not target_workspace_id:
+            raise DRFValidationError(
+                {"target_workspace_id": "This field is required."}
+            )
+        target_membership = get_membership_or_404(request.user, target_workspace_id)
+        require_write_role(target_membership)
+        try:
+            strategy = share_strategy(
+                source_workspace=source_membership.workspace,
+                strategy_id=strategy_id,
+                target_workspace=target_membership.workspace,
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(StrategySerializer(strategy).data, status=status.HTTP_201_CREATED)
 
 
 class StrategyFromTemplateView(APIView):

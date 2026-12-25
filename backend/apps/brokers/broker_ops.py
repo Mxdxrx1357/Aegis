@@ -15,6 +15,7 @@ from .models import (
     BrokerOrder,
     BrokerReconciliationReport,
 )
+from .notifications import notify_broker_changed
 from .order_checks import resolve_broker_symbol
 from .services import _audit, _position_quantity, place_broker_order
 
@@ -58,6 +59,7 @@ def update_broker_connection(
             actor,
             {"fields": fields},
         )
+        notify_broker_changed(connection.pk)
     return connection
 
 
@@ -129,6 +131,7 @@ def acknowledge_incident(incident: BrokerIncident, actor=None) -> BrokerIncident
             actor,
             {"incident_id": str(incident.id), "kind": incident.kind},
         )
+        notify_broker_changed(incident.connection_id)
     return incident
 
 
@@ -144,6 +147,7 @@ def resolve_incident(incident: BrokerIncident, actor=None) -> BrokerIncident:
             actor,
             {"incident_id": str(incident.id), "kind": incident.kind},
         )
+        notify_broker_changed(incident.connection_id)
     return incident
 
 
@@ -240,6 +244,7 @@ def _apply_broker_order_result(order, result, actor=None, now=None) -> bool:
             ),
         },
     )
+    notify_broker_changed(order.connection_id)
     return True
 
 
@@ -361,6 +366,8 @@ def reconcile_broker_connection(
             order.canceled_at = now
             order.save(update_fields=["status", "canceled_at", "updated_at"])
             auto_fixed += 1
+    if auto_fixed:
+        notify_broker_changed(connection.pk)
     stale_submitted = stale_qs.exclude(status=BrokerOrder.STATUS_CANCELED).count()
     missing_broker_id = missing_id_qs.count()
     remote: dict[str, Decimal] = {}
@@ -536,3 +543,22 @@ def execute_target_position_order(
             actor=actor,
         )
     return None
+
+
+def evaluate_broker_credential_rotation(*, max_age_days: int = 90) -> int:
+    """Raise alerts for broker connections whose credentials are older than max_age_days."""
+    cutoff = timezone.now() - timedelta(days=max_age_days)
+    raised = 0
+    for connection in BrokerConnection.objects.filter(
+        is_active=True, created_at__lt=cutoff
+    ).select_related("workspace"):
+        raise_alert(
+            workspace=connection.workspace,
+            kind=Alert.Kind.BROKER_HEALTH,
+            summary=f"Broker connection {connection.name} credentials are older than {max_age_days} days.",
+            detail="Rotate the broker credentials for this connection.",
+            source_type="broker_connection",
+            source_id=str(connection.id),
+        )
+        raised += 1
+    return raised

@@ -373,3 +373,57 @@ def build_version_diff(version: StrategyVersion, base: StrategyVersion | None) -
         "parameters_diff": params_diff,
         "summary": f"{added} line(s) added, {removed} line(s) removed",
     }
+
+
+def share_strategy(
+    *,
+    source_workspace: Workspace,
+    strategy_id: str,
+    target_workspace: Workspace,
+    actor=None,
+) -> Strategy:
+    """Clone a strategy and its latest version into ``target_workspace``.
+
+    The new strategy name is suffixed when the target already has that name.
+    Raises ``ValidationError`` when the source strategy does not exist.
+    """
+    source = Strategy.objects.filter(
+        workspace=source_workspace, pk=strategy_id
+    ).first()
+    if source is None:
+        raise ValidationError({"strategy_id": "Strategy not found."})
+    latest = source.versions.order_by("-version").first()
+    name = source.name
+    if Strategy.objects.filter(workspace=target_workspace, name=name).exists():
+        name = f"{name} (shared)"
+        counter = 2
+        while Strategy.objects.filter(workspace=target_workspace, name=name).exists():
+            name = f"{source.name} (shared {counter})"
+            counter += 1
+    with transaction.atomic():
+        strategy = Strategy.objects.create(
+            workspace=target_workspace,
+            name=name,
+            description=source.description,
+            created_by=actor,
+        )
+        if latest is not None:
+            StrategyVersion.objects.create(
+                strategy=strategy,
+                version=1,
+                code=latest.code,
+                parameters=latest.parameters,
+                created_by=actor,
+            )
+        record_audit_event(
+            workspace=target_workspace,
+            action="strategy.shared",
+            actor=actor,
+            target_type="strategy",
+            target_id=str(strategy.id),
+            metadata={
+                "source_workspace_id": str(source_workspace.id),
+                "source_strategy_id": str(source.id),
+            },
+        )
+    return strategy

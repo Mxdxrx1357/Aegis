@@ -154,6 +154,26 @@ class BacktestDetailView(APIView):
         return Response(BacktestRunDetailSerializer(run).data)
 
 
+class BacktestReplayView(APIView):
+    """Return a bar-by-bar replay of a backtest run."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, run_id):
+        get_membership_or_404(request.user, workspace_id)
+        run = BacktestRun.objects.filter(workspace_id=workspace_id, pk=run_id).first()
+        if run is None:
+            raise NotFound("Backtest run not found.")
+        bars = []
+        for index, point in enumerate(run.equity_curve or []):
+            timestamp = point[0] if isinstance(point, (list, tuple)) else None
+            equity = point[1] if isinstance(point, (list, tuple)) else point
+            bars.append({"index": index, "timestamp": timestamp, "equity": equity})
+        return Response(
+            {"run_id": str(run.id), "bars": bars, "trades": run.trades}
+        )
+
+
 class BacktestTradesExportView(APIView):
     """Download the stored trades of one backtest run as CSV."""
 

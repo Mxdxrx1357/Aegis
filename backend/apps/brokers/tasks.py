@@ -26,6 +26,13 @@ def monitor_broker_connections_task() -> dict:
 
 
 @shared_task
+def evaluate_broker_credential_rotation_task() -> int:
+    from .broker_ops import evaluate_broker_credential_rotation
+
+    return evaluate_broker_credential_rotation()
+
+
+@shared_task
 def reconcile_broker_connections_task() -> dict:
     return reconcile_broker_connections()
 

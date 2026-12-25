@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     BacktestBatchDetailView,
     BacktestDetailView,
+    BacktestReplayView,
     BacktestListCreateView,
     BacktestSweepListCreateView,
     BacktestTradesExportView,
@@ -27,5 +28,10 @@ urlpatterns = [
         "<uuid:run_id>/trades.csv/",
         BacktestTradesExportView.as_view(),
         name="trades-export",
+    ),
+    path(
+        "<uuid:run_id>/replay/",
+        BacktestReplayView.as_view(),
+        name="replay",
     ),
 ]
