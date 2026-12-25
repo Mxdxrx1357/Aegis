@@ -1175,3 +1175,65 @@ def reject_live_approval(
     return locked
 
 
+
+
+def live_promotion_checklist(connection) -> dict:
+    """Return a readiness checklist for promoting a broker connection to live."""
+    checks = []
+
+    def add(key, ok, detail):
+        checks.append({"key": key, "ok": bool(ok), "detail": detail})
+
+    add(
+        "live_trading_enabled",
+        bool(getattr(settings, "ALLOW_LIVE_TRADING", False)),
+        "ALLOW_LIVE_TRADING must be enabled in the environment.",
+    )
+    add(
+        "credentials_present",
+        bool(getattr(connection, "encrypted_credentials", "")),
+        "Broker credentials must be stored on the connection.",
+    )
+    add(
+        "live_approval_approved",
+        connection.live_approval_status == BrokerConnection.LIVE_APPROVAL_APPROVED,
+        "Two-person live approval must be approved.",
+    )
+    add(
+        "connection_connected",
+        connection.status == BrokerConnection.STATUS_CONNECTED and connection.is_active,
+        "Connection must be verified and active.",
+    )
+    kill = live_kill_switch_status(connection.workspace)
+    add(
+        "kill_switch_inactive",
+        not kill["paused"],
+        "Workspace live trading must not be paused.",
+    )
+    open_incidents = BrokerIncident.objects.filter(
+        connection=connection, status=BrokerIncident.STATUS_OPEN
+    ).count()
+    add(
+        "no_open_incidents",
+        open_incidents == 0,
+        "There must be no open broker incidents.",
+    )
+    workspace = connection.workspace
+    add(
+        "daily_loss_limit_set",
+        workspace.max_daily_loss is not None and workspace.max_daily_loss > 0,
+        "Workspace max daily loss must be configured.",
+    )
+    latest_report = (
+        BrokerReconciliationReport.objects.filter(connection=connection)
+        .order_by("-created_at")
+        .first()
+    )
+    add(
+        "reconciliation_clean",
+        latest_report is not None
+        and latest_report.status == BrokerReconciliationReport.STATUS_OK,
+        "Latest reconciliation must be clean.",
+    )
+    ready = all(c["ok"] for c in checks)
+    return {"connection_id": str(connection.pk), "ready": ready, "checks": checks}

@@ -4,6 +4,7 @@ from .extra_views import (
     BrokerIncidentActionView,
     BrokerIncidentListView,
     BrokerLiveApprovalView,
+    BrokerPromotionChecklistView,
     BrokerReconciliationView,
     BrokerStreamView,
     WorkspaceBrokerKillSwitchView,
@@ -69,6 +70,11 @@ urlpatterns = [
         "<uuid:connection_id>/live-approval/<str:action>/",
         BrokerLiveApprovalView.as_view(),
         name="live-approval",
+    ),
+    path(
+        "<uuid:connection_id>/promotion-checklist/",
+        BrokerPromotionChecklistView.as_view(),
+        name="promotion-checklist",
     ),
     path(
         "<uuid:connection_id>/reconciliation/",

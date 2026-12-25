@@ -26,6 +26,7 @@ from .serializers import (
 )
 from .services import (
     approve_live_approval,
+    live_promotion_checklist,
     live_kill_switch_status,
     pause_live_trading,
     reject_live_approval,
@@ -124,6 +125,17 @@ class BrokerLiveApprovalView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(BrokerConnectionSerializer(connection).data)
+
+
+class BrokerPromotionChecklistView(APIView):
+    """Readiness checklist for promoting a broker connection to live."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, connection_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        connection = _get_connection_or_404(workspace_id, connection_id)
+        return Response(live_promotion_checklist(connection))
 
 
 class BrokerStreamView(APIView):
