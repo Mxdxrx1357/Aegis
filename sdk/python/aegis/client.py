@@ -10,6 +10,13 @@ class AegisClient:
         self.base_url = base_url.rstrip("/")
         self.token = token
 
+    def _raw_request(self, method: str, path: str) -> Any:
+        url = f"{self.base_url}{path}"
+        request = urllib.request.Request(url, method=method)
+        if self.token:
+            request.add_header("Authorization", f"Bearer {self.token}")
+        return urllib.request.urlopen(request)
+
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
         url = f"{self.base_url}{path}"
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
@@ -72,6 +79,25 @@ class AegisClient:
 
     def list_audit_events(self, workspace_id: str, limit: int = 100) -> list[dict[str, Any]]:
         return self._request("GET", f"/api/v1/workspaces/{workspace_id}/audit/?limit={limit}")
+
+    def list_strategy_templates(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/api/v1/strategy-templates/")
+
+    def clone_strategy_from_template(
+        self, workspace_id: str, template_id: str, name: str
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/api/v1/workspaces/{workspace_id}/strategies/from-template/",
+            {"template_id": template_id, "name": name},
+        )
+
+    def export_audit(self, workspace_id: str, export_format: str = "csv") -> str:
+        response = self._raw_request(
+            "GET", f"/api/v1/workspaces/{workspace_id}/audit/export/?format={export_format}"
+        )
+        with response:
+            return response.read().decode("utf-8")
 
     def get_notification_settings(self, workspace_id: str) -> dict[str, Any]:
         return self._request("GET", f"/api/v1/workspaces/{workspace_id}/notifications/")

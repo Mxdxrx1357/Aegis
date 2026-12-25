@@ -366,7 +366,19 @@ class WorkspaceAuditListView(APIView):
 
 
 class WorkspaceAuditExportView(APIView):
-    """Download workspace audit events as CSV."""
+    """Download workspace audit events as CSV (default) or JSON.
+
+    Use ``?format=json`` for newline-delimited JSON. Each row is one JSON
+    object, so large exports stream without loading the whole query.
+    """
+
+    # We use ?format= ourselves, so bypass DRF content negotiation.
+    format_kwarg = None
+
+    def perform_content_negotiation(self, request, force=False):
+        from rest_framework.renderers import JSONRenderer
+
+        return JSONRenderer(), "application/json"
 
     permission_classes = [IsAuthenticated]
 
@@ -374,6 +386,11 @@ class WorkspaceAuditExportView(APIView):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)
         queryset = _filtered_audit_queryset(membership.workspace, request)
+        export_format = (request.query_params.get("format") or "csv").strip().lower()
+        if export_format == "json":
+            return self._json_response(queryset, workspace_id)
+        if export_format != "csv":
+            raise DRFValidationError({"format": "Format must be csv or json."})
 
         def rows():
             buffer = io.StringIO()
@@ -402,6 +419,26 @@ class WorkspaceAuditExportView(APIView):
         response = StreamingHttpResponse(rows(), content_type="text/csv")
         response["Content-Disposition"] = (
             f'attachment; filename="audit-{workspace_id}.csv"'
+        )
+        return response
+
+    def _json_response(self, queryset, workspace_id):
+        def rows():
+            for entry in queryset.iterator(chunk_size=500):
+                yield json.dumps(
+                    {
+                        "created_at": entry.created_at.isoformat(),
+                        "action": entry.action,
+                        "actor": entry.actor.email if entry.actor_id else "",
+                        "target_type": entry.target_type,
+                        "target_id": entry.target_id,
+                        "metadata": entry.metadata or {},
+                    }
+                ) + "\n"
+
+        response = StreamingHttpResponse(rows(), content_type="application/x-ndjson")
+        response["Content-Disposition"] = (
+            f'attachment; filename="audit-{workspace_id}.jsonl"'
         )
         return response
 
