@@ -1,9 +1,3 @@
-export type OperationsSummary = {
-  open_alerts: number;
-  heartbeats: { service: string; last_seen: string; stale: boolean }[];
-  usage: WorkspaceUsage;
-};
-
 export type WorkspaceUsage = {
   backtests_used: number;
   paper_orders_used: number;

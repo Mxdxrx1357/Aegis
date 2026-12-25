@@ -24,7 +24,6 @@ from .models import (
     ApiToken,
     AuditLog,
     Membership,
-    ServiceHeartbeat,
     Workspace,
     WorkspaceInvitation,
     WorkspaceNotificationSettings,
@@ -838,38 +837,3 @@ class WorkspaceUsageView(APIView):
             }
         )
 
-
-class OperationsSummaryView(APIView):
-    """Aggregate open alerts, service heartbeats, and usage for a workspace."""
-
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request, workspace_id):
-        membership = get_membership_or_404(request.user, workspace_id)
-        workspace = membership.workspace
-        open_alerts = Alert.objects.filter(
-            workspace=workspace, is_resolved=False
-        ).count()
-        heartbeats = [
-            {
-                "service": hb.service,
-                "last_seen": hb.last_seen.isoformat(),
-                "stale": (timezone.now() - hb.last_seen).total_seconds() > 120,
-            }
-            for hb in ServiceHeartbeat.objects.all()
-        ]
-        usage, _ = WorkspaceUsage.objects.get_or_create(workspace=workspace)
-        return Response(
-            {
-                "open_alerts": open_alerts,
-                "heartbeats": heartbeats,
-                "usage": {
-                    "backtests_used": usage.backtests_used,
-                    "paper_orders_used": usage.paper_orders_used,
-                    "api_requests_used": usage.api_requests_used,
-                    "backtests_limit": usage.backtests_limit,
-                    "paper_orders_limit": usage.paper_orders_limit,
-                    "api_requests_limit": usage.api_requests_limit,
-                },
-            }
-        )

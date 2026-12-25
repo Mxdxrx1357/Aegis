@@ -12,7 +12,6 @@ from .views import (
     WorkspaceNotificationSettingsView,
     WorkspaceSSOSettingsView,
     WorkspaceUsageView,
-    OperationsSummaryView,
 )
 
 app_name = "workspaces"
@@ -33,11 +32,6 @@ urlpatterns = [
         "<uuid:workspace_id>/usage/",
         WorkspaceUsageView.as_view(),
         name="workspace-usage",
-    ),
-    path(
-        "<uuid:workspace_id>/operations/",
-        OperationsSummaryView.as_view(),
-        name="workspace-operations",
     ),
     path(
         "<uuid:workspace_id>/sso/",

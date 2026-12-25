@@ -18,7 +18,6 @@ import type {
   WorkspaceInvitation,
   WorkspaceMember,
   WorkspaceUsage,
-  OperationsSummary,
 } from "./types";
 
 export function listAlerts(
@@ -322,10 +321,6 @@ export function runScheduledReport(workspaceId: string, reportId: string) {
 
 export function getWorkspaceUsage(workspaceId: string): Promise<WorkspaceUsage> {
   return apiFetch<WorkspaceUsage>(`/workspaces/${workspaceId}/usage/`);
-}
-
-export function getOperationsSummary(workspaceId: string): Promise<OperationsSummary> {
-  return apiFetch<OperationsSummary>(`/workspaces/${workspaceId}/operations/`);
 }
 
 export function updateWorkspaceUsage(
