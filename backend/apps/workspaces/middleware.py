@@ -1,7 +1,9 @@
 """Middleware that enforces API token scopes and workspace scope."""
 
 import re
+import time
 
+from django.core.cache import cache
 from django.http import JsonResponse
 
 from .services import resolve_api_token
@@ -45,4 +47,21 @@ class ApiTokenScopeMiddleware:
                     {"detail": "Workspace not found."},
                     status=404,
                 )
+            # Per-token rate limiting (requests per minute).
+            from django.conf import settings
+
+            limit = int(getattr(settings, "API_TOKEN_RATE_LIMIT_PER_MINUTE", 60) or 0)
+            if limit > 0:
+                minute_bucket = int(time.time() // 60)
+                cache_key = f"ratelimit:api_token:{token.id}:{minute_bucket}"
+                try:
+                    current = cache.get(cache_key, 0)
+                    if current >= limit:
+                        return JsonResponse(
+                            {"detail": "Rate limit exceeded.", "code": "rate_limited"},
+                            status=429,
+                        )
+                    cache.set(cache_key, current + 1, timeout=120)
+                except Exception:  # noqa: BLE001
+                    pass
         return self.get_response(request)

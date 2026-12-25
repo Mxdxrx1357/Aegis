@@ -209,6 +209,11 @@ OTEL_ENABLED = os.environ.get("OTEL_ENABLED", "").strip().lower() in {"1", "true
 OTEL_SERVICE_NAME = os.environ.get("OTEL_SERVICE_NAME", "aegis").strip() or "aegis"
 OTEL_EXPORTER_OTLP_ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
 
+# Per-token API rate limit (requests per minute; 0 disables).
+API_TOKEN_RATE_LIMIT_PER_MINUTE = int(
+    os.environ.get("API_TOKEN_RATE_LIMIT_PER_MINUTE", "60") or 0
+)
+
 # Error tracking (optional; no-op when DSN missing or package unavailable).
 SENTRY_DSN = os.environ.get("SENTRY_DSN", "").strip()
 SENTRY_ENVIRONMENT = os.environ.get("SENTRY_ENVIRONMENT", "").strip() or "development"
