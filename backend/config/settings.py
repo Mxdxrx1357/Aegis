@@ -70,10 +70,12 @@ INSTALLED_APPS = [
     "apps.brokers.apps.BrokersConfig",
     "apps.reporting.apps.ReportingConfig",
     "apps.mailer.apps.MailerConfig",
+    "apps.observability.apps.ObservabilityConfig",
 ]
 
 MIDDLEWARE = [
     "config.middleware.RequestIdMiddleware",
+    "apps.observability.middleware.TracingMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -201,6 +203,11 @@ CELERY_TASK_ALWAYS_EAGER = os.environ.get(
 ).strip().lower() in {"1", "true", "yes", "on"}
 CELERY_TASK_EAGER_PROPAGATES = False
 CELERY_TIMEZONE = "UTC"
+
+# Observability / tracing (optional; no-op when disabled or package missing).
+OTEL_ENABLED = os.environ.get("OTEL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+OTEL_SERVICE_NAME = os.environ.get("OTEL_SERVICE_NAME", "aegis").strip() or "aegis"
+OTEL_EXPORTER_OTLP_ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
 CELERY_BEAT_SCHEDULE = {
     "monitor-broker-connections": {
         "task": "apps.brokers.tasks.monitor_broker_connections_task",
