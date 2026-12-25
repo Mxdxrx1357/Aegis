@@ -2881,3 +2881,76 @@ def evaluate_paper_risk_alerts() -> int:
         )
         raised += 1
     return raised
+
+
+def account_tax_lots(account: PaperAccount) -> dict:
+    """Compute FIFO tax lots and realized gains for ``account``.
+
+    Returns open lots (remaining positions) and closed lots (realized gains)
+    grouped by instrument. No database writes.
+    """
+    fills = (
+        PaperFill.objects.filter(order__account=account)
+        .select_related("order", "order__instrument")
+        .order_by("filled_at", "id")
+    )
+    open_lots: dict = {}
+    closed: list = []
+    for fill in fills:
+        instrument = fill.order.instrument
+        side = fill.order.side
+        quantity = Decimal(str(fill.quantity))
+        price = Decimal(str(fill.price))
+        signed_qty = quantity if side == PaperOrder.Side.BUY else -quantity
+        bucket = open_lots.setdefault(instrument.id, {"instrument": instrument, "lots": []})
+        if signed_qty > 0:
+            bucket["lots"].append(
+                {"quantity": signed_qty, "price": price, "filled_at": fill.filled_at}
+            )
+        else:
+            remaining = -signed_qty
+            for lot in list(bucket["lots"]):
+                if remaining <= 0:
+                    break
+                matched = min(lot["quantity"], remaining)
+                realized = (price - lot["price"]) * matched
+                closed.append(
+                    {
+                        "instrument_id": str(instrument.id),
+                        "symbol": instrument.symbol,
+                        "quantity": _quantity(matched),
+                        "cost_price": _money(lot["price"]),
+                        "proceeds_price": _money(price),
+                        "realized_pnl": _money(realized),
+                        "opened_at": lot["filled_at"].isoformat(),
+                        "closed_at": fill.filled_at.isoformat(),
+                    }
+                )
+                lot["quantity"] -= matched
+                remaining -= matched
+                if lot["quantity"] <= 0:
+                    bucket["lots"].remove(lot)
+    open_list = []
+    for bucket in open_lots.values():
+        instrument = bucket["instrument"]
+        for lot in bucket["lots"]:
+            if lot["quantity"] <= 0:
+                continue
+            open_list.append(
+                {
+                    "instrument_id": str(instrument.id),
+                    "symbol": instrument.symbol,
+                    "quantity": _quantity(lot["quantity"]),
+                    "cost_price": _money(lot["price"]),
+                    "opened_at": lot["filled_at"].isoformat(),
+                }
+            )
+    total_realized = sum(
+        (Decimal(str(item["realized_pnl"])) for item in closed), Decimal("0")
+    )
+    return {
+        "account_id": str(account.id),
+        "open_lots": open_list,
+        "closed_lots": closed,
+        "total_realized_pnl": _money(total_realized),
+    }

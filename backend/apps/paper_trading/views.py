@@ -42,6 +42,7 @@ from .serializers import (
 from .services import (
     _UNSET,
     account_snapshot,
+    account_tax_lots,
     adjust_account_cash,
     bulk_paper_control,
     cancel_order,
@@ -245,6 +246,17 @@ class PaperWorkspaceRiskView(APIView):
                 workspace, confidence=confidence, shock_pct=shock_pct
             )
         )
+
+
+class PaperAccountTaxLotsView(APIView):
+    """Return FIFO tax lots and realized gains for one paper account."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, account_id):
+        get_membership_or_404(request.user, workspace_id)
+        account = _get_account_or_404(workspace_id, account_id)
+        return Response(account_tax_lots(account))
 
 
 class PaperAccountResetView(APIView):
