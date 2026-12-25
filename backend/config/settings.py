@@ -73,6 +73,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    "config.middleware.RequestIdMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -478,6 +479,16 @@ BROKER_LIVE_TERMS_VERSION = "2026-12"
 SESSION_IDLE_TIMEOUT_MINUTES = int(
     os.environ.get("AEGIS_SESSION_IDLE_TIMEOUT_MINUTES", "30")
 )
+# End a session when the browser user-agent string changes. Set false to keep
+# the session when a browser update changes the string.
+SESSION_BIND_USER_AGENT = os.environ.get(
+    "AEGIS_SESSION_BIND_USER_AGENT", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+# End a session when the client IP address changes. Off by default: mobile
+# networks can change the IP address without a real security risk.
+SESSION_BIND_IP = os.environ.get(
+    "AEGIS_SESSION_BIND_IP", "false"
+).strip().lower() in {"1", "true", "yes", "on"}
 API_TOKEN_EXPIRY_REMINDER_DAYS = int(
     os.environ.get("AEGIS_API_TOKEN_EXPIRY_REMINDER_DAYS", "7")
 )
