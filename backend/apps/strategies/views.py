@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 from apps.workspaces.access import get_membership_or_404, require_write_role
 
 from .models import Strategy, StrategyVersion
+from .templates import list_templates
 from .runner import (
     StrategyConcurrencyError,
     StrategyInputError,
@@ -28,6 +29,9 @@ from .runner import (
 from .runner_service import configured_runner, runner_health
 from .serializers import (
     StrategyCreateSerializer,
+    StrategyFromTemplateSerializer,
+    StrategySerializer,
+    StrategyTemplateSerializer,
     StrategyRunSerializer,
     StrategySerializer,
     StrategyVersionCreateSerializer,
@@ -35,6 +39,7 @@ from .serializers import (
 )
 from .services import (
     add_strategy_version,
+    clone_strategy_from_template,
     approve_version_live_approval,
     build_version_diff,
     create_strategy,
@@ -299,3 +304,35 @@ class StrategyVersionLiveApprovalStreamView(APIView):
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
         return response
+
+
+class StrategyTemplateListView(APIView):
+    """List the built-in strategy templates."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(StrategyTemplateSerializer(list_templates(), many=True).data)
+
+
+class StrategyFromTemplateView(APIView):
+    """Create a strategy in a workspace from a built-in template."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        serializer = StrategyFromTemplateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            strategy = clone_strategy_from_template(
+                workspace=membership.workspace,
+                template_id=data["template_id"],
+                name=data["name"],
+                created_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(StrategySerializer(strategy).data, status=status.HTTP_201_CREATED)

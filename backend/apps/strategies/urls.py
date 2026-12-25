@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     StrategyDetailView,
+    StrategyFromTemplateView,
     StrategyListCreateView,
     StrategyVersionDetailView,
     StrategyVersionDiffView,
@@ -17,6 +18,11 @@ app_name = "strategies"
 
 urlpatterns = [
     path("", StrategyListCreateView.as_view(), name="list-create"),
+    path(
+        "from-template/",
+        StrategyFromTemplateView.as_view(),
+        name="from-template",
+    ),
     path("<uuid:strategy_id>/", StrategyDetailView.as_view(), name="detail"),
     path(
         "<uuid:strategy_id>/versions/",

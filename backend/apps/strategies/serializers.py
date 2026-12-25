@@ -36,6 +36,19 @@ class StrategyCreateSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True)
 
 
+class StrategyFromTemplateSerializer(serializers.Serializer):
+    template_id = serializers.CharField()
+    name = serializers.CharField(max_length=150)
+
+
+class StrategyTemplateSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField()
+    code = serializers.CharField()
+    parameters = serializers.JSONField()
+
+
 class StrategyVersionSerializer(serializers.ModelSerializer):
     """An immutable strategy version."""
 

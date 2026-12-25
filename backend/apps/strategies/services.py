@@ -19,6 +19,53 @@ from apps.workspaces.models import Membership, Workspace
 from apps.workspaces.services import record_audit_event
 
 from .models import Strategy, StrategyVersion, StrategyVersionApproval
+from .templates import get_template
+
+
+def clone_strategy_from_template(
+    *,
+    workspace: Workspace,
+    template_id: str,
+    name: str,
+    created_by=None,
+) -> Strategy:
+    """Create a strategy in ``workspace`` from a built-in template.
+
+    The template's code and parameters become version 1 of the new strategy.
+    An unknown template or a duplicate name raises ``ValidationError``.
+    """
+    template = get_template(template_id)
+    if template is None:
+        raise ValidationError({"template_id": "Unknown strategy template."})
+    name = (name or "").strip()
+    if not name:
+        raise ValidationError({"name": "Strategy name cannot be empty."})
+    if Strategy.objects.filter(workspace=workspace, name=name).exists():
+        raise ValidationError(
+            {"name": "A strategy with this name already exists in this workspace."}
+        )
+    with transaction.atomic():
+        strategy = Strategy.objects.create(
+            workspace=workspace,
+            name=name,
+            description=template["description"],
+            created_by=created_by,
+        )
+        add_strategy_version(
+            strategy=strategy,
+            code=template["code"],
+            parameters=dict(template["parameters"]),
+            created_by=created_by,
+        )
+        record_audit_event(
+            workspace=workspace,
+            action="strategy.created_from_template",
+            actor=created_by,
+            target_type="strategy",
+            target_id=str(strategy.id),
+            metadata={"name": strategy.name, "template_id": template_id},
+        )
+    return strategy
 
 
 def create_strategy(

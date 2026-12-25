@@ -22,7 +22,7 @@ from apps.workspaces.views import (
     WorkspaceSystemHealthView,
 )
 
-from apps.strategies.views import RunnerHealthView
+from apps.strategies.views import RunnerHealthView, StrategyTemplateListView
 
 from .views import healthz, readyz, serve_frontend
 
@@ -125,6 +125,7 @@ urlpatterns = [
         include("apps.brokers.urls"),
     ),
     path("api/v1/instruments/", include("apps.markets.urls")),
+    path("api/v1/strategy-templates/", StrategyTemplateListView.as_view(), name="strategy-templates"),
 ]
 
 # Serve the statically exported desktop frontend when it is configured.
