@@ -202,6 +202,14 @@ class AuditLog(models.Model):
     metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
+    def save(self, *args, **kwargs):
+        if self.pk is not None and AuditLog.objects.filter(pk=self.pk).exists():
+            raise ValueError("Audit log entries are immutable.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Audit log entries are immutable.")
+
     class Meta:
         ordering = ["-created_at", "-id"]
         constraints = [
