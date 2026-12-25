@@ -313,7 +313,7 @@ class AlpacaBrokerAdapter:
         """Fetch the latest trade price from Alpaca market data."""
         try:
             raw = self._data_request("GET", f"/v2/stocks/{symbol}/trades/latest")
-        except BaseException:  # noqa: BLE001
+        except BrokerError:
             return None
         trade = raw.get("trade") if isinstance(raw, dict) else None
         price = (trade or {}).get("p") if isinstance(trade, dict) else None
