@@ -635,3 +635,16 @@ class ApiToken(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} ({self.prefix})"
+
+
+class FeatureFlag(models.Model):
+    """A simple on/off (or percentage) feature flag."""
+
+    name = models.CharField(max_length=120, unique=True)
+    enabled = models.BooleanField(default=False)
+    rollout_percentage = models.PositiveIntegerField(default=0)
+    description = models.TextField(blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return self.name
