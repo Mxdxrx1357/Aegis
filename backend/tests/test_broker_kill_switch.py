@@ -79,6 +79,7 @@ class BrokerKillSwitchTests(TestCase):
             quantity="1",
             limit_price="50",
             actor=self.owner,
+            confirm=True,
         )
 
     def test_pause_cancels_open_orders_and_blocks_new_live_orders(self):
@@ -176,6 +177,7 @@ class BrokerKillSwitchTests(TestCase):
             order_type=BrokerOrder.TYPE_MARKET,
             quantity="1",
             actor=self.owner,
+            confirm=True,
         )
         self.assertEqual(order.status, BrokerOrder.STATUS_FILLED)
 

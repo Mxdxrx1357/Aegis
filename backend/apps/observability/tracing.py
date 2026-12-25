@@ -86,6 +86,12 @@ def get_tracer():
     return _tracer
 
 
+def span(name, attributes=None):
+    """Context manager wrapping the current tracer's span."""
+    tracer = get_tracer()
+    return tracer.start_as_current_span(name, attributes=attributes)
+
+
 def set_tracer(tracer):
     """Inject a tracer, mainly for tests."""
     global _tracer, _configured

@@ -298,6 +298,7 @@ class CredentialSecurityTests(BrokerBase):
             order_type="market",
             quantity="1",
             actor=self.second,
+            confirm=True,
         )
         self.assertEqual(order.status, "filled")
 
