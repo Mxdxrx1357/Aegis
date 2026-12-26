@@ -18,6 +18,19 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # Runs tests/test_events_redis.py against the real Redis 7 service.
+      REDIS_TEST_URL: redis://127.0.0.1:6379/0
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -194,6 +207,10 @@ jobs:
             --add-data "../infrastructure/docker/sandbox/harness.py;." `
             --add-data "apps;apps" --paths . desktop_entry.py
 
+      - name: Test desktop updater
+        working-directory: desktop
+        run: node --test updater.test.js
+
       - name: Build Windows installer
         working-directory: desktop
         run: |
@@ -206,3 +223,51 @@ jobs:
           name: aegis-desktop-windows
           path: desktop/dist/Aegis Setup *.exe
           retention-days: 14
+
+
+  smoke:
+    name: Canary smoke tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DJANGO_DEBUG: "true"
+      AEGIS_FAST_PASSWORD_HASHER: "1"
+      CELERY_BROKER_URL: "memory://"
+      AUTH_LOGIN_IP_RATE: "100/min"
+      AUTH_LOGIN_EMAIL_RATE: "100/min"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ../requirements.txt
+
+      - name: Prepare database
+        run: python manage.py migrate
+
+      - name: Start backend
+        run: |
+          nohup python manage.py runserver 127.0.0.1:8000 --noreload > /tmp/backend.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/healthz/ >/dev/null; then break; fi
+            sleep 1
+          done
+
+      - name: Smoke test live paths
+        run: |
+          set -e
+          curl -fsS http://127.0.0.1:8000/healthz/
+          curl -fsS http://127.0.0.1:8000/readyz/
+          curl -fsS http://127.0.0.1:8000/api/schema/
+          echo "smoke ok"
