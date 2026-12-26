@@ -131,7 +131,7 @@ class DesktopSchedulerTests(SimpleTestCase):
 
 EXPECTED_DESKTOP_MIGRATIONS = {
     "accounts": "0004_alter_usersession_revoked_reason.py",
-    "backtesting": "0009_backtestrun_data_hash_backtestrun_engine_version.py",
+    "backtesting": "0010_backtestrun_limit_offset_bps_and_more.py",
     "brokers": "0008_alter_brokerconnection_provider.py",
     "mailer": "0001_initial.py",
     "markets": "0004_remove_marketqualityincident_market_quality_unique_open_incident_and_more.py",

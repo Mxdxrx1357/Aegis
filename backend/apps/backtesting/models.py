@@ -89,6 +89,13 @@ class BacktestRun(models.Model):
         default="0",
         help_text="Market impact in basis points per unit of volume traded.",
     )
+    limit_offset_bps = models.DecimalField(
+        max_digits=SLIPPAGE_MAX_DIGITS,
+        decimal_places=SLIPPAGE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Limit order offset in basis points from the execution bar open. Null means market orders.",
+    )
     parameters = models.JSONField(
         default=dict,
         blank=True,
@@ -137,6 +144,10 @@ class BacktestRun(models.Model):
             models.CheckConstraint(
                 condition=Q(slippage_bps__gte=0),
                 name="backtest_non_negative_slippage",
+            ),
+            models.CheckConstraint(
+                condition=Q(limit_offset_bps__isnull=True) | Q(limit_offset_bps__gte=0),
+                name="backtest_non_negative_limit_offset",
             ),
             models.CheckConstraint(
                 condition=Q(end__gt=models.F("start")),

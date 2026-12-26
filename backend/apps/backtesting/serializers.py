@@ -42,6 +42,7 @@ class BacktestRunListSerializer(serializers.ModelSerializer):
             "slippage_bps",
             "max_participation_rate",
             "market_impact_bps",
+            "limit_offset_bps",
             "parameters",
             "engine_version",
             "data_hash",
@@ -87,6 +88,9 @@ class BacktestCreateSerializer(serializers.Serializer):
     market_impact_bps = serializers.DecimalField(
         max_digits=10, decimal_places=4, required=False, default=Decimal("0")
     )
+    limit_offset_bps = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False, allow_null=True, default=None
+    )
     parameters = serializers.DictField(required=False)
 
     def to_internal_value(self, data):
@@ -127,6 +131,10 @@ class BacktestCreateSerializer(serializers.Serializer):
         if attrs["market_impact_bps"] < 0:
             raise serializers.ValidationError(
                 {"market_impact_bps": "Market impact cannot be negative."}
+            )
+        if attrs.get("limit_offset_bps") is not None and attrs["limit_offset_bps"] < 0:
+            raise serializers.ValidationError(
+                {"limit_offset_bps": "Limit offset cannot be negative."}
             )
         return attrs
 

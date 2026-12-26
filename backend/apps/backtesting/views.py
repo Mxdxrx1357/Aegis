@@ -113,6 +113,7 @@ class BacktestListCreateView(APIView):
                 slippage_bps=data["slippage_bps"],
                 max_participation_rate=data.get("max_participation_rate"),
                 market_impact_bps=data.get("market_impact_bps", Decimal("0")),
+                limit_offset_bps=data.get("limit_offset_bps"),
                 signal_timeframe=data.get("signal_timeframe", ""),
                 parameters=data.get("parameters") or {},
                 created_by=request.user,

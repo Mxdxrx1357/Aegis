@@ -44,8 +44,8 @@ PERIODS_PER_YEAR = {
     "1w": 52,
     "1mo": 12,
 }
-MAX_BACKTEST_CANDLES = 5000
-ENGINE_VERSION = "aegis-backtest-v1"
+MAX_BACKTEST_CANDLES = 5000
+ENGINE_VERSION = "aegis-backtest-v2"
 TIMEFRAME_MINUTES = {
     "1m": 1,
     "5m": 5,
@@ -113,6 +113,7 @@ def simulate(
     market: str = "crypto",
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal | None = None,
+    limit_offset_bps: Decimal | None = None,
 ) -> BacktestResult:
     """Run one simulation on ordered candles and validated signals."""
     bars = list(candles)
@@ -141,6 +142,11 @@ def simulate(
     slip = slippage_bps / Decimal("10000")
     buy_multiplier = Decimal("1") + slip
     sell_multiplier = Decimal("1") - slip
+
+    if limit_offset_bps is not None:
+        limit_offset_bps = Decimal(limit_offset_bps)
+        if limit_offset_bps < 0:
+            raise BacktestInputError("Limit offset cannot be negative.")
     if sell_multiplier <= 0:
         raise BacktestInputError("Slippage is too large.")
 
@@ -151,19 +157,12 @@ def simulate(
     equity_curve: list[tuple[object, Decimal]] = []
     bars_in_market = 0
 
-    def execute(delta: Decimal, bar_price: Decimal, timestamp, *, fee_override=None, bar_volume: Decimal = Decimal("0")):
+    def execute(delta: Decimal, price: Decimal, timestamp, *, fee_override=None):
         nonlocal cash, quantity
-        impact = Decimal("0")
-        if market_impact_bps is not None and bar_volume > 0:
-            impact = (abs(delta) / bar_volume) * (market_impact_bps / Decimal("10000"))
-        if delta > 0:
-            price = bar_price * buy_multiplier * (Decimal("1") + impact)
-            side = "buy"
-        else:
-            price = bar_price * sell_multiplier * (Decimal("1") - impact)
-            side = "sell"
+        price = Decimal(price)
         notional = abs(delta) * price
         fee = notional * fee_rate if fee_override is None else fee_override
+        side = "buy" if delta > 0 else "sell"
         if delta > 0:
             cash -= notional + fee
         else:
@@ -191,14 +190,29 @@ def simulate(
                 target_position = 0
                 target = 0
             else:
+                if limit_offset_bps is None:
+                    limit_price = None
+                else:
+                    offset = limit_offset_bps / Decimal("10000")
+                    if target > 0:
+                        limit_price = bar.open * (Decimal("1") - offset)
+                    else:
+                        limit_price = bar.open * (Decimal("1") + offset)
+                bar_volume = Decimal(getattr(bar, "volume", 0) or 0)
+
                 if target == 0:
                     desired = Decimal("0")
                 else:
-                    exec_price = bar.open * (buy_multiplier if target > 0 else sell_multiplier)
+                    if limit_price is None:
+                        exec_price = bar.open * (
+                            buy_multiplier if target > 0 else sell_multiplier
+                        )
+                    else:
+                        exec_price = limit_price
                     size = equity_at_open / (exec_price * (Decimal("1") + fee_rate))
                     desired = size if target > 0 else -size
                 delta = desired - quantity
-                bar_volume = Decimal(getattr(bar, "volume", 0) or 0)
+                skipped = False
                 if delta != 0 and max_participation_rate is not None:
                     if bar_volume > 0:
                         max_delta = bar_volume * max_participation_rate
@@ -206,9 +220,44 @@ def simulate(
                             delta = max_delta if delta > 0 else -max_delta
                     else:
                         delta = Decimal("0")
+
+                if delta != 0 and limit_price is not None:
+                    # Limit order: fill only if this bar's range crosses the
+                    # limit price. Fill at the limit price without slippage.
+                    if target > 0 and delta > 0:
+                        crossed = bar.low <= limit_price
+                    elif target < 0 and delta < 0:
+                        crossed = bar.high >= limit_price
+                    elif delta > 0:
+                        crossed = bar.low <= limit_price
+                    else:
+                        crossed = bar.high >= limit_price
+                    if not crossed:
+                        delta = Decimal("0")
+                        skipped = True
+
                 if delta != 0:
-                    execute(delta, bar.open, bar.timestamp, bar_volume=bar_volume)
-                target_position = target
+                    if limit_price is None:
+                        impact = Decimal("0")
+                        if market_impact_bps is not None and bar_volume > 0:
+                            impact = (
+                                abs(delta) / bar_volume
+                            ) * (market_impact_bps / Decimal("10000"))
+                        if delta > 0:
+                            price = bar.open * buy_multiplier * (
+                                Decimal("1") + impact
+                            )
+                        else:
+                            price = bar.open * sell_multiplier * (
+                                Decimal("1") - impact
+                            )
+                    else:
+                        price = limit_price
+                    execute(delta, price, bar.timestamp)
+                if not skipped:
+                    target_position = target
+                # If a limit order did not cross, leave target_position
+                # unchanged so the order is retried on a later bar.
 
         if quantity != 0:
             bars_in_market += 1
@@ -230,9 +279,19 @@ def simulate(
             equity = Decimal("0")
         equity_curve.append((bar.timestamp, equity))
 
-    last_bar = bars[-1]
+        last_bar = bars[-1]
     if quantity != 0:
-        execute(-quantity, last_bar.close, last_bar.timestamp, bar_volume=Decimal(getattr(last_bar, "volume", 0) or 0))
+        impact = Decimal("0")
+        bar_volume = Decimal(getattr(last_bar, "volume", 0) or 0)
+        if market_impact_bps is not None and bar_volume > 0:
+            impact = (
+                abs(quantity) / bar_volume
+            ) * (market_impact_bps / Decimal("10000"))
+        if quantity > 0:
+            price = last_bar.close * sell_multiplier * (Decimal("1") - impact)
+        else:
+            price = last_bar.close * buy_multiplier * (Decimal("1") + impact)
+        execute(-quantity, price, last_bar.timestamp)
         target_position = 0
         equity_curve[-1] = (last_bar.timestamp, cash)
 

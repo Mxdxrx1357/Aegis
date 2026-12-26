@@ -96,6 +96,7 @@ def _validate_inputs(
     slippage_bps: Decimal,
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal = Decimal("0"),
+    limit_offset_bps: Decimal | None = None,
     signal_timeframe: str = "",
     parameters,
 ) -> dict:
@@ -123,6 +124,8 @@ def _validate_inputs(
         raise ValidationError({"max_participation_rate": "Participation rate cannot exceed 1."})
     if market_impact_bps < 0:
         raise ValidationError({"market_impact_bps": "Market impact cannot be negative."})
+    if limit_offset_bps is not None and limit_offset_bps < 0:
+        raise ValidationError({"limit_offset_bps": "Limit offset cannot be negative."})
     market = "equity" if instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX} else "crypto"
     try:
         periods_per_year_for(timeframe, market)
@@ -223,6 +226,7 @@ def create_backtest_run(
     slippage_bps: Decimal = Decimal("0"),
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal = Decimal("0"),
+    limit_offset_bps: Decimal | None = None,
     signal_timeframe: str = "",
     parameters: dict | None = None,
     created_by=None,
@@ -246,6 +250,7 @@ def create_backtest_run(
         slippage_bps=slippage_bps,
         max_participation_rate=max_participation_rate,
         market_impact_bps=market_impact_bps,
+        limit_offset_bps=limit_offset_bps,
         signal_timeframe=signal_timeframe,
         parameters=parameters,
     )
@@ -262,6 +267,7 @@ def create_backtest_run(
         slippage_bps=slippage_bps,
         max_participation_rate=max_participation_rate,
         market_impact_bps=market_impact_bps,
+        limit_offset_bps=limit_offset_bps,
         signal_timeframe=signal_timeframe,
         parameters=parameters,
         batch_id=batch_id,
@@ -295,6 +301,7 @@ def create_backtest_run(
         slippage_bps=slippage_bps,
         max_participation_rate=max_participation_rate,
         market_impact_bps=market_impact_bps,
+        limit_offset_bps=limit_offset_bps,
         parameters=parameters,
         status=status,
         created_by=created_by,
@@ -328,6 +335,7 @@ def _backtest_cache_key(
     slippage_bps: Decimal,
     max_participation_rate: Decimal | None,
     market_impact_bps: Decimal,
+    limit_offset_bps: Decimal | None = None,
     signal_timeframe: str = "",
     parameters: dict | None = None,
     batch_id=None,
@@ -350,6 +358,11 @@ def _backtest_cache_key(
             else None
         ),
         "market_impact_bps": format(Decimal(market_impact_bps).normalize(), "f"),
+        "limit_offset_bps": (
+            format(Decimal(limit_offset_bps).normalize(), "f")
+            if limit_offset_bps is not None
+            else None
+        ),
         "parameters": _normalise_parameter(parameters or {}),
         "batch_id": str(batch_id) if batch_id else "",
         "candles": candle_fingerprint,
@@ -454,6 +467,7 @@ def _compute_run(run: BacktestRun, *, runner: StrategyRunner):
             market=market,
             max_participation_rate=run.max_participation_rate,
             market_impact_bps=run.market_impact_bps,
+            limit_offset_bps=run.limit_offset_bps,
         )
     except BacktestInputError as exc:
         _fail_run(run, str(exc))
@@ -573,6 +587,7 @@ def execute_backtest(
     slippage_bps: Decimal = Decimal("0"),
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal = Decimal("0"),
+    limit_offset_bps: Decimal | None = None,
     signal_timeframe: str = "",
     parameters: dict | None = None,
     created_by=None,
@@ -598,6 +613,7 @@ def execute_backtest(
             slippage_bps=slippage_bps,
             max_participation_rate=max_participation_rate,
             market_impact_bps=market_impact_bps,
+            limit_offset_bps=limit_offset_bps,
             signal_timeframe=signal_timeframe,
             parameters=parameters,
             created_by=created_by,
