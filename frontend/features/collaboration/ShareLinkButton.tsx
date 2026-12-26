@@ -1,10 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { errorMessage } from "@/lib/api";
 
-import { createBacktestShareLink } from "./api";
+import {
+  createBacktestShareLink,
+  listShareLinks,
+  revokeShareLink,
+} from "./api";
+import type { ShareLink } from "./types";
 
 const EXPIRY_OPTIONS = [
   { days: 1, label: "1 day" },
@@ -19,10 +24,25 @@ type Props = {
 
 export default function ShareLinkButton({ workspaceId, backtestRunId }: Props) {
   const [expiresInDays, setExpiresInDays] = useState(7);
+  const [links, setLinks] = useState<ShareLink[]>([]);
   const [url, setUrl] = useState<string | null>(null);
+  const [urlLinkId, setUrlLinkId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!workspaceId || !backtestRunId) return;
+    let active = true;
+    listShareLinks(workspaceId, backtestRunId)
+      .then((list) => {
+        if (active) setLinks(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [workspaceId, backtestRunId]);
 
   async function handleCreate() {
     setBusy(true);
@@ -34,12 +54,32 @@ export default function ShareLinkButton({ workspaceId, backtestRunId }: Props) {
         backtestRunId,
         expiresInDays,
       );
+      setLinks((current) => [
+        link,
+        ...current.filter((item) => item.id !== link.id),
+      ]);
       setUrl(link.path ? `${window.location.origin}${link.path}` : null);
+      setUrlLinkId(link.id);
     } catch (err) {
       setError(errorMessage(err));
       setUrl(null);
+      setUrlLinkId(null);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleRevoke(linkId: string) {
+    setError(null);
+    try {
+      await revokeShareLink(workspaceId, linkId);
+      setLinks((current) => current.filter((item) => item.id !== linkId));
+      if (urlLinkId === linkId) {
+        setUrl(null);
+        setUrlLinkId(null);
+      }
+    } catch (err) {
+      setError(errorMessage(err));
     }
   }
 
@@ -93,6 +133,34 @@ export default function ShareLinkButton({ workspaceId, backtestRunId }: Props) {
             {copied ? "Copied" : "Copy"}
           </button>
         </div>
+      ) : null}
+      {links.length > 0 ? (
+        <ul className="share-link-list">
+          {links.map((link) => (
+            <li key={link.id}>
+              <span className="muted">
+                {link.section || "Backtest run"} · expires{" "}
+                {new Date(link.expires_at).toLocaleString()}
+              </span>{" "}
+              {url && urlLinkId === link.id ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={handleCopy}
+                >
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              ) : null}{" "}
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => handleRevoke(link.id)}
+              >
+                Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : null}
     </div>
   );

@@ -1180,6 +1180,15 @@ class ShareLinkListCreateView(APIView):
             revoked_at__isnull=True,
             expires_at__gt=timezone.now(),
         )
+        backtest_run_id = (request.query_params.get("backtest_run_id") or "").strip()
+        if backtest_run_id:
+            try:
+                backtest_uuid = uuid.UUID(backtest_run_id)
+            except (ValueError, AttributeError):
+                raise DRFValidationError(
+                    {"backtest_run_id": "Enter a valid backtest run id."}
+                )
+            links = links.filter(backtest_run_id=backtest_uuid)
         return Response(ShareLinkSerializer(links[:100], many=True).data)
 
     def post(self, request, workspace_id):
@@ -1206,6 +1215,18 @@ class ShareLinkListCreateView(APIView):
             section=data.get("section", ""),
             expires_at=expires_at,
         )
+        record_audit_event(
+            workspace=membership.workspace,
+            action="share_link.created",
+            actor=request.user,
+            target_type="share_link",
+            target_id=str(link.id),
+            metadata={
+                "backtest_run_id": str(backtest_run_id) if backtest_run_id else None,
+                "section": link.section,
+                "expires_at": link.expires_at.isoformat(),
+            },
+        )
         payload = ShareLinkSerializer(link).data
         payload["token"] = raw
         payload["path"] = f"/api/v1/public/reports/{raw}/"
@@ -1228,4 +1249,17 @@ class ShareLinkRevokeView(APIView):
         if link.revoked_at is None:
             link.revoked_at = timezone.now()
             link.save(update_fields=["revoked_at"])
+            record_audit_event(
+                workspace=membership.workspace,
+                action="share_link.revoked",
+                actor=request.user,
+                target_type="share_link",
+                target_id=str(link.id),
+                metadata={
+                    "backtest_run_id": (
+                        str(link.backtest_run_id) if link.backtest_run_id else None
+                    ),
+                    "section": link.section,
+                },
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)

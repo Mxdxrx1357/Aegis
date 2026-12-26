@@ -44,7 +44,11 @@ class ShareLinkTests(TestCase):
                 "quote_currency": "USDT",
             },
         )
-        strategy = create_strategy(workspace=workspace, name="Momentum", created_by=owner)
+        strategy = create_strategy(
+            workspace=workspace,
+            name=f"Momentum {BacktestRun.objects.count()}",
+            created_by=owner,
+        )
         version = add_strategy_version(
             strategy=strategy,
             code="def generate_signals(prices, parameters):\n    return []\n",
@@ -113,6 +117,39 @@ class ShareLinkTests(TestCase):
             self.url, {"backtest_run_id": str(other_run.id)}, format="json"
         )
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_share_link_create_and_revoke_write_audit_events(self):
+        from apps.workspaces.models import AuditLog
+
+        created = self.client.post(self.url, {"section": "digest"}, format="json")
+        link_id = created.json()["id"]
+        self.assertTrue(
+            AuditLog.objects.filter(
+                workspace=self.workspace, action="share_link.created"
+            ).exists()
+        )
+        revoked = self.client.delete(self._revoke_url(link_id))
+        self.assertEqual(revoked.status_code, status.HTTP_204_NO_CONTENT)
+        # Revoking again must not write a second audit event.
+        self.client.delete(self._revoke_url(link_id))
+        events = AuditLog.objects.filter(
+            workspace=self.workspace, action="share_link.revoked"
+        )
+        self.assertEqual(events.count(), 1)
+        self.assertEqual(events.first().target_id, str(link_id))
+
+    def test_share_links_can_filter_by_backtest_run(self):
+        run = self._create_run()
+        other_run = self._create_run()
+        matching = self.client.post(
+            self.url, {"backtest_run_id": str(run.id)}, format="json"
+        ).json()
+        self.client.post(self.url, {"backtest_run_id": str(other_run.id)}, format="json")
+        listed = self.client.get(self.url, {"backtest_run_id": str(run.id)})
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual([item["id"] for item in listed.json()], [matching["id"]])
+        invalid = self.client.get(self.url, {"backtest_run_id": "not-a-uuid"})
+        self.assertEqual(invalid.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_list_shows_only_active_links_and_validates_input(self):
         created = self.client.post(self.url, {"section": "performance"}, format="json")

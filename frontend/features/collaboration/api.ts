@@ -38,6 +38,26 @@ export function deleteComment(
   );
 }
 
+export function listShareLinks(
+  workspaceId: string,
+  backtestRunId?: string,
+): Promise<ShareLink[]> {
+  const query = backtestRunId
+    ? `?backtest_run_id=${encodeURIComponent(backtestRunId)}`
+    : "";
+  return apiFetch<ShareLink[]>(`/workspaces/${workspaceId}/share-links/${query}`);
+}
+
+export function revokeShareLink(
+  workspaceId: string,
+  linkId: string,
+): Promise<void> {
+  return apiFetch<void>(
+    `/workspaces/${workspaceId}/share-links/${linkId}/`,
+    { method: "DELETE" },
+  );
+}
+
 export function createBacktestShareLink(
   workspaceId: string,
   backtestRunId: string,
