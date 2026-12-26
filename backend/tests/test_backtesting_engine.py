@@ -157,6 +157,8 @@ class SessionAndParticipationTests(SimpleTestCase):
         # Intraday equity counts use the 6.5 hour session, not 24 hours.
         self.assertEqual(periods_per_year_for("1h", "equity"), 252 * 6)
         self.assertEqual(periods_per_year_for("1h", "crypto"), 365 * 24)
+        self.assertEqual(periods_per_year_for("1d", "forex"), 260)
+        self.assertEqual(periods_per_year_for("1h", "forex"), 260 * 24)
 
     def test_participation_rate_caps_fill_size(self):
         # Bar volume is 5; participation rate 0.5 allows buying at most 2.5 units.

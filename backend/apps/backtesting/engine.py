@@ -21,8 +21,9 @@ package in ``float64``.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time as dt_time, timedelta, timezone as dt_timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from apps.analytics.risk import (
     annualized_return,
@@ -103,6 +104,19 @@ def periods_per_year_for(timeframe: str, market: str = "crypto") -> int:
         if periods_per_day < 1:
             periods_per_day = 1
         return 252 * periods_per_day
+    if market == "forex":
+        if timeframe == "1d":
+            return 260
+        if timeframe == "1w":
+            return 52
+        if timeframe == "1mo":
+            return 12
+        if minutes >= 1440:
+            return 260
+        periods_per_day = (24 * 60) // minutes
+        if periods_per_day < 1:
+            periods_per_day = 1
+        return 260 * periods_per_day
     return (365 * 24 * 60) // minutes
 
 
@@ -547,3 +561,37 @@ def align_signals(
             cursor += 1
         aligned[index - 1] = last_signal
     return aligned
+
+DEFAULT_SESSIONS = {
+    "equity": (dt_time(9, 30), dt_time(16, 0)),
+    "etf": (dt_time(9, 30), dt_time(16, 0)),
+    "index": (dt_time(9, 30), dt_time(16, 0)),
+    "forex": (dt_time(0, 0), dt_time(23, 59, 59)),
+}
+
+def in_session(timestamp, market: str = "crypto", tz: str = "UTC") -> bool:
+    """Return True when ``timestamp`` falls inside the market session."""
+    market = (market or "crypto").lower()
+    if market == "crypto":
+        return True
+    session = DEFAULT_SESSIONS.get(market)
+    if session is None:
+        return True
+    try:
+        zone = ZoneInfo(tz or "UTC")
+    except Exception:  # noqa: BLE001
+        zone = ZoneInfo("UTC")
+    if getattr(timestamp, "tzinfo", None) is None:
+        timestamp = timestamp.replace(tzinfo=dt_timezone.utc)
+    local = timestamp.astimezone(zone)
+    if local.weekday() >= 5:
+        return False
+    open_time, close_time = session
+    wall = local.timetz().replace(tzinfo=None)
+    return open_time <= wall <= close_time
+
+def filter_session_bars(bars, market: str = "crypto", tz: str = "UTC") -> list:
+    """Keep only bars that fall inside the market session."""
+    if (market or "crypto").lower() == "crypto":
+        return list(bars)
+    return [bar for bar in bars if in_session(bar.timestamp, market, tz)]

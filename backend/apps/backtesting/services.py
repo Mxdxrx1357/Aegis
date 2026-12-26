@@ -40,6 +40,7 @@ from .engine import (
     MAX_BACKTEST_CANDLES,
     BacktestInputError,
     align_signals,
+    filter_session_bars,
     periods_per_year_for,
     simulate,
 )
@@ -126,7 +127,12 @@ def _validate_inputs(
         raise ValidationError({"market_impact_bps": "Market impact cannot be negative."})
     if limit_offset_bps is not None and limit_offset_bps < 0:
         raise ValidationError({"limit_offset_bps": "Limit offset cannot be negative."})
-    market = "equity" if instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX} else "crypto"
+    if instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX}:
+        market = "equity"
+    elif instrument.market == Instrument.Market.FOREX:
+        market = "forex"
+    else:
+        market = "crypto"
     try:
         periods_per_year_for(timeframe, market)
     except BacktestInputError as exc:
@@ -422,6 +428,19 @@ def _compute_run(run: BacktestRun, *, runner: StrategyRunner):
             raise ValidationError(
                 {"candles": "At least two signal candles are needed for this range."}
             )
+    tz = run.instrument.timezone or "UTC"
+    if run.instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX}:
+        market = "equity"
+    elif run.instrument.market == Instrument.Market.FOREX:
+        market = "forex"
+    else:
+        market = "crypto"
+    candles = filter_session_bars(candles, market, tz)
+    signal_candles = filter_session_bars(signal_candles, market, tz)
+    if len(candles) < 2:
+        raise ValidationError({"candles": "At least two in-session candles are needed for this range."})
+    if len(signal_candles) < 2:
+        raise ValidationError({"candles": "At least two in-session signal candles are needed for this range."})
     prices = [float(candle.close) for candle in signal_candles]
     strategy_parameters = dict(run.parameters or {})
     strategy_parameters.pop("_walkforward", None)
@@ -444,13 +463,14 @@ def _compute_run(run: BacktestRun, *, runner: StrategyRunner):
         raise BacktestExecutionError(run, SANDBOX_FAILURE_MESSAGE) from exc
 
     try:
-        market = (
-            "equity"
-            if run.instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX}
-            else "crypto"
-        )
+        if run.instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX}:
+            market = "equity"
+        elif run.instrument.market == Instrument.Market.FOREX:
+            market = "forex"
+        else:
+            market = "crypto"
         signals = run_result.signals
-        if signal_candles is not candles:
+        if run.signal_timeframe and run.signal_timeframe != run.timeframe:
             signals = align_signals(
                 candles,
                 signal_candles,
