@@ -46,6 +46,7 @@ from .services import (
     reject_version_live_approval,
     request_version_live_approval,
     require_live_version_approval,
+    rollback_strategy_version,
     share_strategy,
 )
 
@@ -232,6 +233,20 @@ class StrategyVersionDiffView(APIView):
         else:
             base = strategy.versions.filter(version__lt=version.version).order_by("-version").first()
         return Response(build_version_diff(version, base))
+
+
+class StrategyVersionRollbackView(APIView):
+    """Create a new version that restores an older version's code and params."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, strategy_id, version_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        strategy = _get_strategy_or_404(workspace_id, strategy_id)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        new_version = rollback_strategy_version(version, created_by=request.user)
+        return Response(StrategyVersionSerializer(new_version).data, status=status.HTTP_201_CREATED)
 
 
 class StrategyVersionLiveApprovalRequestView(APIView):

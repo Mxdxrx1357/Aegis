@@ -144,6 +144,50 @@ def add_strategy_version(
         )
     return version
 
+def diff_strategy_versions(left: StrategyVersion, right: StrategyVersion) -> dict:
+    """Return a structured diff between two strategy versions."""
+    import difflib
+
+    code_diff = list(
+        difflib.unified_diff(
+            left.code.splitlines(),
+            right.code.splitlines(),
+            fromfile=f"v{left.version}",
+            tofile=f"v{right.version}",
+            lineterm="",
+        )
+    )
+    left_params = left.parameters or {}
+    right_params = right.parameters or {}
+    added = {k: right_params[k] for k in right_params if k not in left_params}
+    removed = {k: left_params[k] for k in left_params if k not in right_params}
+    changed = {
+        k: {"from": left_params[k], "to": right_params[k]}
+        for k in left_params
+        if k in right_params and left_params[k] != right_params[k]
+    }
+    return {
+        "code_changed": left.code != right.code,
+        "code_diff": "\n".join(code_diff),
+        "parameters_changed": bool(added or removed or changed),
+        "parameters_added": added,
+        "parameters_removed": removed,
+        "parameters_changed_detail": changed,
+    }
+
+
+def rollback_strategy_version(
+    target_version: StrategyVersion, *, created_by=None
+) -> StrategyVersion:
+    """Create a new version that restores ``target_version``'s code and params."""
+    return add_strategy_version(
+        strategy=target_version.strategy,
+        code=target_version.code,
+        parameters=dict(target_version.parameters or {}),
+        created_by=created_by,
+    )
+
+
 def version_content_hash(version: StrategyVersion) -> str:
     payload = {
         "code": version.code,
