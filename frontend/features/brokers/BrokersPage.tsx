@@ -333,7 +333,7 @@ export default function BrokersPage() {
     setMessage(null);
     try {
       const credentials: Record<string, string> = {};
-      if (provider === "simulated") {
+      if (provider === "simulated" || provider === "coinbase") {
         credentials.starting_cash = startingCash;
       } else if (provider === "alpaca" || provider === "binance") {
         credentials.api_key = apiKey;
@@ -718,6 +718,7 @@ export default function BrokersPage() {
                         onChange={(event) => setProvider(event.target.value)}
                       >
                         <option value="simulated">Simulated (local)</option>
+                        <option value="coinbase">Coinbase (paper)</option>
                         <option value="alpaca">Alpaca</option>
                         <option value="binance">Binance Spot</option>
                         <option value="interactive_brokers">
