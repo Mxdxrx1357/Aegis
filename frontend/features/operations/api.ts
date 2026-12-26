@@ -342,6 +342,14 @@ export function getWorkspaceUsage(workspaceId: string): Promise<WorkspaceUsage> 
   return apiFetch<WorkspaceUsage>(`/workspaces/${workspaceId}/usage/`);
 }
 
+export function getAlertInbox(
+  workspaceId: string,
+): Promise<{ unread_count: number; alerts: WorkspaceAlert[] }> {
+  return apiFetch<{ unread_count: number; alerts: WorkspaceAlert[] }>(
+    `/workspaces/${workspaceId}/alerts/inbox/`,
+  );
+}
+
 export function updateWorkspaceUsage(
   workspaceId: string,
   input: {
