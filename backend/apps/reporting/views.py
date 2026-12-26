@@ -1,3 +1,7 @@
+import csv
+import io
+import json
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import HttpResponse
 from rest_framework import status
@@ -137,16 +141,12 @@ class ReportExportView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         if export_format == "json":
-            import csv as _csv
-            import io as _io
-            import json as _json
-
-            reader = _csv.reader(_io.StringIO(text))
+            reader = csv.reader(io.StringIO(text))
             rows = list(reader)
             header = rows[0] if rows else []
             data = [dict(zip(header, row)) for row in rows[1:]]
             response = HttpResponse(
-                _json.dumps(data), content_type="application/json"
+                json.dumps(data), content_type="application/json"
             )
             filename = export_filename(membership.workspace, section).rsplit(".", 1)[0]
             response["Content-Disposition"] = (

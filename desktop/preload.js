@@ -6,7 +6,3 @@ contextBridge.exposeInMainWorld("aegisUpdate", {
   save: (url) => ipcRenderer.invoke("update-feed:save", url),
   close: () => ipcRenderer.invoke("update-feed:close"),
 });
-
-contextBridge.exposeInMainWorld("aegisDesktop", {
-  isDesktop: true,
-});
