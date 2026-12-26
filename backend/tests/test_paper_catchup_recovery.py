@@ -1,6 +1,8 @@
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import TestCase
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.markets.models import Candle, Instrument
@@ -42,7 +44,7 @@ class PaperCatchupRecoveryTests(TestCase):
         Candle.objects.create(
             instrument=self.instrument,
             timeframe="1m",
-            timestamp=__import__("django.utils.timezone", fromlist=["now"]).now(),
+            timestamp=timezone.now(),
             open=Decimal("100"),
             high=Decimal("101"),
             low=Decimal("99"),
@@ -52,9 +54,7 @@ class PaperCatchupRecoveryTests(TestCase):
 
     def test_repeated_catchup_does_not_duplicate_orders(self):
         runner = FakeStrategyRunner(signals=[1])
-        with __import__("unittest.mock", fromlist=["patch"]).patch(
-            "apps.paper_trading.services.get_runner", return_value=runner
-        ):
+        with patch("apps.paper_trading.services.get_runner", return_value=runner):
             catch_up_strategy_links(runner=runner)
             first_count = PaperOrder.objects.filter(account=self.account).count()
             catch_up_strategy_links(runner=runner)
