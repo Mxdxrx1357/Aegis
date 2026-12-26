@@ -169,6 +169,32 @@ export type PortfolioSnapshot = {
   exposure: PortfolioExposure;
 };
 
+export type AccountRisk = {
+  account_id: string;
+  equity: string;
+  cash: string;
+  positions_value: string;
+  confidence: string;
+  var: string | null;
+  var_returns_used: number;
+  shock_pct: string;
+  stressed_equity: string;
+  stress_loss: string;
+};
+
+export type WorkspaceRisk = {
+  workspace_id: string;
+  account_count: number;
+  confidence: string;
+  shock_pct: string;
+  total_equity: string;
+  total_cash: string;
+  total_positions_value: string;
+  total_var: string | null;
+  total_stress_loss: string;
+  accounts: AccountRisk[];
+};
+
 export type RebalanceTarget = {
   instrument_id: string;
   target_weight: string;

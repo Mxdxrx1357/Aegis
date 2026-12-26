@@ -30,10 +30,12 @@ import {
   createStrategyLink,
   deleteStrategyLink,
   getAccount,
+  getAccountRisk,
   getEquityHistory,
   getLinkPerformance,
   getPaperControl,
   getPortfolio,
+  getWorkspaceRisk,
   listAccounts,
   listOrders,
   listStrategyLinks,
@@ -47,6 +49,7 @@ import {
   updateStrategyLink,
 } from "./api";
 import type {
+  AccountRisk,
   EquityHistoryPoint,
   LinkPerformance,
   PaperAccount,
@@ -56,6 +59,7 @@ import type {
   PortfolioSnapshot,
   RebalanceSimulation,
   RebalanceTarget,
+  WorkspaceRisk,
 } from "./types";
 
 const TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w", "1mo"];
@@ -214,6 +218,8 @@ export default function PaperPage() {
   const [maxPositionValue, setMaxPositionValue] = useState("");
   const [dailyLossLimit, setDailyLossLimit] = useState("");
   const [portfolio, setPortfolio] = useState<PortfolioSnapshot | null>(null);
+  const [workspaceRisk, setWorkspaceRisk] = useState<WorkspaceRisk | null>(null);
+  const [accountRisk, setAccountRisk] = useState<AccountRisk | null>(null);
   const [portfolioForm, setPortfolioForm] = useState(EMPTY_PORTFOLIO_FORM);
   const [portfolioMessage, setPortfolioMessage] = useState<string | null>(null);
   const [rebalanceTargets, setRebalanceTargets] = useState<RebalanceTarget[]>([]);
@@ -407,6 +413,7 @@ export default function PaperPage() {
 
   useEffect(() => {
     setPortfolio(null);
+    setWorkspaceRisk(null);
     setPortfolioMessage(null);
     setPortfolioForm(EMPTY_PORTFOLIO_FORM);
     setRebalanceTargets([]);
@@ -422,6 +429,11 @@ export default function PaperPage() {
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
       });
+    getWorkspaceRisk(workspaceId)
+      .then((risk) => {
+        if (active) setWorkspaceRisk(risk);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -454,6 +466,7 @@ export default function PaperPage() {
 
   useEffect(() => {
     setAccount(null);
+    setAccountRisk(null);
     setOrders([]);
     setLinks([]);
     setEquityHistory([]);
@@ -465,10 +478,12 @@ export default function PaperPage() {
       listOrders(workspaceId, accountId),
       listStrategyLinks(workspaceId, accountId),
       getEquityHistory(workspaceId, accountId),
+      getAccountRisk(workspaceId, accountId).catch(() => null),
     ])
-      .then(([detail, orderList, linkList, history]) => {
+      .then(([detail, orderList, linkList, history, risk]) => {
         if (!active) return;
         setAccount(detail);
+        setAccountRisk(risk);
         setOrders(orderList);
         setLinks(linkList);
         setEquityHistory(history);
@@ -816,6 +831,25 @@ export default function PaperPage() {
                       : "Save portfolio limits"}
                   </button>
                 </form>
+                {workspaceRisk ? (
+                  <>
+                    <h3>Risk analytics</h3>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Value at risk (95%)</span>
+                        <strong>
+                          {workspaceRisk.total_var !== null
+                            ? amount(workspaceRisk.total_var)
+                            : "Not enough history"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Stress loss (-10% shock)</span>
+                        <strong>{amount(workspaceRisk.total_stress_loss)}</strong>
+                      </div>
+                    </div>
+                  </>
+                ) : null}
                 {portfolio ? (
                   <>
                     <h3>Current exposures</h3>
@@ -1182,6 +1216,20 @@ export default function PaperPage() {
                           {account.intraday
                             ? `${amount(account.intraday.daily_pnl)} (${(account.intraday.daily_return * 100).toFixed(2)}%)`
                             : "—"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Value at risk (95%)</span>
+                        <strong>
+                          {accountRisk && accountRisk.var !== null
+                            ? amount(accountRisk.var)
+                            : "—"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Stress loss (-10%)</span>
+                        <strong>
+                          {accountRisk ? amount(accountRisk.stress_loss) : "—"}
                         </strong>
                       </div>
                       <div className="metric">

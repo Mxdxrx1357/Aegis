@@ -1,6 +1,7 @@
 import { apiFetch } from "@/lib/api";
 
 import type {
+  AccountRisk,
   EquityHistoryPoint,
   LinkPerformance,
   PaperAccount,
@@ -13,6 +14,7 @@ import type {
   PortfolioSnapshot,
   RebalanceSimulation,
   RebalanceTarget,
+  WorkspaceRisk,
 } from "./types";
 
 export type CreateAccountInput = {
@@ -142,6 +144,21 @@ export function setAccountControl(
 export function getPortfolio(workspaceId: string): Promise<PortfolioSnapshot> {
   return apiFetch<PortfolioSnapshot>(
     `/workspaces/${workspaceId}/paper/portfolio/`,
+  );
+}
+
+export function getWorkspaceRisk(workspaceId: string): Promise<WorkspaceRisk> {
+  return apiFetch<WorkspaceRisk>(
+    `/workspaces/${workspaceId}/paper/portfolio/risk/`,
+  );
+}
+
+export function getAccountRisk(
+  workspaceId: string,
+  accountId: string,
+): Promise<AccountRisk> {
+  return apiFetch<AccountRisk>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/risk/`,
   );
 }
 
