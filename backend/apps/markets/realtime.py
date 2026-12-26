@@ -137,6 +137,12 @@ def ingest_kline_event(event: KlineEvent) -> int:
             result.rejected[0].reason,
         )
         return 0
+    try:
+        from .realtime_alpaca import update_price
+
+        update_price(instrument.symbol, event.record.close)
+    except Exception:  # noqa: BLE001 - price cache is best effort.
+        pass
     return result.inserted
 
 

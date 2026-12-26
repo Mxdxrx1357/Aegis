@@ -9,6 +9,8 @@ from .views import (
     MarketQualityIncidentListView,
     MarketQualityIncidentMuteView,
     MarketQualityIncidentResolveView,
+    MarketPriceSnapshotView,
+    MarketPriceStreamView,
     MarketQualityView,
 )
 
@@ -16,6 +18,12 @@ app_name = "markets"
 
 urlpatterns = [
     path("", InstrumentListView.as_view(), name="instrument-list"),
+    path("prices/", MarketPriceSnapshotView.as_view(), name="price-snapshot"),
+    path(
+        "prices/stream/",
+        MarketPriceStreamView.as_view(),
+        name="price-stream",
+    ),
     path("quality/", MarketQualityView.as_view(), name="market-quality"),
     path(
         "quality/incidents/",

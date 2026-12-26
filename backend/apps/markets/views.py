@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.http import StreamingHttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import status
@@ -14,6 +15,7 @@ from .models import Candle, CorporateAction, Instrument, MarketQualityIncident
 from .quality import check_candle_quality, market_quality_status
 from .selectors import DEFAULT_CANDLE_LIMIT, MAX_CANDLE_LIMIT, get_candles, list_instruments
 from .serializers import CandleSerializer, CorporateActionSerializer, InstrumentSerializer
+from .stream import market_price_events, normalise_symbols, price_snapshot
 
 
 class InstrumentListView(ListAPIView):
@@ -281,3 +283,42 @@ class CandleQualityView(APIView):
                 }
             )
         return Response(check_candle_quality(instrument, timeframe))
+
+
+class MarketPriceSnapshotView(APIView):
+    """Return the latest cached live price for one or more symbols."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        symbols = normalise_symbols(
+            (request.query_params.get("symbols") or "").split(",")
+        )
+        if not symbols:
+            raise DRFValidationError({"symbols": "Provide at least one symbol."})
+        return Response(price_snapshot(symbols))
+
+
+class MarketPriceStreamView(APIView):
+    """Server-sent events with live cached prices for requested symbols."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        symbols = normalise_symbols(
+            (request.query_params.get("symbols") or "").split(",")
+        )
+        if not symbols:
+            raise DRFValidationError({"symbols": "Provide at least one symbol."})
+        try:
+            max_events = int(request.query_params.get("max_events", "0"))
+        except (TypeError, ValueError):
+            max_events = 0
+        max_events = max(0, min(max_events, 100))
+        response = StreamingHttpResponse(
+            market_price_events(symbols, max_events=max_events),
+            content_type="text/event-stream",
+        )
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response

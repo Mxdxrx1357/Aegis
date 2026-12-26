@@ -105,3 +105,53 @@ def test_stream_supervisor_updates_cache():
     )
     assert connections == 1
     assert get_cached_price("AAPL") == Decimal("123.45")
+
+
+class MarketPriceStreamTests(TestCase):
+    def setUp(self):
+        from apps import events
+
+        from apps.markets.realtime_alpaca import clear_cache
+
+        clear_cache()
+        events._reset_for_tests()
+
+    def tearDown(self):
+        from apps import events
+
+        from apps.markets.realtime_alpaca import clear_cache
+
+        clear_cache()
+        events._reset_for_tests()
+
+    def test_update_price_wakes_market_topic(self):
+        from apps import events
+
+        before = events.current_version("market:prices")
+        update_price("AAPL", "10")
+        self.assertEqual(events.current_version("market:prices"), before + 1)
+
+    def test_price_snapshot_lists_symbols(self):
+        from apps.markets.stream import price_snapshot
+
+        update_price("AAPL", "10")
+        payload = price_snapshot(["AAPL", "MSFT"])
+        self.assertEqual(
+            payload,
+            {
+                "prices": [
+                    {"symbol": "AAPL", "price": "10"},
+                    {"symbol": "MSFT", "price": None},
+                ]
+            },
+        )
+
+    def test_market_price_events_yields_snapshot(self):
+        from apps.markets.stream import market_price_events
+
+        update_price("AAPL", "10")
+        stream = market_price_events(["AAPL"], max_events=1)
+        chunk = next(stream)
+        self.assertIn("event: snapshot", chunk)
+        self.assertIn('"price": "10"', chunk)
+        stream.close()

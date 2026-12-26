@@ -37,6 +37,19 @@ def update_price(symbol: str, price) -> None:
         return
     with _CACHE_LOCK:
         _PRICE_CACHE[symbol] = value
+    try:
+        from apps.events import notify
+
+        notify("market:prices")
+    except Exception:  # noqa: BLE001 - notifications are best effort.
+        pass
+
+
+def get_cached_prices(symbols) -> dict[str, Decimal | None]:
+    return {
+        (symbol or "").strip().upper(): get_cached_price(symbol)
+        for symbol in symbols
+    }
 
 
 def clear_cache() -> None:
