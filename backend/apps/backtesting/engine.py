@@ -33,19 +33,8 @@ from apps.analytics.risk import (
     sortino_ratio,
 )
 
-PERIODS_PER_YEAR = {
-    "1m": 365 * 24 * 60,
-    "5m": 365 * 24 * 12,
-    "15m": 365 * 24 * 4,
-    "30m": 365 * 24 * 2,
-    "1h": 365 * 24,
-    "4h": 365 * 6,
-    "1d": 365,
-    "1w": 52,
-    "1mo": 12,
-}
 MAX_BACKTEST_CANDLES = 5000
-ENGINE_VERSION = "aegis-backtest-v2"
+ENGINE_VERSION = "aegis-backtest-v3"
 TIMEFRAME_MINUTES = {
     "1m": 1,
     "5m": 5,
@@ -90,16 +79,31 @@ class BacktestResult:
     metrics: dict
 
 
+EQUITY_TRADING_MINUTES_PER_DAY = 390  # 6.5 hours
+
 def periods_per_year_for(timeframe: str, market: str = "crypto") -> int:
     """Return periods per year for the given timeframe and market.
 
-    Crypto assumes 365 days of trading; equities assume 252 trading days.
+    Crypto trades 24/7. Equities trade 252 days a year during a 6.5 hour
+    session, so intraday counts use the session length instead of 24 hours.
     """
-    base_days = {"crypto": 365, "equity": 252}.get(market, 365)
-    try:
-        return base_days * PERIODS_PER_YEAR[timeframe] // 365
-    except KeyError as exc:
-        raise BacktestInputError(f"Unknown timeframe: {timeframe}.") from exc
+    if timeframe not in TIMEFRAME_MINUTES:
+        raise BacktestInputError(f"Unknown timeframe: {timeframe}.")
+    minutes = TIMEFRAME_MINUTES[timeframe]
+    if market == "equity":
+        if timeframe == "1d":
+            return 252
+        if timeframe == "1w":
+            return 52
+        if timeframe == "1mo":
+            return 12
+        if minutes >= 1440:
+            return 252
+        periods_per_day = EQUITY_TRADING_MINUTES_PER_DAY // minutes
+        if periods_per_day < 1:
+            periods_per_day = 1
+        return 252 * periods_per_day
+    return (365 * 24 * 60) // minutes
 
 
 def simulate(
