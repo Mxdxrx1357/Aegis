@@ -342,6 +342,37 @@ export function getWorkspaceUsage(workspaceId: string): Promise<WorkspaceUsage> 
   return apiFetch<WorkspaceUsage>(`/workspaces/${workspaceId}/usage/`);
 }
 
+export type ResearchResult = {
+  momentum: number | null;
+  realized_volatility: number | null;
+  trend_strength: number | null;
+  autocorrelation: number | null;
+  mean_reversion_signal: number | null;
+  regime: string | null;
+  momentum_error?: string;
+  realized_volatility_error?: string;
+  trend_strength_error?: string;
+  autocorrelation_error?: string;
+  mean_reversion_signal_error?: string;
+  regime_error?: string;
+};
+
+export function runResearch(
+  workspaceId: string,
+  prices: number[],
+  lookback = 20,
+  volatilityWindow = 20,
+): Promise<ResearchResult> {
+  return apiFetch<ResearchResult>(`/workspaces/${workspaceId}/research/`, {
+    method: "POST",
+    body: JSON.stringify({
+      prices,
+      lookback,
+      volatility_window: volatilityWindow,
+    }),
+  });
+}
+
 export function getAlertInbox(
   workspaceId: string,
 ): Promise<{ unread_count: number; alerts: WorkspaceAlert[] }> {

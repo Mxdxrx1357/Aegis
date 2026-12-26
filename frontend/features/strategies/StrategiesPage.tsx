@@ -9,6 +9,7 @@ import CommentsPanel from "@/features/collaboration/CommentsPanel";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
+import { runResearch } from "@/features/operations/api";
 
 import {
   checkStrategyCode,
@@ -127,6 +128,16 @@ export default function StrategiesPage() {
   const [strategyDescription, setStrategyDescription] = useState("");
 
   const [pricesText, setPricesText] = useState("100, 101, 102, 103, 104");
+  const [researchResult, setResearchResult] = useState<{
+    momentum: number | null;
+    realized_volatility: number | null;
+    trend_strength: number | null;
+    autocorrelation: number | null;
+    mean_reversion_signal: number | null;
+    regime: string | null;
+  } | null>(null);
+  const [researchError, setResearchError] = useState<string | null>(null);
+  const [researchBusy, setResearchBusy] = useState(false);
   const [parameterSchema, setParameterSchema] =
     useState<StrategyParameterSchema | null>(null);
   const [parameterValues, setParameterValues] = useState<
@@ -357,6 +368,22 @@ export default function StrategiesPage() {
       setLoadError(errorMessage(error));
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function handleResearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspaceId) return;
+    setResearchBusy(true);
+    setResearchError(null);
+    setResearchResult(null);
+    try {
+      const prices = parsePrices(pricesText);
+      setResearchResult(await runResearch(workspaceId, prices));
+    } catch (error) {
+      setResearchError(errorMessage(error));
+    } finally {
+      setResearchBusy(false);
     }
   }
 
@@ -646,6 +673,66 @@ ${result.parameters_diff}`);
                         ?.description
                     }
                   </p>
+                ) : null}
+              </section>
+
+              <section className="card">
+                <h2>Research helpers</h2>
+                <form onSubmit={handleResearch} className="row">
+                  <div className="field grow">
+                    <label htmlFor="research-prices">Prices</label>
+                    <input
+                      id="research-prices"
+                      value={pricesText}
+                      onChange={(event) => setPricesText(event.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <button type="submit" disabled={researchBusy}>
+                      {researchBusy ? "Analyzing…" : "Analyze"}
+                    </button>
+                  </div>
+                </form>
+                {researchError ? (
+                  <p className="error" role="alert">
+                    {researchError}
+                  </p>
+                ) : null}
+                {researchResult ? (
+                  <div className="metrics">
+                    <div className="metric">
+                      <span className="muted">Regime</span>
+                      <strong>{researchResult.regime ?? "—"}</strong>
+                    </div>
+                    <div className="metric">
+                      <span className="muted">Momentum</span>
+                      <strong>{researchResult.momentum?.toFixed(4) ?? "—"}</strong>
+                    </div>
+                    <div className="metric">
+                      <span className="muted">Volatility</span>
+                      <strong>
+                        {researchResult.realized_volatility?.toFixed(4) ?? "—"}
+                      </strong>
+                    </div>
+                    <div className="metric">
+                      <span className="muted">Trend strength</span>
+                      <strong>
+                        {researchResult.trend_strength?.toFixed(4) ?? "—"}
+                      </strong>
+                    </div>
+                    <div className="metric">
+                      <span className="muted">Autocorrelation</span>
+                      <strong>
+                        {researchResult.autocorrelation?.toFixed(4) ?? "—"}
+                      </strong>
+                    </div>
+                    <div className="metric">
+                      <span className="muted">Mean reversion</span>
+                      <strong>
+                        {researchResult.mean_reversion_signal?.toFixed(4) ?? "—"}
+                      </strong>
+                    </div>
+                  </div>
                 ) : null}
               </section>
 
