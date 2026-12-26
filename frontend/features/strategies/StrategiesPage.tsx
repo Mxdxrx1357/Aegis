@@ -16,6 +16,7 @@ import {
   createWorkspace,
   listStrategies,
   getVersionDiff,
+  rollbackVersion,
   listVersions,
   listWorkspaces,
   rejectVersionLiveApproval,
@@ -301,6 +302,23 @@ export default function StrategiesPage() {
       setDiffText(`${result.code_diff}
 
 ${result.parameters_diff}`);
+    } catch (error) {
+      setDiffError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+
+  async function handleRollback() {
+    if (!workspaceId || !strategyId || !versionId) return;
+    setDiffError(null);
+    setBusy("rollback");
+    try {
+      const created = await rollbackVersion(workspaceId, strategyId, versionId);
+      const refreshed = await listVersions(workspaceId, strategyId);
+      setVersions(refreshed);
+      setVersionId(created.id);
     } catch (error) {
       setDiffError(errorMessage(error));
     } finally {
@@ -727,6 +745,13 @@ ${result.parameters_diff}`);
                         }
                       >
                         {busy === "diff" ? "Loading…" : "Show diff"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRollback}
+                        disabled={busy === "rollback"}
+                      >
+                        {busy === "rollback" ? "Rolling back…" : "Rollback to this version"}
                       </button>
                       {diffError ? (
                         <p className="error" role="alert">

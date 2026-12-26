@@ -254,6 +254,17 @@ export function getVersionDiff(
   );
 }
 
+export function rollbackVersion(
+  workspaceId: string,
+  strategyId: string,
+  versionId: string,
+): Promise<StrategyVersion> {
+  return apiFetch<StrategyVersion>(
+    `/workspaces/${workspaceId}/strategies/${strategyId}/versions/${versionId}/rollback/`,
+    { method: "POST" },
+  );
+}
+
 export function requestVersionLiveApproval(
   workspaceId: string,
   strategyId: string,
