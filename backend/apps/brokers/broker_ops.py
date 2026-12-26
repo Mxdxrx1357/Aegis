@@ -468,7 +468,20 @@ def reconcile_broker_connections() -> dict:
     for connection in BrokerConnection.objects.filter(is_active=True).select_related(
         "workspace"
     ):
-        report = reconcile_broker_connection(connection, auto_fix=True)
+        try:
+            report = reconcile_broker_connection(connection, auto_fix=True)
+        except Exception as exc:  # noqa: BLE001 - keep one bad connection from stopping the run.
+            results["error"] += 1
+            results["checked"] += 1
+            from .models import BrokerIncident
+
+            _open_incident(
+                connection,
+                BrokerIncident.KIND_RECONCILIATION_MISMATCH,
+                f"Reconciliation failed for {connection.name}",
+                str(exc),
+            )
+            continue
         results["auto_fixed"] += (report.summary or {}).get("auto_fixed", 0)
         results["checked"] += 1
         results[report.status] = results.get(report.status, 0) + 1
