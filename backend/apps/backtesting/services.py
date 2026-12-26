@@ -5,6 +5,7 @@ task then calls ``execute_backtest_run``, which loads candles, runs the
 strategy version through the runner, simulates fills and stores the result.
 """
 
+import copy
 import hashlib
 import itertools
 import json
@@ -34,6 +35,7 @@ from apps.workspaces.services import (
 )
 
 from .engine import (
+    ENGINE_VERSION,
     MAX_BACKTEST_CANDLES,
     BacktestInputError,
     align_signals,
@@ -246,6 +248,7 @@ def create_backtest_run(
         signal_timeframe=signal_timeframe,
         parameters=parameters,
     )
+    data_hash = _candle_fingerprint(instrument, timeframe, start, end)
     cache_key = _backtest_cache_key(
         workspace=workspace,
         strategy_version=strategy_version,
@@ -261,7 +264,7 @@ def create_backtest_run(
         signal_timeframe=signal_timeframe,
         parameters=parameters,
         batch_id=batch_id,
-        candle_fingerprint=_candle_fingerprint(instrument, timeframe, start, end),
+        candle_fingerprint=data_hash,
     )
     if status == BacktestRun.Status.PENDING:
         cached = (
@@ -296,6 +299,8 @@ def create_backtest_run(
         created_by=created_by,
         batch_id=batch_id,
         cache_key=cache_key,
+        engine_version=ENGINE_VERSION,
+        data_hash=data_hash,
     )
 
 
@@ -347,6 +352,7 @@ def _backtest_cache_key(
         "parameters": _normalise_parameter(parameters or {}),
         "batch_id": str(batch_id) if batch_id else "",
         "candles": candle_fingerprint,
+        "engine_version": ENGINE_VERSION,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -381,12 +387,13 @@ def _candle_fingerprint(instrument, timeframe: str, start, end) -> str:
     return digest.hexdigest()
 
 
-def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
-    """Execute one running run using only its stored inputs."""
+def _compute_run(run: BacktestRun, *, runner: StrategyRunner):
+    """Compute metrics, equity curve and trades without saving the run."""
     candles = _load_candles(run)
     if not run.candle_snapshot:
         run.candle_snapshot = [str(candle.pk) for candle in candles]
-        run.save(update_fields=["candle_snapshot", "updated_at"])
+        if run.status in (BacktestRun.Status.PENDING, BacktestRun.Status.RUNNING):
+            run.save(update_fields=["candle_snapshot", "updated_at"])
     signal_candles = candles
     if run.signal_timeframe and run.signal_timeframe != run.timeframe:
         signal_candles = list(
@@ -465,11 +472,21 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
         }
         for trade in result.trades
     ]
+    return result.metrics, equity_curve, trades
+
+
+def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
+    """Execute one running run and store its result."""
+    metrics, equity_curve, trades = _compute_run(run, runner=runner)
     run.status = BacktestRun.Status.COMPLETED
-    run.metrics = result.metrics
+    run.metrics = metrics
     run.equity_curve = equity_curve
     run.trades = trades
     run.error_message = ""
+    run.engine_version = ENGINE_VERSION
+    run.data_hash = _candle_fingerprint(
+        run.instrument, run.timeframe, run.start, run.end
+    )
     run.save(
         update_fields=[
             "status",
@@ -477,6 +494,8 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
             "equity_curve",
             "trades",
             "error_message",
+            "engine_version",
+            "data_hash",
             "updated_at",
         ]
     )
@@ -489,6 +508,54 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
         metadata={"status": run.status},
     )
     return run
+
+
+def verify_backtest_run(run: BacktestRun, *, runner: StrategyRunner) -> dict:
+    """Rerun a completed backtest from its stored inputs and compare results."""
+    if run.status != BacktestRun.Status.COMPLETED:
+        raise ValidationError({"detail": "Only a completed backtest can be verified."})
+    rerun = copy.copy(run)
+    rerun.candle_snapshot = list(run.candle_snapshot or [])
+    metrics, equity_curve, trades = _compute_run(rerun, runner=runner)
+    changed_fields = []
+    if metrics != run.metrics:
+        changed_fields.append("metrics")
+    if equity_curve != run.equity_curve:
+        changed_fields.append("equity_curve")
+    if trades != run.trades:
+        changed_fields.append("trades")
+    current_data_hash = _candle_fingerprint(
+        run.instrument, run.timeframe, run.start, run.end
+    )
+    data_changed = bool(run.data_hash) and current_data_hash != run.data_hash
+    engine_changed = bool(run.engine_version) and run.engine_version != ENGINE_VERSION
+    matched = not changed_fields
+    record_audit_event(
+        workspace=run.workspace,
+        action="backtest.verified",
+        actor=None,
+        target_type="backtest_run",
+        target_id=str(run.id),
+        metadata={
+            "matched": matched,
+            "changed_fields": changed_fields,
+            "data_changed": data_changed,
+            "engine_changed": engine_changed,
+        },
+    )
+    return {
+        "run_id": str(run.id),
+        "matched": matched,
+        "changed_fields": changed_fields,
+        "data_changed": data_changed,
+        "engine_changed": engine_changed,
+        "stored_engine_version": run.engine_version,
+        "current_engine_version": ENGINE_VERSION,
+        "stored_data_hash": run.data_hash,
+        "current_data_hash": current_data_hash,
+        "stored_metrics": run.metrics,
+        "rerun_metrics": metrics,
+    }
 
 
 def execute_backtest(

@@ -96,6 +96,8 @@ class BacktestRun(models.Model):
     )
     batch_id = models.UUIDField(null=True, blank=True, db_index=True)
     cache_key = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    engine_version = models.CharField(max_length=64, blank=True, default="")
+    data_hash = models.CharField(max_length=64, blank=True, default="")
     candle_snapshot = models.JSONField(
         default=list,
         blank=True,

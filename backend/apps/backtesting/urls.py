@@ -8,6 +8,7 @@ from .views import (
     BacktestListCreateView,
     BacktestSweepListCreateView,
     BacktestTradesExportView,
+    BacktestVerifyView,
     PortfolioBacktestDetailView,
     PortfolioBacktestListCreateView,
 )
@@ -35,5 +36,10 @@ urlpatterns = [
         "<uuid:run_id>/replay/",
         BacktestReplayView.as_view(),
         name="replay",
+    ),
+    path(
+        "<uuid:run_id>/verify/",
+        BacktestVerifyView.as_view(),
+        name="verify",
     ),
 ]

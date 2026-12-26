@@ -43,6 +43,8 @@ class BacktestRunListSerializer(serializers.ModelSerializer):
             "max_participation_rate",
             "market_impact_bps",
             "parameters",
+            "engine_version",
+            "data_hash",
             "status",
             "error_message",
             "metrics",

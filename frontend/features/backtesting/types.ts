@@ -72,6 +72,8 @@ export type BacktestRunSummary = {
   fee_rate: string;
   slippage_bps: string;
   parameters: Record<string, unknown>;
+  engine_version?: string;
+  data_hash?: string;
   status: string;
   cached?: boolean;
   error_message: string;
@@ -84,6 +86,18 @@ export type BacktestRunSummary = {
 export type BacktestRun = BacktestRunSummary & {
   equity_curve: EquityPoint[];
   trades: BacktestTrade[];
+};
+
+export type BacktestVerifyResult = {
+  run_id: string;
+  matched: boolean;
+  changed_fields: string[];
+  data_changed: boolean;
+  engine_changed: boolean;
+  stored_engine_version: string;
+  current_engine_version: string;
+  stored_data_hash: string;
+  current_data_hash: string;
 };
 
 export type BacktestBatch = {

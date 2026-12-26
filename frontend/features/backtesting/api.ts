@@ -4,6 +4,7 @@ import type {
   BacktestBatch,
   BacktestRun,
   BacktestRunSummary,
+  BacktestVerifyResult,
   CorporateAction,
   CreateBacktestInput,
   Instrument,
@@ -70,6 +71,16 @@ export function createBacktest(
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export function verifyBacktest(
+  workspaceId: string,
+  runId: string,
+): Promise<BacktestVerifyResult> {
+  return apiFetch<BacktestVerifyResult>(
+    `/workspaces/${workspaceId}/backtests/${runId}/verify/`,
+    { method: "POST" },
+  );
 }
 
 export function listBacktestBatches(workspaceId: string): Promise<BacktestBatch[]> {

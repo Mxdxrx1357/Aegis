@@ -21,10 +21,12 @@ import {
   listAllInstruments,
   listBacktests,
   listCorporateActions,
+  verifyBacktest,
 } from "./api";
 import type {
   BacktestRun,
   BacktestRunSummary,
+  BacktestVerifyResult,
   CorporateAction,
   EquityPoint,
   Instrument,
@@ -118,6 +120,10 @@ export default function BacktestsPage() {
   const [comparison, setComparison] = useState<BacktestRun[] | null>(null);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [compareBusy, setCompareBusy] = useState(false);
+  const [verification, setVerification] =
+    useState<BacktestVerifyResult | null>(null);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
 
   const [timeframe, setTimeframe] = useState("1h");
   const [start, setStart] = useState("2025-01-01T00:00");
@@ -327,6 +333,8 @@ export default function BacktestsPage() {
     if (!workspaceId) return;
     setBusy("detail");
     setSubmitError(null);
+    setVerification(null);
+    setVerifyError(null);
     try {
       const run = await getBacktest(workspaceId, runId);
       setSelectedRun(run);
@@ -334,6 +342,21 @@ export default function BacktestsPage() {
       setSubmitError(errorMessage(error));
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function handleVerifySelected() {
+    if (!workspaceId || !selectedRun) return;
+    setVerifyBusy(true);
+    setVerifyError(null);
+    try {
+      const result = await verifyBacktest(workspaceId, selectedRun.id);
+      setVerification(result);
+    } catch (error) {
+      setVerifyError(errorMessage(error));
+      setVerification(null);
+    } finally {
+      setVerifyBusy(false);
     }
   }
 
@@ -700,6 +723,45 @@ export default function BacktestsPage() {
 
                       <h3>Equity curve</h3>
                       <EquityChart points={selectedRun.equity_curve} />
+
+                      <p className="muted">
+                        Engine: {selectedRun.engine_version || "unknown"} · Data
+                        hash: {selectedRun.data_hash || "unknown"}
+                      </p>
+                      <div className="row">
+                        <button
+                          type="button"
+                          onClick={handleVerifySelected}
+                          disabled={verifyBusy}
+                        >
+                          {verifyBusy
+                            ? "Rerunning and verifying…"
+                            : "Rerun and verify"}
+                        </button>
+                      </div>
+                      {verifyError ? (
+                        <p className="error" role="alert">
+                          {verifyError}
+                        </p>
+                      ) : null}
+                      {verification ? (
+                        <div
+                          className={
+                            verification.matched ? "notice" : "error"
+                          }
+                          role="status"
+                        >
+                          {verification.matched
+                            ? "Results match the stored run."
+                            : `Results changed: ${verification.changed_fields.join(", ")}.`}
+                          {verification.data_changed
+                            ? " Market data changed since this run."
+                            : ""}
+                          {verification.engine_changed
+                            ? " Engine version changed since this run."
+                            : ""}
+                        </div>
+                      ) : null}
 
                       <h3>Trades</h3>
                       <p>

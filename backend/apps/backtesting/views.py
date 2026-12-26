@@ -38,7 +38,11 @@ from .serializers import (
     PortfolioBacktestCreateSerializer,
     PortfolioBacktestSerializer,
 )
-from .services import create_backtest_run
+from .services import (
+    BacktestExecutionError,
+    create_backtest_run,
+    verify_backtest_run,
+)
 from .tasks import (
     BacktestQueueError,
     enqueue_backtest,
@@ -180,6 +184,32 @@ class BacktestCompareView(APIView):
         ordered = [by_id[run_id] for run_id in ids]
         data = BacktestRunDetailSerializer(ordered, many=True).data
         return Response({"runs": data})
+
+
+class BacktestVerifyView(APIView):
+    """Rerun a completed backtest from stored inputs and compare results."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, run_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        run = (
+            BacktestRun.objects.filter(workspace_id=workspace_id, pk=run_id)
+            .select_related("strategy_version__strategy", "instrument", "workspace")
+            .first()
+        )
+        if run is None:
+            raise NotFound("Backtest run not found.")
+        from .tasks import get_runner
+
+        try:
+            result = verify_backtest_run(run, runner=get_runner())
+        except BacktestExecutionError as exc:
+            raise DRFValidationError({"detail": str(exc)}) from exc
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(result)
 
 
 class BacktestReplayView(APIView):
