@@ -73,6 +73,14 @@ class BrokerConnection(models.Model):
     last_error = models.TextField(blank=True)
     last_checked_at = models.DateTimeField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
+    failover_connection = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="failover_dependents",
+        help_text="Connection to use if this one is unavailable.",
+    )
     symbol_map = models.JSONField(
         default=dict,
         blank=True,

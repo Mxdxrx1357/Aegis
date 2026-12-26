@@ -1302,3 +1302,25 @@ def kill_switch_drill(workspace) -> dict:
             else "Kill switch is already paused."
         ),
     }
+
+
+def resolve_failover_connection(connection) -> "BrokerConnection | None":
+    """Return an available failover connection for ``connection``, if any."""
+    candidate = connection.failover_connection
+    visited = {connection.pk}
+    while candidate is not None and candidate.pk not in visited:
+        visited.add(candidate.pk)
+        if candidate.is_active and not candidate.workspace.live_trading_paused:
+            return candidate
+        candidate = candidate.failover_connection
+    return None
+
+
+def select_broker_connection(connection) -> "BrokerConnection":
+    """Return ``connection`` if usable, otherwise its failover."""
+    if connection.is_active and not connection.workspace.live_trading_paused:
+        return connection
+    failover = resolve_failover_connection(connection)
+    if failover is not None:
+        return failover
+    return connection
