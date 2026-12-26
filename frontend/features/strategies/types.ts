@@ -54,6 +54,19 @@ export type StrategyVersion = {
   live_approval_rejection_reason?: string;
 };
 
+export type StrategyParameterField = {
+  name: string;
+  type: string;
+  default: unknown;
+  required?: boolean;
+};
+
+export type StrategyParameterSchema = {
+  strategy_id: string;
+  version_id: string;
+  fields: StrategyParameterField[];
+};
+
 export type RunResult = {
   signals: number[];
 };

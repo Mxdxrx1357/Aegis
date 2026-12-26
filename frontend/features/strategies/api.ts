@@ -2,6 +2,7 @@ import { apiFetch } from "@/lib/api";
 
 import type {
   RunResult,
+  StrategyParameterSchema,
   SsoDiscovery,
   Strategy,
   StrategyVersion,
@@ -249,6 +250,16 @@ export function runVersion(
       method: "POST",
       body: JSON.stringify(body),
     },
+  );
+}
+
+export function getStrategyParameterSchema(
+  workspaceId: string,
+  strategyId: string,
+  versionId: string,
+): Promise<StrategyParameterSchema> {
+  return apiFetch<StrategyParameterSchema>(
+    `/workspaces/${workspaceId}/strategies/${strategyId}/versions/${versionId}/parameters/`,
   );
 }
 

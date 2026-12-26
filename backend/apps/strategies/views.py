@@ -48,6 +48,7 @@ from .services import (
     require_live_version_approval,
     rollback_strategy_version,
     share_strategy,
+    version_parameter_schema,
 )
 
 logger = logging.getLogger(__name__)
@@ -187,6 +188,17 @@ class StrategyVersionDetailView(APIView):
         get_membership_or_404(request.user, workspace_id)
         version = _get_version_or_404(workspace_id, strategy_id, version_id)
         return Response(StrategyVersionSerializer(version).data)
+
+
+class StrategyVersionParameterSchemaView(APIView):
+    """Return typed parameter names and defaults for one strategy version."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, strategy_id, version_id):
+        get_membership_or_404(request.user, workspace_id)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        return Response(version_parameter_schema(version))
 
 
 class StrategyVersionRunView(APIView):

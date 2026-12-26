@@ -188,6 +188,38 @@ def rollback_strategy_version(
     )
 
 
+def _parameter_field_type(value) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    return "json"
+
+
+def version_parameter_schema(version: StrategyVersion) -> dict:
+    """Return typed parameter fields with defaults for one strategy version."""
+    parameters = version.parameters if isinstance(version.parameters, dict) else {}
+    fields = []
+    for name, default in parameters.items():
+        fields.append(
+            {
+                "name": str(name),
+                "type": _parameter_field_type(default),
+                "default": default,
+                "required": False,
+            }
+        )
+    return {
+        "strategy_id": str(version.strategy_id),
+        "version_id": str(version.id),
+        "fields": fields,
+    }
+
+
 def version_content_hash(version: StrategyVersion) -> str:
     payload = {
         "code": version.code,

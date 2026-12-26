@@ -19,6 +19,7 @@ import {
   createWorkspace,
   listStrategies,
   getVersionDiff,
+  getStrategyParameterSchema,
   rollbackVersion,
   listVersions,
   listWorkspaces,
@@ -26,7 +27,13 @@ import {
   requestVersionLiveApproval,
   runVersion,
 } from "./api";
-import type { Strategy, StrategyVersion, Workspace } from "./types";
+import type {
+  Strategy,
+  StrategyParameterField,
+  StrategyParameterSchema,
+  StrategyVersion,
+  Workspace,
+} from "./types";
 
 function approvalStatusLabel(status?: string): string {
   switch ((status || "").toLowerCase()) {
@@ -53,6 +60,31 @@ function parseObject(raw: string): Record<string, unknown> {
     throw new Error("Parameters must be a JSON object.");
   }
   return parsed as Record<string, unknown>;
+}
+
+function buildRunParameters(
+  fields: StrategyParameterField[],
+  values: Record<string, string>,
+): Record<string, unknown> | undefined {
+  const result: Record<string, unknown> = {};
+  let hasValue = false;
+  for (const field of fields) {
+    const raw = (values[field.name] ?? "").trim();
+    if (!raw) continue;
+    hasValue = true;
+    if (field.type === "boolean") {
+      result[field.name] = raw === "true";
+    } else if (field.type === "integer") {
+      result[field.name] = Number.parseInt(raw, 10);
+    } else if (field.type === "number") {
+      result[field.name] = Number(raw);
+    } else if (field.type === "json") {
+      result[field.name] = JSON.parse(raw);
+    } else {
+      result[field.name] = raw;
+    }
+  }
+  return hasValue ? result : undefined;
 }
 
 function parsePrices(raw: string): number[] {
@@ -89,6 +121,11 @@ export default function StrategiesPage() {
 
   const [pricesText, setPricesText] = useState("100, 101, 102, 103, 104");
   const [runParametersText, setRunParametersText] = useState("");
+  const [parameterSchema, setParameterSchema] =
+    useState<StrategyParameterSchema | null>(null);
+  const [parameterValues, setParameterValues] = useState<
+    Record<string, string>
+  >({});
   const [runError, setRunError] = useState<string | null>(null);
   const [signals, setSignals] = useState<number[] | null>(null);
   const [baseVersionId, setBaseVersionId] = useState("");
@@ -170,6 +207,34 @@ export default function StrategiesPage() {
       active = false;
     };
   }, [user, workspaceId, strategyId]);
+
+  useEffect(() => {
+    setParameterSchema(null);
+    setParameterValues({});
+    if (!user || !workspaceId || !strategyId || !versionId) return;
+    let active = true;
+    getStrategyParameterSchema(workspaceId, strategyId, versionId)
+      .then((schema) => {
+        if (!active) return;
+        setParameterSchema(schema);
+        const defaults: Record<string, string> = {};
+        for (const field of schema.fields) {
+          if (field.default !== null && field.default !== undefined) {
+            defaults[field.name] =
+              typeof field.default === "object"
+                ? JSON.stringify(field.default)
+                : String(field.default);
+          }
+        }
+        setParameterValues(defaults);
+      })
+      .catch(() => {
+        if (active) setParameterSchema(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId, strategyId, versionId]);
 
   useEffect(() => {
     if (!user || !workspaceId || !strategyId || !versionId) return;
@@ -289,9 +354,10 @@ export default function StrategiesPage() {
     setSignals(null);
     try {
       const prices = parsePrices(pricesText);
-      const parameters = runParametersText.trim()
-        ? parseObject(runParametersText)
-        : undefined;
+      const parameters = buildRunParameters(
+        parameterSchema?.fields ?? [],
+        parameterValues,
+      );
       const result = await runVersion(
         workspaceId,
         strategyId,
@@ -666,16 +732,36 @@ ${result.parameters_diff}`);
                         </div>
                         <div className="field">
                           <label htmlFor="run-parameters">
-                            Run parameters (JSON object, optional)
+                            Run parameters
                           </label>
-                          <input
-                            id="run-parameters"
-                            value={runParametersText}
-                            onChange={(event) =>
-                              setRunParametersText(event.target.value)
-                            }
-                            placeholder="{}"
-                          />
+                          {parameterSchema && parameterSchema.fields.length > 0 ? (
+                            parameterSchema.fields.map((field) => (
+                              <div className="field" key={field.name}>
+                                <label htmlFor={`param-${field.name}`}>
+                                  {field.name} ({field.type})
+                                </label>
+                                <input
+                                  id={`param-${field.name}`}
+                                  value={parameterValues[field.name] ?? ""}
+                                  onChange={(event) =>
+                                    setParameterValues((current) => ({
+                                      ...current,
+                                      [field.name]: event.target.value,
+                                    }))
+                                  }
+                                  placeholder={
+                                    field.default === null
+                                      ? ""
+                                      : String(field.default)
+                                  }
+                                />
+                              </div>
+                            ))
+                          ) : (
+                            <p className="muted">
+                              This version has no parameters.
+                            </p>
+                          )}
                         </div>
                         <button type="submit" disabled={busy === "run"}>
                           {busy === "run" ? "Running…" : "Run version"}

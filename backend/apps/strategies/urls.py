@@ -10,6 +10,7 @@ from .views import (
     StrategyVersionDiffView,
     StrategyVersionRollbackView,
     StrategyVersionListCreateView,
+    StrategyVersionParameterSchemaView,
     StrategyVersionLiveApprovalApproveView,
     StrategyVersionLiveApprovalRejectView,
     StrategyVersionLiveApprovalStreamView,
@@ -47,6 +48,11 @@ urlpatterns = [
         "<uuid:strategy_id>/versions/<uuid:version_id>/run/",
         StrategyVersionRunView.as_view(),
         name="version-run",
+    ),
+    path(
+        "<uuid:strategy_id>/versions/<uuid:version_id>/parameters/",
+        StrategyVersionParameterSchemaView.as_view(),
+        name="version-parameters",
     ),
     path(
         "<uuid:strategy_id>/versions/<uuid:version_id>/diff/",
