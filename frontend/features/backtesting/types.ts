@@ -163,5 +163,6 @@ export type CreateBacktestInput = {
   initial_capital: string;
   fee_rate: string;
   slippage_bps: string;
+  limit_offset_bps?: string;
   parameters?: Record<string, unknown>;
 };

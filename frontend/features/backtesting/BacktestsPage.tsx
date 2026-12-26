@@ -150,6 +150,7 @@ export default function BacktestsPage() {
   const [initialCapital, setInitialCapital] = useState("10000");
   const [feeRate, setFeeRate] = useState("0.001");
   const [slippageBps, setSlippageBps] = useState("0");
+  const [limitOffsetBps, setLimitOffsetBps] = useState("");
   const [parametersText, setParametersText] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [dataQuality, setDataQuality] = useState<BacktestDataQuality | null>(null);
@@ -357,6 +358,7 @@ export default function BacktestsPage() {
         initial_capital: initialCapital,
         fee_rate: feeRate,
         slippage_bps: slippageBps,
+        limit_offset_bps: limitOffsetBps.trim() ? limitOffsetBps : undefined,
         parameters,
       });
       const finalRun = await waitForBacktest(workspaceId, run.id);
@@ -573,6 +575,15 @@ export default function BacktestsPage() {
                         id="bt-slippage"
                         value={slippageBps}
                         onChange={(event) => setSlippageBps(event.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="bt-limit-offset">Limit offset (basis points, optional)</label>
+                      <input
+                        id="bt-limit-offset"
+                        value={limitOffsetBps}
+                        onChange={(event) => setLimitOffsetBps(event.target.value)}
+                        placeholder="market orders if blank"
                       />
                     </div>
                     <div className="field">
