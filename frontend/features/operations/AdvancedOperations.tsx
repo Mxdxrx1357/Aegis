@@ -884,7 +884,7 @@ export default function AdvancedOperations({
           <table className="table">
             <thead>
               <tr>
-                <th>Name</th><th>Prefix</th><th>Access</th><th>Status</th><th>Expires</th><th>Last used</th><th>Action</th>
+                <th>Name</th><th>Prefix</th><th>Access</th><th>Status</th><th>Expires</th><th>Last used</th><th>Usage</th><th>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -913,6 +913,15 @@ export default function AdvancedOperations({
                       ) : null}
                     </td>
                     <td>{token.last_used_at ? new Date(token.last_used_at).toLocaleString() : "Never"}</td>
+                    <td>
+                      {token.request_count ?? 0} requests
+                      {token.error_count ? `, ${token.error_count} errors` : ""}
+                      <div className="muted">
+                        {token.rate_limit_per_minute
+                          ? `${token.rate_limit_per_minute}/min limit`
+                          : "Default limit"}
+                      </div>
+                    </td>
                     <td>
                       {token.revoked_at ? "—" : (
                         <>

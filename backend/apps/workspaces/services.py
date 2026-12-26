@@ -918,6 +918,7 @@ def create_api_token(
     actor: User | None = None,
     scopes=None,
     expires_at=None,
+    rate_limit_per_minute=None,
 ) -> tuple[ApiToken, str]:
     name = (name or "").strip()
     if not name:
@@ -934,6 +935,7 @@ def create_api_token(
         created_by=actor,
         scopes=scopes,
         expires_at=expires_at,
+        rate_limit_per_minute=rate_limit_per_minute,
     )
     record_audit_event(
         workspace=workspace,
@@ -959,7 +961,11 @@ def resolve_api_token(raw: str, *, now=None) -> ApiToken | None:
         return None
     if token.created_by is None or not token.created_by.is_active:
         return None
-    ApiToken.objects.filter(pk=token.pk).update(last_used_at=now)
+    from django.db.models import F
+
+    ApiToken.objects.filter(pk=token.pk).update(
+        last_used_at=now, request_count=F("request_count") + 1
+    )
     return token
 
 

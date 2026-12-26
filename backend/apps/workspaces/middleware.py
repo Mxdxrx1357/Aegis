@@ -12,6 +12,16 @@ _WORKSPACE_PATH = re.compile(r"^/api/v1/workspaces/([0-9a-fA-F-]{32,36})/")
 _SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
+def _count_token_error(token) -> None:
+    if token is None:
+        return
+    from django.db.models import F
+
+    from .models import ApiToken
+
+    ApiToken.objects.filter(pk=token.pk).update(error_count=F("error_count") + 1)
+
+
 class ApiTokenScopeMiddleware:
     """Reject requests outside the token's workspace or missing a scope."""
 
@@ -37,12 +47,14 @@ class ApiTokenScopeMiddleware:
                     if required == "read"
                     else "This API token cannot change data."
                 )
+                _count_token_error(token)
                 return JsonResponse(
                     {"detail": detail, "code": "token_scope_required"},
                     status=403,
                 )
             match = _WORKSPACE_PATH.match(request.path)
             if match and match.group(1).lower() != str(token.workspace_id).lower():
+                _count_token_error(token)
                 return JsonResponse(
                     {"detail": "Workspace not found."},
                     status=404,
@@ -50,7 +62,10 @@ class ApiTokenScopeMiddleware:
             # Per-token rate limiting (requests per minute).
             from django.conf import settings
 
-            limit = int(getattr(settings, "API_TOKEN_RATE_LIMIT_PER_MINUTE", 60) or 0)
+            if token.rate_limit_per_minute is not None:
+                limit = int(token.rate_limit_per_minute)
+            else:
+                limit = int(getattr(settings, "API_TOKEN_RATE_LIMIT_PER_MINUTE", 60) or 0)
             if limit > 0:
                 minute_bucket = int(time.time() // 60)
                 cache_key = f"ratelimit:api_token:{token.id}:{minute_bucket}"
@@ -63,10 +78,14 @@ class ApiTokenScopeMiddleware:
                         cache.set(cache_key, 1, timeout=120)
                         current = 1
                     if current > limit:
+                        _count_token_error(token)
                         return JsonResponse(
                             {"detail": "Rate limit exceeded.", "code": "rate_limited"},
                             status=429,
                         )
                 except Exception:  # noqa: BLE001
                     pass
-        return self.get_response(request)
+        response = self.get_response(request)
+        if response.status_code >= 400:
+            _count_token_error(getattr(request, "_resolved_api_token", None))
+        return response

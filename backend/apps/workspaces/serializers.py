@@ -275,6 +275,9 @@ class ApiTokenSerializer(serializers.ModelSerializer):
             "expires_at",
             "revoked_at",
             "last_used_at",
+            "request_count",
+            "error_count",
+            "rate_limit_per_minute",
             "expiry_reminder_sent_at",
             "created_by_email",
             "created_at",
@@ -290,6 +293,9 @@ class ApiTokenCreateSerializer(serializers.Serializer):
         allow_empty=False,
     )
     expires_at = serializers.DateTimeField(required=False, allow_null=True)
+    rate_limit_per_minute = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=100000
+    )
 
     def validate_expires_at(self, value):
         from django.utils import timezone
@@ -300,7 +306,17 @@ class ApiTokenCreateSerializer(serializers.Serializer):
 
 
 class ApiTokenUpdateSerializer(serializers.Serializer):
-    expires_at = serializers.DateTimeField(required=True, allow_null=True)
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+    rate_limit_per_minute = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=100000
+    )
+
+    def validate(self, attrs):
+        if "expires_at" not in attrs and "rate_limit_per_minute" not in attrs:
+            raise serializers.ValidationError(
+                "Provide expires_at or rate_limit_per_minute."
+            )
+        return attrs
 
     def validate_expires_at(self, value):
         from django.utils import timezone

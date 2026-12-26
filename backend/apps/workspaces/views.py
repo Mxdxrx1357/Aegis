@@ -807,6 +807,7 @@ class ApiTokenListCreateView(APIView):
                 name=serializer.validated_data["name"],
                 scopes=serializer.validated_data.get("scopes"),
                 expires_at=serializer.validated_data.get("expires_at"),
+                rate_limit_per_minute=serializer.validated_data.get("rate_limit_per_minute"),
                 actor=request.user,
             )
         except DjangoValidationError as exc:
@@ -845,11 +846,21 @@ class ApiTokenUpdateView(APIView):
         serializer = ApiTokenUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            token = update_api_token_expiry(
-                token=token,
-                expires_at=serializer.validated_data["expires_at"],
-                actor=request.user,
-            )
+            if "expires_at" in serializer.validated_data:
+                token = update_api_token_expiry(
+                    token=token,
+                    expires_at=serializer.validated_data["expires_at"],
+                    actor=request.user,
+                )
+            if "rate_limit_per_minute" in serializer.validated_data:
+                if token.revoked_at is not None:
+                    raise DjangoValidationError(
+                        {"detail": "A revoked token cannot be changed."}
+                    )
+                token.rate_limit_per_minute = serializer.validated_data[
+                    "rate_limit_per_minute"
+                ]
+                token.save(update_fields=["rate_limit_per_minute", "updated_at"])
         except DjangoValidationError as exc:
             raise DRFValidationError(
                 getattr(exc, "message_dict", {"detail": exc.messages})

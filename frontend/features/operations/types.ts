@@ -116,6 +116,9 @@ export type ApiToken = {
   token?: string;
   created_by_email?: string | null;
   last_used_at: string | null;
+  request_count?: number;
+  error_count?: number;
+  rate_limit_per_minute?: number | null;
   expires_at: string | null;
   expiry_reminder_sent_at?: string | null;
   revoked_at: string | null;
