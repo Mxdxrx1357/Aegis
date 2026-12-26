@@ -11,6 +11,7 @@ from .views import (
     WorkspaceMemberDetailView,
     WorkspaceMemberListView,
     WorkspaceNotificationSettingsView,
+    WorkspaceRolesView,
     WorkspaceSSOSettingsView,
     WorkspaceSecretRotationView,
     WorkspaceUsageView,
@@ -39,6 +40,11 @@ urlpatterns = [
         "<uuid:workspace_id>/billing/",
         WorkspaceBillingView.as_view(),
         name="workspace-billing",
+    ),
+    path(
+        "<uuid:workspace_id>/roles/",
+        WorkspaceRolesView.as_view(),
+        name="workspace-roles",
     ),
     path(
         "<uuid:workspace_id>/sso/",

@@ -17,7 +17,17 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .access import get_membership_or_404, require_write_role
+from .access import (
+    MANAGE_BILLING,
+    MANAGE_SECRETS,
+    MANAGE_SSO,
+    MANAGE_TOKENS,
+    ROLE_CAPABILITIES,
+    get_membership_or_404,
+    require_capability,
+    require_write_role,
+    role_capabilities,
+)
 from .billing import (
     create_checkout_session,
     create_portal_session,
@@ -684,7 +694,7 @@ class ApiTokenListCreateView(APIView):
 
     def post(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        require_write_role(membership)
+        require_capability(membership, MANAGE_TOKENS)
         serializer = ApiTokenCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -709,7 +719,7 @@ class ApiTokenRevokeView(APIView):
 
     def post(self, request, workspace_id, token_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        require_write_role(membership)
+        require_capability(membership, MANAGE_TOKENS)
         token = ApiToken.objects.filter(workspace_id=workspace_id, pk=token_id).first()
         if token is None:
             raise NotFound("API token not found.")
@@ -724,7 +734,7 @@ class ApiTokenUpdateView(APIView):
 
     def patch(self, request, workspace_id, token_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        require_write_role(membership)
+        require_capability(membership, MANAGE_TOKENS)
         token = ApiToken.objects.filter(workspace_id=workspace_id, pk=token_id).first()
         if token is None:
             raise NotFound("API token not found.")
@@ -763,7 +773,7 @@ class WorkspaceSSOSettingsView(APIView):
 
     def patch(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        require_write_role(membership)
+        require_capability(membership, MANAGE_SSO)
         settings_row, _ = WorkspaceSSOSettings.objects.get_or_create(workspace=membership.workspace)
         if "provider" in request.data:
             provider = str(request.data.get("provider") or "none").strip().lower()
@@ -863,7 +873,7 @@ class WorkspaceSecretRotationView(APIView):
 
     def post(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        require_write_role(membership)
+        require_capability(membership, MANAGE_SECRETS)
         result = rotate_workspace_secrets(
             workspace=membership.workspace, actor=request.user
         )
@@ -899,7 +909,7 @@ class WorkspaceBillingView(APIView):
 
     def post(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        require_write_role(membership)
+        require_capability(membership, MANAGE_BILLING)
         action = str(request.data.get("action") or "checkout").strip().lower()
         frontend_url = str(getattr(settings, "FRONTEND_URL", "") or "").rstrip("/")
         try:
@@ -938,3 +948,22 @@ def stripe_webhook(request):
         return HttpResponse(status=400)
     handle_webhook_event(event)
     return HttpResponse(status=200)
+
+
+class WorkspaceRolesView(APIView):
+    """Return the caller's role and the capabilities of each workspace role."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        return Response(
+            {
+                "role": membership.role,
+                "capabilities": role_capabilities(membership.role),
+                "roles": {
+                    role: sorted(capabilities)
+                    for role, capabilities in ROLE_CAPABILITIES.items()
+                },
+            }
+        )
