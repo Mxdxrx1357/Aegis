@@ -19,6 +19,18 @@ let quitting = false;
 let startupComplete = false;
 let updateCheckRunning = false;
 
+function isSafeMode() {
+  return process.env.AEGIS_SAFE_MODE === "1";
+}
+
+function restartWithSafeMode(enabled) {
+  const env = { ...process.env };
+  if (enabled) env.AEGIS_SAFE_MODE = "1";
+  else delete env.AEGIS_SAFE_MODE;
+  app.relaunch({ args: process.argv.slice(1), env });
+  app.exit(0);
+}
+
 function updateStatePath() {
   return path.join(app.getPath("userData"), "update-state.json");
 }
@@ -327,7 +339,11 @@ function startBackend(port) {
   backendLog = openLogStream();
   backend = spawn(command, args, {
     windowsHide: true,
-    env: { ...process.env, AEGIS_PORT: String(port) },
+    env: {
+      ...process.env,
+      AEGIS_PORT: String(port),
+      AEGIS_SAFE_MODE: process.env.AEGIS_SAFE_MODE || "",
+    },
   });
   backend.stdout.on("data", (chunk) => {
     process.stdout.write(chunk);
@@ -394,7 +410,7 @@ function createWindow() {
     height: state.height,
     minWidth: 1024,
     minHeight: 640,
-    title: "Aegis",
+    title: isSafeMode() ? "Aegis (Safe Mode)" : "Aegis",
     backgroundColor: "#0b1020",
     show: false,
     webPreferences: {
@@ -632,6 +648,11 @@ function setupMenu() {
           },
         },
         { type: "separator" },
+        {
+          label: isSafeMode() ? "Restart Normally" : "Restart in Safe Mode",
+          click: () => restartWithSafeMode(!isSafeMode()),
+        },
+        { type: "separator" },
         { role: "quit" },
       ],
     },
@@ -746,7 +767,9 @@ async function main() {
     return;
   }
   startupComplete = true;
-  setTimeout(() => checkForUpdates(true), 10000);
+  if (!isSafeMode()) {
+    setTimeout(() => checkForUpdates(true), 10000);
+  }
   attachNavigationRules(mainWindow, new URL(baseUrl).origin);
   mainWindow.loadURL(baseUrl).catch((error) => {
     dialog.showErrorBox("Aegis could not open", error.message);

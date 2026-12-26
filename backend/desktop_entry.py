@@ -94,12 +94,16 @@ def main():
     from desktop_scheduler import DesktopScheduler
 
     port = int(os.environ.get("AEGIS_PORT", "8000"))
-    scheduler = DesktopScheduler()
-    scheduler.start()
+    safe_mode = os.environ.get("AEGIS_SAFE_MODE", "").lower() in ("1", "true", "yes")
+    scheduler = None
+    if not safe_mode:
+        scheduler = DesktopScheduler()
+        scheduler.start()
     try:
         serve(application, host="127.0.0.1", port=port)
     finally:
-        scheduler.stop()
+        if scheduler is not None:
+            scheduler.stop()
 
 
 if __name__ == "__main__":
