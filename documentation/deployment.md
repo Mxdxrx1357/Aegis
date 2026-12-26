@@ -213,6 +213,16 @@ stored candles.
 
 ## 8. Logging and monitoring
 
+The `GET /metrics/` endpoint serves Prometheus text metrics. Request counters
+and request-time sums use Redis at `EVENTS_REDIS_URL` when that value is a
+`redis://` URL. All workers share the same counters, so a scrape does not depend
+on which worker answers and a worker restart does not reset them. When
+`EVENTS_REDIS_URL` is empty, is not a Redis URL, or Redis is down, the counters
+stay in process memory: each worker keeps its own values and a restart resets
+them. The `aegis_metrics_shared_counters` gauge shows `1` for shared Redis
+counters and `0` for process memory. Use Redis in production if you want stable
+counters across workers.
+
 All services log plain text to standard output. Use `docker compose -f
 docker-compose.prod.yml logs -f --tail=100` or your host log collector. Do not
 log request bodies, passwords or secret settings.
