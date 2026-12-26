@@ -135,7 +135,7 @@ EXPECTED_DESKTOP_MIGRATIONS = {
     "brokers": "0008_alter_brokerconnection_provider.py",
     "mailer": "0001_initial.py",
     "markets": "0004_remove_marketqualityincident_market_quality_unique_open_incident_and_more.py",
-    "paper_trading": "0009_paperstrategylink_max_order_value_and_more.py",
+    "paper_trading": "0010_paperorder_client_order_id_and_more.py",
     "reporting": "0001_initial.py",
     "strategies": "0004_strategyversionapproval.py",
     "workspaces": "0023_sharelink.py",
