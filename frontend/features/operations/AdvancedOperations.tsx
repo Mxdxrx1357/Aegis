@@ -970,13 +970,13 @@ export default function AdvancedOperations({
       <section className="card">
         <h2>Scheduled reports</h2>
         <p>
-          CSV exports:{" "}
-                            <a href={`/api/v1/workspaces/${workspaceId}/reports/export/performance/`}>performance</a>,{" "}
-                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/trades/`}>trades</a>,{" "}
-                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/alerts/`}>alerts</a>{" "}
-                  (CSV) or{" "}
-                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/performance/?export=pdf`}>performance PDF</a>,{" "}
-                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/digest/?export=pdf`}>digest PDF</a>
+          Exports:{" "}
+                            <a href={`/api/v1/workspaces/${workspaceId}/reports/export/performance/`}>performance CSV</a>,{" "}
+                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/trades/`}>trades CSV</a>,{" "}
+                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/alerts/`}>alerts CSV</a>,{" "}
+                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/performance/?export=json`}>performance JSON</a>,{" "}
+                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/digest/?export=json`}>digest JSON</a>{" "}
+          <button type="button" onClick={() => window.print()}>Print this page</button>
         </p>
         <form onSubmit={handleCreateReport}>
           <div className="field">
