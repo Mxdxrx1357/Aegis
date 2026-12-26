@@ -102,6 +102,22 @@ function EquityChart({ points }: { points: EquityPoint[] }) {
   );
 }
 
+async function waitForBacktest(
+  workspaceId: string,
+  runId: string,
+): Promise<BacktestRun> {
+  const deadline = Date.now() + 120000;
+  let run = await getBacktest(workspaceId, runId);
+  while (
+    (run.status === "pending" || run.status === "running") &&
+    Date.now() < deadline
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    run = await getBacktest(workspaceId, runId);
+  }
+  return run;
+}
+
 export default function BacktestsPage() {
   const session = useSession();
   const { user, checking } = session;
@@ -321,12 +337,20 @@ export default function BacktestsPage() {
         slippage_bps: slippageBps,
         parameters,
       });
-      setRuns((current) => [run, ...current]);
-      setSelectedRun(run);
-      notifyDesktop(
-        "Backtest complete",
-        `Backtest finished with ${run.metrics?.number_of_trades ?? 0} trades.`,
-      );
+      const finalRun = await waitForBacktest(workspaceId, run.id);
+      setRuns((current) => [finalRun, ...current]);
+      setSelectedRun(finalRun);
+      if (finalRun.status === "completed") {
+        notifyDesktop(
+          "Backtest complete",
+          `Backtest finished with ${finalRun.metrics?.number_of_trades ?? 0} trades.`,
+        );
+      } else {
+        notifyDesktop(
+          "Backtest failed",
+          finalRun.error_message || "The backtest failed.",
+        );
+      }
     } catch (error) {
       setSubmitError(errorMessage(error));
     } finally {
