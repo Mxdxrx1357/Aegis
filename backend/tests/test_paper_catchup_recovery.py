@@ -52,11 +52,20 @@ class PaperCatchupRecoveryTests(TestCase):
             volume=Decimal("1"),
         )
 
-    def test_repeated_catchup_does_not_duplicate_orders(self):
+    def test_full_lifecycle_and_recovery(self):
         runner = FakeStrategyRunner(signals=[1])
         with patch("apps.paper_trading.services.get_runner", return_value=runner):
             catch_up_strategy_links(runner=runner)
+            self.link.refresh_from_db()
+            self.assertEqual(self.link.last_signal, 1)
+            self.assertIsNotNone(self.link.last_candle_at)
+            order = PaperOrder.objects.get(account=self.account)
+            self.assertEqual(order.status, PaperOrder.Status.FILLED)
             first_count = PaperOrder.objects.filter(account=self.account).count()
+            # Repeat: no duplicate order, state unchanged.
             catch_up_strategy_links(runner=runner)
-            second_count = PaperOrder.objects.filter(account=self.account).count()
-        self.assertEqual(first_count, second_count)
+            self.link.refresh_from_db()
+            self.assertEqual(self.link.last_signal, 1)
+            self.assertEqual(
+                PaperOrder.objects.filter(account=self.account).count(), first_count
+            )
