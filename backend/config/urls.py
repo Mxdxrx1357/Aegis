@@ -6,9 +6,12 @@ from django.urls import include, path, re_path
 
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.workspaces.public_views import public_share_link
 from apps.workspaces.views import (
     CommentDeleteView,
     CommentListCreateView,
+    ShareLinkListCreateView,
+    ShareLinkRevokeView,
     stripe_webhook,
     ApiTokenListCreateView,
     ApiTokenRevokeView,
@@ -42,6 +45,11 @@ urlpatterns = [
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
     path("admin/", admin.site.urls),
     path("api/v1/auth/", include("apps.accounts.urls")),
+    path(
+        "api/v1/public/reports/<str:token>/",
+        public_share_link,
+        name="public-share-link",
+    ),
     path("api/v1/billing/webhook/", stripe_webhook, name="stripe-webhook"),
     path("api/v1/workspaces/", include("apps.workspaces.urls")),
     path(
@@ -98,6 +106,16 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/comments/<uuid:comment_id>/",
         CommentDeleteView.as_view(),
         name="workspace-comment-delete",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/share-links/",
+        ShareLinkListCreateView.as_view(),
+        name="workspace-share-links",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/share-links/<uuid:link_id>/",
+        ShareLinkRevokeView.as_view(),
+        name="workspace-share-link-revoke",
     ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/system-health/",

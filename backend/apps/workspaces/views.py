@@ -1168,3 +1168,78 @@ class CommentDeleteView(APIView):
             raise PermissionDenied("Only the author or a workspace manager can delete this comment.")
         comment.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ShareLinkListCreateView(APIView):
+    """List active share links and create a new read-only link."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        from .models import ShareLink
+        from .serializers import ShareLinkSerializer
+
+        links = ShareLink.objects.filter(
+            workspace=membership.workspace, revoked_at__isnull=True
+        )
+        return Response(ShareLinkSerializer(links[:100], many=True).data)
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        import hashlib
+        import secrets
+
+        from django.utils import timezone
+
+        from .models import ShareLink
+        from .serializers import ShareLinkCreateSerializer, ShareLinkSerializer
+
+        serializer = ShareLinkCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if data.get("backtest_run_id"):
+            from apps.backtesting.models import BacktestRun
+
+            if not BacktestRun.objects.filter(
+                workspace=membership.workspace, pk=data["backtest_run_id"]
+            ).exists():
+                raise NotFound("Backtest run not found.")
+        expires_at = timezone.now() + timezone.timedelta(days=data["expires_in_days"])
+        raw = secrets.token_urlsafe(24)
+        link = ShareLink.objects.create(
+            workspace=membership.workspace,
+            created_by=request.user,
+            token_hash=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            backtest_run_id=data.get("backtest_run_id"),
+            section=data.get("section", ""),
+            expires_at=expires_at,
+        )
+        payload = ShareLinkSerializer(link).data
+        payload["token"] = raw
+        payload["path"] = f"/api/v1/public/reports/{raw}/"
+        return Response(payload, status=status.HTTP_201_CREATED)
+
+
+class ShareLinkRevokeView(APIView):
+    """Revoke one share link."""
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, workspace_id, link_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        from django.utils import timezone
+
+        from .models import ShareLink
+
+        link = ShareLink.objects.filter(
+            workspace=membership.workspace, pk=link_id
+        ).first()
+        if link is None:
+            raise NotFound("Share link not found.")
+        if link.revoked_at is None:
+            link.revoked_at = timezone.now()
+            link.save(update_fields=["revoked_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)

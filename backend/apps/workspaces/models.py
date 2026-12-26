@@ -327,6 +327,31 @@ class Alert(models.Model):
         return f"{self.kind}: {self.summary}"
 
 
+class ShareLink(models.Model):
+    """A read-only, time-limited public link to a backtest or report section."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE, related_name="share_links"
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_share_links",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    backtest_run_id = models.UUIDField(null=True, blank=True)
+    section = models.CharField(max_length=20, blank=True, default="")
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+
 class Comment(models.Model):
     """A short workspace note attached to a strategy version or backtest run."""
 

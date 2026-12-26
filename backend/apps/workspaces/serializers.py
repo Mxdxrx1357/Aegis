@@ -7,6 +7,7 @@ from .models import (
     AuditLog,
     Membership,
     ServiceHeartbeat,
+    ShareLink,
     Workspace,
     WorkspaceInvitation,
     Comment,
@@ -347,3 +348,27 @@ class CommentCreateSerializer(serializers.Serializer):
     target_type = serializers.ChoiceField(choices=Comment.TargetType.choices)
     target_id = serializers.UUIDField()
     body = serializers.CharField(max_length=2000)
+
+
+class ShareLinkSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ShareLink
+        fields = ["id", "backtest_run_id", "section", "expires_at", "revoked_at", "created_at"]
+        read_only_fields = fields
+
+
+class ShareLinkCreateSerializer(serializers.Serializer):
+    backtest_run_id = serializers.UUIDField(required=False, allow_null=True)
+    section = serializers.ChoiceField(
+        choices=["performance", "trades", "alerts", "digest"],
+        required=False,
+        allow_blank=True,
+    )
+    expires_in_days = serializers.IntegerField(required=False, min_value=1, max_value=90, default=7)
+
+    def validate(self, attrs):
+        if not attrs.get("backtest_run_id") and not attrs.get("section"):
+            raise serializers.ValidationError("Provide backtest_run_id or section.")
+        if attrs.get("backtest_run_id") and attrs.get("section"):
+            raise serializers.ValidationError("Provide only one of backtest_run_id or section.")
+        return attrs
