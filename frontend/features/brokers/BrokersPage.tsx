@@ -16,8 +16,6 @@ import type {
 } from "@/features/strategies/types";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
-import { listAuditEvents } from "../operations/api";
-import type { AuditEvent } from "../operations/types";
 
 import {
   brokerIncidentAction,
@@ -73,7 +71,6 @@ export default function BrokersPage() {
     BrokerReconciliationReport[]
   >([]);
   const [incidents, setIncidents] = useState<BrokerIncident[]>([]);
-  const [liveAudit, setLiveAudit] = useState<AuditEvent[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [strategyId, setStrategyId] = useState("");
   const [versions, setVersions] = useState<StrategyVersion[]>([]);
@@ -193,27 +190,6 @@ export default function BrokersPage() {
     };
   }, [user, workspaceId]);
 
-  useEffect(() => {
-    setLiveAudit([]);
-    if (!user || !workspaceId) return;
-    let active = true;
-    listAuditEvents(workspaceId, {}, 200)
-      .then((events) => {
-        if (!active) return;
-        const liveActions = events.filter(
-          (event) =>
-            event.action.startsWith("broker.") ||
-            event.action.startsWith("strategy.version_live"),
-        );
-        setLiveAudit(liveActions);
-      })
-      .catch((error) => {
-        if (active) setLoadError(errorMessage(error));
-      });
-    return () => {
-      active = false;
-    };
-  }, [user, workspaceId]);
 
   useEffect(() => {
     setStrategies([]);
@@ -1517,43 +1493,6 @@ export default function BrokersPage() {
           ) : null}
         </>
       )}
-      {user && workspaceId ? (
-        <section className="card">
-          <h2>Live trading audit trail</h2>
-          {liveAudit.length === 0 ? (
-            <p className="muted">No live trading events yet.</p>
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Action</th>
-                    <th>Actor</th>
-                    <th>Target</th>
-                    <th>Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {liveAudit.map((event) => (
-                    <tr key={event.id}>
-                      <td>{new Date(event.created_at).toLocaleString()}</td>
-                      <td>{event.action}</td>
-                      <td>{event.actor_email ?? "System"}</td>
-                      <td>
-                        {event.target_type
-                          ? `${event.target_type} ${event.target_id}`
-                          : "—"}
-                      </td>
-                      <td>{JSON.stringify(event.metadata)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      ) : null}
     </Page>
   );
 }

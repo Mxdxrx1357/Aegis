@@ -28,7 +28,6 @@ from apps.workspaces.views import (
     WorkspaceAuditListView,
     WorkspaceNotificationSettingsView,
     WorkspaceNotificationTestView,
-    WorkspaceResearchView,
     WorkspaceSystemHealthView,
 )
 
@@ -67,11 +66,6 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/alerts/inbox/",
         WorkspaceAlertInboxView.as_view(),
         name="workspace-alert-inbox",
-    ),
-    path(
-        "api/v1/workspaces/<uuid:workspace_id>/research/",
-        WorkspaceResearchView.as_view(),
-        name="workspace-research",
     ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/alerts/read-all/",

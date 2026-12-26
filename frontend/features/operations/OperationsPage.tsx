@@ -63,7 +63,7 @@ function usageWarnings(usage: WorkspaceUsage): UsageWarning[] {
         level: "critical",
         text: `${label} usage has reached its limit (${used} of ${limit}).`,
       });
-    } else if (ratio >= 0.8) {
+    } else if (ratio >= USAGE_WARNING_THRESHOLD) {
       items.push({
         level: "warning",
         text: `${label} usage is near its limit (${used} of ${limit}, ${Math.round(
@@ -77,6 +77,8 @@ function usageWarnings(usage: WorkspaceUsage): UsageWarning[] {
   check("API requests", usage.api_requests_used, usage.api_requests_limit);
   return items;
 }
+
+const USAGE_WARNING_THRESHOLD = 0.8;
 
 const SEVERITIES: Severity[] = ["info", "warning", "critical"];
 
