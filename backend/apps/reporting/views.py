@@ -125,7 +125,7 @@ class ReportExportView(APIView):
 
     def get(self, request, workspace_id, section):
         membership = get_membership_or_404(request.user, workspace_id)
-        if section not in ("performance", "trades", "alerts"):
+        if section not in ("performance", "trades", "alerts", "digest"):
             raise NotFound("Report section not found.")
         try:
             text = build_report_csv(membership.workspace, section)

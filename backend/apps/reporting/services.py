@@ -18,7 +18,7 @@ from apps.workspaces.services import record_audit_event
 
 from .models import ScheduledReport
 
-REPORT_SECTIONS = ("performance", "trades", "alerts")
+REPORT_SECTIONS = ("performance", "trades", "alerts", "digest")
 
 
 def _csv_text(rows: list[list[object]]) -> str:
@@ -129,6 +129,24 @@ def alerts_csv(workspace: Workspace) -> str:
     return _csv_text(rows)
 
 
+def digest_csv(workspace: Workspace) -> str:
+    """Short summary of workspace health for scheduled emails."""
+    from apps.workspaces.models import Alert
+
+    open_alerts = Alert.objects.filter(workspace=workspace, is_resolved=False)
+    rows: list[list[object]] = [["metric", "value"]]
+    rows.append(["open_alerts", open_alerts.count()])
+    rows.append(
+        ["open_drift_alerts", open_alerts.filter(kind="backtest_drift").count()]
+    )
+    rows.append(
+        ["active_paper_links", PaperStrategyLink.objects.filter(
+            account__workspace=workspace, account__archived_at__isnull=True
+        ).count()]
+    )
+    return _csv_text(rows)
+
+
 def build_report_csv(workspace: Workspace, section: str) -> str:
     if section == "performance":
         return performance_csv(workspace)
@@ -136,7 +154,11 @@ def build_report_csv(workspace: Workspace, section: str) -> str:
         return trades_csv(workspace)
     if section == "alerts":
         return alerts_csv(workspace)
-    raise ValidationError({"section": "Report section must be performance, trades or alerts."})
+    if section == "digest":
+        return digest_csv(workspace)
+    raise ValidationError(
+        {"section": "Report section must be performance, trades, alerts or digest."}
+    )
 
 
 def next_run_at(*, frequency: str, hour_utc: int, weekday: int, after=None) -> datetime:
