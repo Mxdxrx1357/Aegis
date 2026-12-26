@@ -10,6 +10,8 @@ import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
 
 import {
+  checkStrategyCode,
+  type StrategyCheckResult,
   createStrategy,
   approveVersionLiveApproval,
   createVersion,
@@ -77,6 +79,9 @@ export default function StrategiesPage() {
   const [code, setCode] = useState(SAMPLE_CODE);
   const [parametersText, setParametersText] = useState("{}");
   const [createError, setCreateError] = useState<string | null>(null);
+  const [checkResult, setCheckResult] = useState<StrategyCheckResult | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [checkBusy, setCheckBusy] = useState(false);
   const [workspaceName, setWorkspaceName] = useState("");
   const [strategyName, setStrategyName] = useState("");
   const [strategyDescription, setStrategyDescription] = useState("");
@@ -235,6 +240,20 @@ export default function StrategiesPage() {
       setLoadError(errorMessage(error));
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function handleCheckCode() {
+    if (!workspaceId) return;
+    setCheckBusy(true);
+    setCheckError(null);
+    setCheckResult(null);
+    try {
+      setCheckResult(await checkStrategyCode(workspaceId, code));
+    } catch (error) {
+      setCheckError(errorMessage(error));
+    } finally {
+      setCheckBusy(false);
     }
   }
 
@@ -590,7 +609,35 @@ ${result.parameters_diff}`);
                         {busy === "create"
                           ? "Creating…"
                           : "Create version"}
+                      </button>{" "}
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={checkBusy || !workspaceId}
+                        onClick={handleCheckCode}
+                      >
+                        {checkBusy ? "Checking…" : "Check code"}
                       </button>
+                      {checkError ? (
+                        <p className="error" role="alert">{checkError}</p>
+                      ) : null}
+                      {checkResult ? (
+                        <div role="status">
+                          {checkResult.valid ? (
+                            <p className="muted">Code check passed.</p>
+                          ) : null}
+                          {checkResult.errors.map((item, index) => (
+                            <p className="error" key={`err-${index}`}>
+                              Line {item.line}: {item.message}
+                            </p>
+                          ))}
+                          {checkResult.warnings.map((item, index) => (
+                            <p className="muted" key={`warn-${index}`}>
+                              Line {item.line}: {item.message}
+                            </p>
+                          ))}
+                        </div>
+                      ) : null}
                     </form>
                   </section>
 

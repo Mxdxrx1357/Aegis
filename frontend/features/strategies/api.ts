@@ -192,6 +192,22 @@ export function createStrategy(
   });
 }
 
+export type StrategyCheckResult = {
+  valid: boolean;
+  errors: { line: number; message: string }[];
+  warnings: { line: number; message: string }[];
+};
+
+export function checkStrategyCode(
+  workspaceId: string,
+  code: string,
+): Promise<StrategyCheckResult> {
+  return apiFetch<StrategyCheckResult>(`/workspaces/${workspaceId}/strategies/check-code/`, {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
 export function listVersions(
   workspaceId: string,
   strategyId: string,

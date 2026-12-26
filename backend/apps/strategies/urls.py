@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    StrategyCodeCheckView,
     StrategyDetailView,
     StrategyFromTemplateView,
     StrategyShareView,
@@ -25,6 +26,7 @@ urlpatterns = [
         StrategyFromTemplateView.as_view(),
         name="from-template",
     ),
+    path("check-code/", StrategyCodeCheckView.as_view(), name="check-code"),
     path(
         "<uuid:strategy_id>/share/",
         StrategyShareView.as_view(),

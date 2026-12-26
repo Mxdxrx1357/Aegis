@@ -120,6 +120,21 @@ class StrategyListCreateView(APIView):
         return Response(StrategySerializer(strategy).data, status=status.HTTP_201_CREATED)
 
 
+class StrategyCodeCheckView(APIView):
+    """Check strategy code syntax and blocked imports without saving or running."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        code = request.data.get("code", "")
+        if not isinstance(code, str):
+            raise DRFValidationError({"code": "Code must be a string."})
+        from .validation import check_strategy_code
+
+        return Response(check_strategy_code(code))
+
+
 class StrategyDetailView(APIView):
     """Return one strategy from the workspace."""
 
