@@ -5,9 +5,12 @@ admins and members can create accounts, place orders and cancel orders.
 Prices come from the latest stored candle close on the server.
 """
 
+import csv
+
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -257,6 +260,61 @@ class PaperAccountTaxLotsView(APIView):
         get_membership_or_404(request.user, workspace_id)
         account = _get_account_or_404(workspace_id, account_id)
         return Response(account_tax_lots(account))
+
+
+class PaperAccountTaxLotsExportView(APIView):
+    """Download FIFO tax lots and realized gains as CSV."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, account_id):
+        get_membership_or_404(request.user, workspace_id)
+        account = _get_account_or_404(workspace_id, account_id)
+        payload = account_tax_lots(account)
+        response = HttpResponse(content_type="text/csv")
+        response["Content-Disposition"] = (
+            f'attachment; filename="tax-lots-{account.id}.csv"'
+        )
+        writer = csv.writer(response)
+        writer.writerow(
+            [
+                "type",
+                "symbol",
+                "quantity",
+                "cost_price",
+                "proceeds_price",
+                "realized_pnl",
+                "opened_at",
+                "closed_at",
+            ]
+        )
+        for lot in payload.get("open_lots", []):
+            writer.writerow(
+                [
+                    "open",
+                    lot.get("symbol", ""),
+                    lot.get("quantity", ""),
+                    lot.get("cost_price", ""),
+                    "",
+                    "",
+                    lot.get("opened_at", ""),
+                    "",
+                ]
+            )
+        for lot in payload.get("closed_lots", []):
+            writer.writerow(
+                [
+                    "closed",
+                    lot.get("symbol", ""),
+                    lot.get("quantity", ""),
+                    lot.get("cost_price", ""),
+                    lot.get("proceeds_price", ""),
+                    lot.get("realized_pnl", ""),
+                    lot.get("opened_at", ""),
+                    lot.get("closed_at", ""),
+                ]
+            )
+        return response
 
 
 class PaperAccountResetView(APIView):

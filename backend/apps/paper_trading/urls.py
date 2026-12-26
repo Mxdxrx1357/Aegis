@@ -6,6 +6,7 @@ from .views import (
     PaperAccountCloneView,
     PaperAccountControlView,
     PaperAccountDetailView,
+    PaperAccountTaxLotsExportView,
     PaperAccountTaxLotsView,
     PaperAccountRiskView,
     PaperAccountListCreateView,
@@ -77,6 +78,11 @@ urlpatterns = [
         "accounts/<uuid:account_id>/tax-lots/",
         PaperAccountTaxLotsView.as_view(),
         name="account-tax-lots",
+    ),
+    path(
+        "accounts/<uuid:account_id>/tax-lots/export/",
+        PaperAccountTaxLotsExportView.as_view(),
+        name="account-tax-lots-export",
     ),
     path(
         "accounts/<uuid:account_id>/risk/",
