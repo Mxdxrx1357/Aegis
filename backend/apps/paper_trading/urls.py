@@ -26,6 +26,7 @@ from .views import (
     PaperStrategyLinkDetailView,
     PaperStrategyLinkListCreateView,
     PaperStrategyLinkPerformanceView,
+    PaperPerformanceAttributionView,
 )
 
 app_name = "paper_trading"
@@ -131,5 +132,10 @@ urlpatterns = [
         "accounts/<uuid:account_id>/strategies/<uuid:link_id>/performance/",
         PaperStrategyLinkPerformanceView.as_view(),
         name="strategy-link-performance",
+    ),
+    path(
+        "attribution/",
+        PaperPerformanceAttributionView.as_view(),
+        name="performance-attribution",
     ),
 ]

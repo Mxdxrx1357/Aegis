@@ -328,6 +328,65 @@ def _comparison(paper: dict, backtest: dict | None) -> dict:
     }
 
 
+def performance_attribution(workspace) -> dict:
+    """Aggregate paper performance by strategy and instrument for a workspace."""
+    from apps.workspaces.models import Workspace
+
+    links = (
+        PaperStrategyLink.objects.filter(
+            account__workspace=workspace, account__archived_at__isnull=True
+        )
+        .select_related("account", "strategy_version__strategy", "instrument")
+        .order_by("account__name", "id")
+    )
+    groups: dict[tuple[str, str], dict] = {}
+    for link in links:
+        perf = _paper_performance(link)
+        key = (perf["strategy_name"], perf["instrument_symbol"])
+        group = groups.setdefault(
+            key,
+            {
+                "strategy": key[0],
+                "instrument": key[1],
+                "links": 0,
+                "trade_count": 0,
+                "final_pnl": Decimal("0"),
+                "fees": Decimal("0"),
+                "slippage_cost": Decimal("0"),
+            },
+        )
+        group["links"] += 1
+        group["trade_count"] += perf["trade_count"]
+        group["final_pnl"] += Decimal(perf["final_pnl"])
+        group["fees"] += Decimal(perf["fees"])
+        group["slippage_cost"] += Decimal(perf["slippage_cost"])
+
+    total_pnl = sum((g["final_pnl"] for g in groups.values()), Decimal("0"))
+    rows = []
+    for group in groups.values():
+        contribution = (
+            float(group["final_pnl"] / total_pnl) if total_pnl != 0 else 0.0
+        )
+        rows.append(
+            {
+                "strategy": group["strategy"],
+                "instrument": group["instrument"],
+                "links": group["links"],
+                "trade_count": group["trade_count"],
+                "final_pnl": _money_text(group["final_pnl"]),
+                "fees": _money_text(group["fees"]),
+                "slippage_cost": _money_text(group["slippage_cost"]),
+                "contribution_pct": contribution,
+            }
+        )
+    rows.sort(key=lambda row: row["final_pnl"], reverse=True)
+    return {
+        "groups": rows,
+        "total_final_pnl": _money_text(total_pnl),
+        "total_links": links.count() if hasattr(links, "count") else len(links),
+    }
+
+
 def link_performance(link: PaperStrategyLink, *, backtest: BacktestRun | None = None) -> dict:
     """Return paper performance and a side-by-side matching-backtest comparison."""
     paper = _paper_performance(link)

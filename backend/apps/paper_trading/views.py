@@ -23,7 +23,7 @@ from apps.workspaces.access import get_membership_or_404, require_write_role
 from apps.workspaces.services import update_portfolio_limits
 
 from .models import PaperAccount, PaperOrder, PaperStrategyLink, PaperTradingControl
-from .performance import link_performance
+from .performance import link_performance, performance_attribution
 from .serializers import (
     PaperAccountArchiveSerializer,
     PaperAccountCashAdjustmentSerializer,
@@ -784,6 +784,19 @@ class PaperStrategyLinkPerformanceView(APIView):
         if link is None:
             raise NotFound("Paper strategy link not found.")
         return Response(link_performance(link))
+
+
+class PaperPerformanceAttributionView(APIView):
+    """Aggregate paper performance by strategy and instrument for a workspace."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        from apps.workspaces.models import Workspace
+
+        workspace = Workspace.objects.get(pk=workspace_id)
+        return Response(performance_attribution(workspace))
 
 
 class PaperPortfolioView(APIView):
