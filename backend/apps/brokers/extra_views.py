@@ -239,7 +239,10 @@ class BrokerReconciliationView(APIView):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)
         connection = _get_connection_or_404(workspace_id, connection_id)
-        report = reconcile_broker_connection(connection, actor=request.user)
+        auto_fix = bool(request.data.get("auto_fix", False)) if hasattr(request, "data") else False
+        report = reconcile_broker_connection(
+            connection, actor=request.user, auto_fix=auto_fix
+        )
         return Response(
             BrokerReconciliationReportSerializer(report).data,
             status=status.HTTP_201_CREATED,

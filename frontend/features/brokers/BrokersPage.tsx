@@ -504,13 +504,13 @@ export default function BrokersPage() {
     }
   }
 
-  async function handleReconcile() {
+  async function handleReconcile(autoFix: boolean = false) {
     if (!connectionId) return;
     setBusy("reconcile");
     setActionError(null);
     setMessage(null);
     try {
-      const report = await runBrokerReconciliation(workspaceId, connectionId);
+      const report = await runBrokerReconciliation(workspaceId, connectionId, autoFix);
       setReconciliations((current) => [report, ...current].slice(0, 20));
       const nextIncidents = await listBrokerIncidents(workspaceId, connectionId);
       setIncidents(nextIncidents);
@@ -1195,12 +1195,21 @@ export default function BrokersPage() {
                     </p>
                     <button
                       type="button"
-                      onClick={handleReconcile}
+                      onClick={() => handleReconcile()}
                       disabled={busy === "reconcile"}
                     >
                       {busy === "reconcile"
                         ? "Running…"
                         : "Run reconciliation now"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleReconcile(true)}
+                      disabled={busy === "reconcile"}
+                    >
+                      {busy === "reconcile"
+                        ? "Running…"
+                        : "Run reconciliation and auto-fix"}
                     </button>
                     <h3>Recent reports</h3>
                     {reconciliations.length === 0 ? (

@@ -236,6 +236,27 @@ def place_broker_order(
         ).first()
         if existing is not None:
             existing.idempotent_replay = True
+            # If a previous attempt never recorded a broker id, try to recover
+            # it from the broker before returning the replayed order.
+            if not existing.broker_order_id and existing.status in (
+                BrokerOrder.STATUS_PENDING,
+                BrokerOrder.STATUS_SUBMITTED,
+            ):
+                from .broker_ops import _apply_broker_order_result as _apply
+
+                adapter = get_adapter(connection)
+                lookup = getattr(adapter, "get_order_by_client_order_id", None)
+                if callable(lookup):
+                    try:
+                        recovered = lookup(client_order_id, symbol)
+                    except BrokerError:
+                        recovered = None
+                    if recovered is not None:
+                        _apply(existing, recovered)
+                        existing.broker_order_id = str(
+                            recovered.get("broker_order_id") or existing.broker_order_id
+                        )
+                        existing.save(update_fields=["status", "filled_quantity", "filled_price", "filled_at", "broker_order_id", "updated_at"])
             return existing
     if not connection.is_active:
         raise ValidationError({"connection": "This connection is disabled."})

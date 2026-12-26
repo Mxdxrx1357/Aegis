@@ -90,10 +90,11 @@ export function listBrokerReconciliations(
 export function runBrokerReconciliation(
   workspaceId: string,
   connectionId: string,
+  autoFix: boolean = false,
 ): Promise<BrokerReconciliationReport> {
   return apiFetch<BrokerReconciliationReport>(
     `${base(workspaceId)}/${connectionId}/reconciliation/`,
-    { method: "POST" },
+    { method: "POST", body: JSON.stringify({ auto_fix: autoFix }) },
   );
 }
 
