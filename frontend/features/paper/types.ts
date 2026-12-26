@@ -169,6 +169,34 @@ export type PortfolioSnapshot = {
   exposure: PortfolioExposure;
 };
 
+export type AccountReconciliation = {
+  account_id: string;
+  name: string;
+  stored_cash: string;
+  computed_cash: string;
+  cash_difference: string;
+  initial_cash: string;
+  total_fees: string;
+  fill_count: number;
+  buy_count: number;
+  sell_count: number;
+  pending_orders: number;
+  rejected_orders: number;
+  cancelled_orders: number;
+  positions: {
+    instrument_id: string;
+    symbol: string;
+    exchange: string;
+    quantity: string;
+    average_cost: string;
+    market_price: string | null;
+    market_value: string | null;
+    unrealized_pnl: string | null;
+  }[];
+  issues: string[];
+  ok: boolean;
+};
+
 export type AccountRisk = {
   account_id: string;
   equity: string;

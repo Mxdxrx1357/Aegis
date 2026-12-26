@@ -3087,3 +3087,61 @@ def optimize_rebalance(
         "breaches": simulated_breaches,
         "within_limits": len(simulated_breaches) == 0,
     }
+
+
+def reconcile_paper_account(account: PaperAccount) -> dict:
+    """Compare stored cash and derived positions with fill history."""
+    fills = (
+        PaperFill.objects.filter(order__account=account)
+        .select_related("order", "order__instrument")
+        .order_by("filled_at", "id")
+    )
+    computed_cash = account.initial_cash
+    total_fees = Decimal("0")
+    buy_count = 0
+    sell_count = 0
+    for fill in fills:
+        notional = fill.quantity * fill.price
+        fee = fill.fee or Decimal("0")
+        total_fees += fee
+        if fill.order.side == PaperOrder.Side.BUY:
+            computed_cash -= notional + fee
+            buy_count += 1
+        else:
+            computed_cash += notional - fee
+            sell_count += 1
+    computed_cash = _money(computed_cash)
+    issues = []
+    if computed_cash != account.cash:
+        issues.append("cash_mismatch")
+    orders = PaperOrder.objects.filter(account=account)
+    pending_orders = orders.filter(
+        status__in=[PaperOrder.Status.PENDING, PaperOrder.Status.PARTIALLY_FILLED]
+    ).count()
+    rejected_orders = orders.filter(status=PaperOrder.Status.REJECTED).count()
+    cancelled_orders = orders.filter(status=PaperOrder.Status.CANCELLED).count()
+    if pending_orders:
+        issues.append("pending_orders")
+    if rejected_orders:
+        issues.append("rejected_orders")
+    if cancelled_orders:
+        issues.append("cancelled_orders")
+    positions = _positions_for(account)
+    return {
+        "account_id": str(account.id),
+        "name": account.name,
+        "stored_cash": _money(account.cash),
+        "computed_cash": computed_cash,
+        "cash_difference": _money(account.cash - computed_cash),
+        "initial_cash": _money(account.initial_cash),
+        "total_fees": _money(total_fees),
+        "fill_count": fills.count(),
+        "buy_count": buy_count,
+        "sell_count": sell_count,
+        "pending_orders": pending_orders,
+        "rejected_orders": rejected_orders,
+        "cancelled_orders": cancelled_orders,
+        "positions": positions,
+        "issues": issues,
+        "ok": not issues,
+    }

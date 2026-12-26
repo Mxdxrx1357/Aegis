@@ -56,7 +56,8 @@ from .services import (
     delete_strategy_link,
     paper_incident_timeline,
     place_order,
-    portfolio_risk_summary,
+        portfolio_risk_summary,
+    reconcile_paper_account,
     workspace_portfolio_risk,
     portfolio_snapshot,
     reset_account,
@@ -870,3 +871,14 @@ class PaperPortfolioOptimizeView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(payload)
+
+
+class PaperAccountReconciliationView(APIView):
+    """Compare stored paper cash and derived positions with fill history."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, account_id):
+        get_membership_or_404(request.user, workspace_id)
+        account = _get_account_or_404(workspace_id, account_id)
+        return Response(reconcile_paper_account(account))

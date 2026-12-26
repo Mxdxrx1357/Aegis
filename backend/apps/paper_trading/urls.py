@@ -8,6 +8,7 @@ from .views import (
     PaperAccountDetailView,
     PaperAccountTaxLotsExportView,
     PaperAccountTaxLotsView,
+    PaperAccountReconciliationView,
     PaperAccountRiskView,
     PaperAccountListCreateView,
     PaperAccountResetView,
@@ -100,6 +101,11 @@ urlpatterns = [
         "accounts/<uuid:account_id>/risk/",
         PaperAccountRiskView.as_view(),
         name="account-risk",
+    ),
+    path(
+        "accounts/<uuid:account_id>/reconciliation/",
+        PaperAccountReconciliationView.as_view(),
+        name="account-reconciliation",
     ),
     path(
         "accounts/<uuid:account_id>/orders/",

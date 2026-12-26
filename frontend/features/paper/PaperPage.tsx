@@ -30,6 +30,7 @@ import {
   createStrategyLink,
   deleteStrategyLink,
   getAccount,
+  getAccountReconciliation,
   getAccountRisk,
   getEquityHistory,
   getLinkPerformance,
@@ -49,6 +50,7 @@ import {
   updateStrategyLink,
 } from "./api";
 import type {
+  AccountReconciliation,
   AccountRisk,
   EquityHistoryPoint,
   LinkPerformance,
@@ -220,6 +222,8 @@ export default function PaperPage() {
   const [portfolio, setPortfolio] = useState<PortfolioSnapshot | null>(null);
   const [workspaceRisk, setWorkspaceRisk] = useState<WorkspaceRisk | null>(null);
   const [accountRisk, setAccountRisk] = useState<AccountRisk | null>(null);
+  const [reconciliation, setReconciliation] =
+    useState<AccountReconciliation | null>(null);
   const [portfolioForm, setPortfolioForm] = useState(EMPTY_PORTFOLIO_FORM);
   const [portfolioMessage, setPortfolioMessage] = useState<string | null>(null);
   const [rebalanceTargets, setRebalanceTargets] = useState<RebalanceTarget[]>([]);
@@ -479,11 +483,13 @@ export default function PaperPage() {
       listStrategyLinks(workspaceId, accountId),
       getEquityHistory(workspaceId, accountId),
       getAccountRisk(workspaceId, accountId).catch(() => null),
+      getAccountReconciliation(workspaceId, accountId).catch(() => null),
     ])
-      .then(([detail, orderList, linkList, history, risk]) => {
+      .then(([detail, orderList, linkList, history, risk, rec]) => {
         if (!active) return;
         setAccount(detail);
         setAccountRisk(risk);
+        setReconciliation(rec);
         setOrders(orderList);
         setLinks(linkList);
         setEquityHistory(history);
@@ -1731,6 +1737,42 @@ export default function PaperPage() {
                           </div>
                         );
                       })
+                    )}
+                  </section>
+
+                  <section className="card">
+                    <h2>Cash reconciliation</h2>
+                    {reconciliation ? (
+                      <>
+                        <p className={reconciliation.ok ? "muted" : "error"}>
+                          {reconciliation.ok
+                            ? "Stored cash matches fill history."
+                            : `Issues: ${reconciliation.issues.join(", ")}`}
+                        </p>
+                        <div className="grid">
+                          <div className="metric">
+                            <span className="muted">Stored cash</span>
+                            <strong>{reconciliation.stored_cash}</strong>
+                          </div>
+                          <div className="metric">
+                            <span className="muted">Computed cash</span>
+                            <strong>{reconciliation.computed_cash}</strong>
+                          </div>
+                          <div className="metric">
+                            <span className="muted">Difference</span>
+                            <strong>{reconciliation.cash_difference}</strong>
+                          </div>
+                          <div className="metric">
+                            <span className="muted">Fills</span>
+                            <strong>
+                              {reconciliation.fill_count} ({reconciliation.buy_count} buys /{" "}
+                              {reconciliation.sell_count} sells)
+                            </strong>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="muted">No reconciliation data.</p>
                     )}
                   </section>
 

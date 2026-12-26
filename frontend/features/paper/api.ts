@@ -1,6 +1,7 @@
 import { apiFetch } from "@/lib/api";
 
 import type {
+  AccountReconciliation,
   AccountRisk,
   EquityHistoryPoint,
   LinkPerformance,
@@ -150,6 +151,15 @@ export function getPortfolio(workspaceId: string): Promise<PortfolioSnapshot> {
 export function getWorkspaceRisk(workspaceId: string): Promise<WorkspaceRisk> {
   return apiFetch<WorkspaceRisk>(
     `/workspaces/${workspaceId}/paper/portfolio/risk/`,
+  );
+}
+
+export function getAccountReconciliation(
+  workspaceId: string,
+  accountId: string,
+): Promise<AccountReconciliation> {
+  return apiFetch<AccountReconciliation>(
+    `/workspaces/${workspaceId}/paper/accounts/${accountId}/reconciliation/`,
   );
 }
 
