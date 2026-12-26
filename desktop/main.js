@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
@@ -192,15 +192,6 @@ ipcMain.handle("update-feed:close", (event) => {
   }
 });
 
-ipcMain.handle("desktop:notify", (event, payload) => {
-  const title = String(payload?.title || "Aegis");
-  const body = String(payload?.body || "");
-  if (Notification && Notification.isSupported && Notification.isSupported()) {
-    const notification = new Notification({ title, body });
-    notification.show();
-  }
-  return { ok: true };
-});
 
 app.setAppUserModelId("com.aegis.desktop");
 

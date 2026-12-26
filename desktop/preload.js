@@ -8,6 +8,5 @@ contextBridge.exposeInMainWorld("aegisUpdate", {
 });
 
 contextBridge.exposeInMainWorld("aegisDesktop", {
-  notify: (title, body) => ipcRenderer.invoke("desktop:notify", { title, body }),
   isDesktop: true,
 });

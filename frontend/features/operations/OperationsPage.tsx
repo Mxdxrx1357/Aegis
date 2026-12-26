@@ -10,7 +10,6 @@ import AdvancedOperations from "./AdvancedOperations";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
-import { notifyDesktop } from "@/lib/desktop";
 import { listWorkspaces } from "@/features/strategies/api";
 import type { Workspace } from "@/features/strategies/types";
 
@@ -205,11 +204,7 @@ export default function OperationsPage() {
         const newAlerts = alertList.filter(
           (alert) => !knownAlertIds.current.has(alert.id),
         );
-        if (knownAlertIds.current.size > 0) {
-          for (const alert of newAlerts) {
-            notifyDesktop("New alert", alert.summary || alert.kind);
-          }
-        }
+
         knownAlertIds.current = new Set(alertList.map((alert) => alert.id));
         setAlerts(alertList);
         setEvents(eventList);
