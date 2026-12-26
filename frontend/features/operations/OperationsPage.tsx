@@ -1,7 +1,7 @@
 "use client";
 
 import Page from "@/components/Page";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
@@ -10,6 +10,7 @@ import AdvancedOperations from "./AdvancedOperations";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
+import { notifyDesktop } from "@/lib/desktop";
 import { listWorkspaces } from "@/features/strategies/api";
 import type { Workspace } from "@/features/strategies/types";
 
@@ -65,6 +66,7 @@ export default function OperationsPage() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [alerts, setAlerts] = useState<WorkspaceAlert[]>([]);
+  const knownAlertIds = useRef<Set<string>>(new Set());
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [alertFilter, setAlertFilter] = useState<AlertStatusFilter>("open");
   const [deliveries, setDeliveries] = useState<AlertDelivery[]>([]);
@@ -153,6 +155,15 @@ export default function OperationsPage() {
     ])
       .then(([alertList, eventList, deliveryList, health, notification, usageData, systemHealthData]) => {
         if (!active) return;
+        const newAlerts = alertList.filter(
+          (alert) => !knownAlertIds.current.has(alert.id),
+        );
+        if (knownAlertIds.current.size > 0) {
+          for (const alert of newAlerts) {
+            notifyDesktop("New alert", alert.summary || alert.kind);
+          }
+        }
+        knownAlertIds.current = new Set(alertList.map((alert) => alert.id));
         setAlerts(alertList);
         setEvents(eventList);
         setDeliveries(deliveryList);

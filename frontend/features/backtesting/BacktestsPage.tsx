@@ -11,6 +11,7 @@ import BatchBacktests from "./BatchBacktests";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
+import { notifyDesktop } from "@/lib/desktop";
 import { listStrategies, listVersions, listWorkspaces } from "@/features/strategies/api";
 import type { Strategy, StrategyVersion, Workspace } from "@/features/strategies/types";
 
@@ -322,6 +323,10 @@ export default function BacktestsPage() {
       });
       setRuns((current) => [run, ...current]);
       setSelectedRun(run);
+      notifyDesktop(
+        "Backtest complete",
+        `Backtest finished with ${run.metrics?.number_of_trades ?? 0} trades.`,
+      );
     } catch (error) {
       setSubmitError(errorMessage(error));
     } finally {
