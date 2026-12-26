@@ -19,12 +19,14 @@ import {
   compareBacktests,
   createBacktest,
   getBacktest,
+  getBacktestDataQuality,
   listAllInstruments,
   listBacktests,
   listCorporateActions,
   verifyBacktest,
 } from "./api";
 import type {
+  BacktestDataQuality,
   BacktestRun,
   BacktestRunSummary,
   BacktestVerifyResult,
@@ -150,6 +152,8 @@ export default function BacktestsPage() {
   const [slippageBps, setSlippageBps] = useState("0");
   const [parametersText, setParametersText] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [dataQuality, setDataQuality] = useState<BacktestDataQuality | null>(null);
+  const [dataQualityError, setDataQualityError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   function toggleCompare(id: string) {
@@ -307,6 +311,24 @@ export default function BacktestsPage() {
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [user, workspaceId, hasActiveRuns, selectedIsActive, selectedRunId]);
+
+  async function handleDataQuality() {
+    if (!workspaceId || !instrumentId) return;
+    setDataQualityError(null);
+    try {
+      const report = await getBacktestDataQuality(
+        workspaceId,
+        instrumentId,
+        timeframe,
+        toIso(start),
+        toIso(end),
+      );
+      setDataQuality(report);
+    } catch (error) {
+      setDataQuality(null);
+      setDataQualityError(errorMessage(error));
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -563,9 +585,26 @@ export default function BacktestsPage() {
                       />
                     </div>
                   </div>
-                  <button type="submit" disabled={busy === "submit"}>
-                    {busy === "submit" ? "Submitting backtest…" : "Run backtest"}
-                  </button>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button type="button" onClick={handleDataQuality}>
+                      Check data quality
+                    </button>
+                    <button type="submit" disabled={busy === "submit"}>
+                      {busy === "submit" ? "Submitting backtest…" : "Run backtest"}
+                    </button>
+                  </div>
+                  {dataQualityError ? (
+                    <p className="error" role="alert">
+                      {dataQualityError}
+                    </p>
+                  ) : null}
+                  {dataQuality ? (
+                    <p className="muted">
+                      Candles: {dataQuality.candle_count}/{dataQuality.expected_count};
+                      missing {dataQuality.missing_count}; gaps {dataQuality.gaps.length};
+                      {dataQuality.stale ? " data ends before requested end." : ""}
+                    </p>
+                  ) : null}
                 </form>
               </section>
 

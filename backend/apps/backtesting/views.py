@@ -19,6 +19,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.markets.models import Instrument
+from django.utils.dateparse import parse_datetime
 from apps.strategies.models import Strategy, StrategyVersion
 from apps.workspaces.access import get_membership_or_404, require_write_role
 
@@ -40,6 +41,7 @@ from .serializers import (
 )
 from .services import (
     BacktestExecutionError,
+    backtest_data_quality,
     create_backtest_run,
     verify_backtest_run,
 )
@@ -447,3 +449,33 @@ class PortfolioBacktestDetailView(APIView):
         if portfolio is None:
             raise NotFound("Portfolio backtest not found.")
         return Response(PortfolioBacktestSerializer(portfolio).data)
+
+
+class BacktestDataQualityView(APIView):
+    """Report candle coverage for one backtest input range."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        instrument_id = request.query_params.get("instrument_id")
+        timeframe = request.query_params.get("timeframe")
+        start = parse_datetime(request.query_params.get("start") or "")
+        end = parse_datetime(request.query_params.get("end") or "")
+        if not instrument_id or not timeframe or not start or not end:
+            raise DRFValidationError(
+                {"detail": "instrument_id, timeframe, start and end are required."}
+            )
+        instrument = Instrument.objects.filter(pk=instrument_id).first()
+        if instrument is None:
+            raise DRFValidationError({"instrument_id": "Instrument not found."})
+        try:
+            report = backtest_data_quality(
+                instrument=instrument,
+                timeframe=timeframe,
+                start=start,
+                end=end,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(report)

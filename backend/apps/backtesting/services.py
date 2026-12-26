@@ -13,6 +13,7 @@ import logging
 import uuid
 from decimal import Decimal
 
+from datetime import timedelta
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -640,3 +641,63 @@ def execute_backtest_run(run_id, *, runner: StrategyRunner) -> BacktestRun | Non
         logger.exception("Unexpected backtest failure for run %s", run_id)
         _fail_run(run, BACKTEST_FAILURE_MESSAGE)
         return run
+
+TIMEFRAME_STEPS = {
+    "1m": timedelta(minutes=1),
+    "5m": timedelta(minutes=5),
+    "15m": timedelta(minutes=15),
+    "30m": timedelta(minutes=30),
+    "1h": timedelta(hours=1),
+    "4h": timedelta(hours=4),
+    "1d": timedelta(days=1),
+    "1w": timedelta(weeks=1),
+    "1mo": timedelta(days=30),
+}
+
+
+def backtest_data_quality(*, instrument, timeframe, start, end):
+    """Return a small report about candle coverage for a backtest range."""
+    from apps.markets.models import Candle
+
+    step = TIMEFRAME_STEPS.get(timeframe)
+    if step is None:
+        raise ValidationError({"timeframe": "Unknown timeframe."})
+
+    candles = list(
+        Candle.objects.filter(
+            instrument=instrument,
+            timeframe=timeframe,
+            timestamp__gte=start,
+            timestamp__lte=end,
+        ).order_by("timestamp")
+    )
+    timestamps = [candle.timestamp for candle in candles]
+    gaps = []
+    for previous, current in zip(timestamps, timestamps[1:]):
+        if current - previous > step:
+            gaps.append(
+                {
+                    "start": previous.isoformat(),
+                    "end": current.isoformat(),
+                    "missing": int((current - previous) / step) - 1,
+                }
+            )
+    expected_count = 0
+    if end >= start:
+        expected_count = int((end - start) / step) + 1
+    missing_count = max(0, expected_count - len(timestamps))
+    last_timestamp = timestamps[-1] if timestamps else None
+    stale = bool(last_timestamp) and last_timestamp < end - step
+    return {
+        "instrument_id": str(instrument.id),
+        "timeframe": timeframe,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "candle_count": len(timestamps),
+        "expected_count": expected_count,
+        "missing_count": missing_count,
+        "gaps": gaps,
+        "first_timestamp": timestamps[0].isoformat() if timestamps else None,
+        "last_timestamp": last_timestamp.isoformat() if last_timestamp else None,
+        "stale": stale,
+    }

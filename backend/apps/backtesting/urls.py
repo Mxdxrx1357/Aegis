@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     BacktestBatchDetailView,
     BacktestCompareView,
+    BacktestDataQualityView,
     BacktestDetailView,
     BacktestReplayView,
     BacktestListCreateView,
@@ -18,6 +19,7 @@ app_name = "backtesting"
 urlpatterns = [
     path("", BacktestListCreateView.as_view(), name="list-create"),
     path("compare/", BacktestCompareView.as_view(), name="compare"),
+    path("data-quality/", BacktestDataQualityView.as_view(), name="data-quality"),
     path("sweeps/", BacktestSweepListCreateView.as_view(), name="sweeps"),
     path("sweeps/<uuid:batch_id>/", BacktestBatchDetailView.as_view(), name="batch-detail"),
     path("portfolio/", PortfolioBacktestListCreateView.as_view(), name="portfolio"),

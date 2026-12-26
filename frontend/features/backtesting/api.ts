@@ -2,6 +2,7 @@ import { apiFetch } from "@/lib/api";
 
 import type {
   BacktestBatch,
+  BacktestDataQuality,
   BacktestRun,
   BacktestRunSummary,
   BacktestVerifyResult,
@@ -71,6 +72,24 @@ export function createBacktest(
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export function getBacktestDataQuality(
+  workspaceId: string,
+  instrumentId: string,
+  timeframe: string,
+  start: string,
+  end: string,
+): Promise<BacktestDataQuality> {
+  const params = new URLSearchParams({
+    instrument_id: instrumentId,
+    timeframe,
+    start,
+    end,
+  });
+  return apiFetch<BacktestDataQuality>(
+    `/workspaces/${workspaceId}/backtests/data-quality/?${params.toString()}`,
+  );
 }
 
 export function verifyBacktest(

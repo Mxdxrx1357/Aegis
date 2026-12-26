@@ -25,6 +25,20 @@ export type CorporateAction = {
   updated_at: string;
 };
 
+export type BacktestDataQuality = {
+  instrument_id: string;
+  timeframe: string;
+  start: string;
+  end: string;
+  candle_count: number;
+  expected_count: number;
+  missing_count: number;
+  gaps: { start: string; end: string; missing: number }[];
+  first_timestamp: string | null;
+  last_timestamp: string | null;
+  stale: boolean;
+};
+
 export type BacktestMetrics = {
   periods_per_year: number;
   initial_capital: string;
