@@ -52,6 +52,8 @@ export type StrategyRollbackImpact = {
   broker_strategy_links: number;
   alerts: number;
   total: number;
+  breaking_changes?: string[];
+  has_breaking_changes?: boolean;
 };
 
 export type StrategyVersion = {

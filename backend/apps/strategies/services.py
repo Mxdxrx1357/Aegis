@@ -188,6 +188,29 @@ def rollback_strategy_version(
     )
 
 
+def version_breaking_changes(
+    new_version: StrategyVersion, base_version: StrategyVersion | None
+) -> list[str]:
+    """Return human-readable breaking changes between two versions."""
+    if base_version is None:
+        return []
+    changes: list[str] = []
+    if new_version.code != base_version.code:
+        changes.append("Strategy code changed.")
+    old_params = base_version.parameters or {}
+    new_params = new_version.parameters or {}
+    for key in old_params:
+        if key not in new_params:
+            changes.append(f"Parameter '{key}' was removed.")
+        elif type(old_params[key]) is not type(new_params[key]):
+            changes.append(
+                f"Parameter '{key}' changed type from "
+                f"{type(old_params[key]).__name__} to "
+                f"{type(new_params[key]).__name__}."
+            )
+    return changes
+
+
 def version_rollback_impact(version: StrategyVersion) -> dict:
     """Count records that depend on one strategy version."""
     from apps.backtesting.models import BacktestRun
@@ -203,6 +226,13 @@ def version_rollback_impact(version: StrategyVersion) -> dict:
         strategy_version=version
     ).count()
     alert_count = Alert.objects.filter(source_id=str(version.id)).count()
+    # Compare against the strategy's latest version to surface breaking changes.
+    latest = (
+        version.strategy.versions.exclude(pk=version.pk)
+        .order_by("-version")
+        .first()
+    )
+    breaking = version_breaking_changes(version, latest)
     return {
         "version_id": str(version.id),
         "backtest_runs": backtest_count,
@@ -213,6 +243,8 @@ def version_rollback_impact(version: StrategyVersion) -> dict:
         + paper_link_count
         + broker_link_count
         + alert_count,
+        "breaking_changes": breaking,
+        "has_breaking_changes": bool(breaking),
     }
 
 

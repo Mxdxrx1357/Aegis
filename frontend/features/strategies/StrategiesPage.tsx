@@ -401,6 +401,12 @@ ${result.parameters_diff}`);
     setDiffError(null);
     try {
       const impact = await getRollbackImpact(workspaceId, strategyId, versionId);
+      if (impact.has_breaking_changes && impact.breaking_changes?.length) {
+        const ok = window.confirm(
+          `Rolling back introduces breaking changes:\n- ${impact.breaking_changes.join("\n- ")}\nProceed?`,
+        );
+        if (!ok) return;
+      }
       if (
         impact.total > 0 &&
         !window.confirm(
