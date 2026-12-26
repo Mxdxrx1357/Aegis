@@ -82,42 +82,30 @@ class BacktestResult:
 
 EQUITY_TRADING_MINUTES_PER_DAY = 390  # 6.5 hours
 
-def periods_per_year_for(timeframe: str, market: str = "crypto") -> int:
-    """Return periods per year for the given timeframe and market.
+SESSION_MINUTES = {
+    "equity": EQUITY_TRADING_MINUTES_PER_DAY,
+    "forex": 24 * 60,
+    "crypto": 24 * 60,
+}
+BASE_DAYS = {"equity": 252, "forex": 260, "crypto": 365}
 
-    Crypto trades 24/7. Equities trade 252 days a year during a 6.5 hour
-    session, so intraday counts use the session length instead of 24 hours.
-    """
+def periods_per_year_for(timeframe: str, market: str = "crypto") -> int:
+    """Return periods per year for the given timeframe and market."""
     if timeframe not in TIMEFRAME_MINUTES:
         raise BacktestInputError(f"Unknown timeframe: {timeframe}.")
+    market = market if market in BASE_DAYS else "crypto"
     minutes = TIMEFRAME_MINUTES[timeframe]
-    if market == "equity":
-        if timeframe == "1d":
-            return 252
-        if timeframe == "1w":
-            return 52
-        if timeframe == "1mo":
-            return 12
-        if minutes >= 1440:
-            return 252
-        periods_per_day = EQUITY_TRADING_MINUTES_PER_DAY // minutes
-        if periods_per_day < 1:
-            periods_per_day = 1
-        return 252 * periods_per_day
-    if market == "forex":
-        if timeframe == "1d":
-            return 260
-        if timeframe == "1w":
-            return 52
-        if timeframe == "1mo":
-            return 12
-        if minutes >= 1440:
-            return 260
-        periods_per_day = (24 * 60) // minutes
-        if periods_per_day < 1:
-            periods_per_day = 1
-        return 260 * periods_per_day
-    return (365 * 24 * 60) // minutes
+    if timeframe == "1w":
+        return 52
+    if timeframe == "1mo":
+        return 12
+    if minutes >= 1440:
+        return BASE_DAYS[market]
+    session = SESSION_MINUTES[market]
+    periods_per_day = session // minutes
+    if periods_per_day < 1:
+        periods_per_day = 1
+    return BASE_DAYS[market] * periods_per_day
 
 
 def simulate(
