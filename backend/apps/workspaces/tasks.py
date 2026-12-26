@@ -61,3 +61,11 @@ def evaluate_secret_rotation_task() -> int:
     from .services import evaluate_secret_rotation
 
     return evaluate_secret_rotation()
+
+
+@shared_task
+def backup_restore_drill_task() -> dict:
+    """Run a backup restore drill and return its summary."""
+    from .services import run_backup_restore_drill
+
+    return run_backup_restore_drill()

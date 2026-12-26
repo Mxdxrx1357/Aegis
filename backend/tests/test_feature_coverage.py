@@ -210,3 +210,14 @@ class DesktopBackupTests(TestCase):
 
     def test_required_migrations_are_present(self):
         self.assertEqual(required_migrations()["accounts"], "0004_alter_usersession_revoked_reason.py")
+
+
+class BackupRestoreDrillTests(TestCase):
+    def test_restore_drill_creates_and_deserializes_backup(self):
+        from apps.accounts.models import User
+        from apps.workspaces.services import run_backup_restore_drill
+
+        User.objects.create_user(email="drill@example.com", password="pass12345")
+        result = run_backup_restore_drill()
+        self.assertTrue(result["ok"])
+        self.assertGreaterEqual(result["objects"], 1)

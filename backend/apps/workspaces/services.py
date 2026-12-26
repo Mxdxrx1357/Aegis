@@ -1579,3 +1579,43 @@ def rotate_workspace_secrets(*, workspace, actor=None) -> dict:
         metadata={"rotated": rotated, "failed": failed},
     )
     return {"rotated": rotated, "failed": failed}
+
+
+def run_backup_restore_drill(*, destination=None, keep=False) -> dict:
+    """Create a backup and verify every object can be deserialized.
+
+    This does not touch the live database. It writes a JSON backup, reads it
+    back, and deserializes each object to prove the backup is restorable.
+    """
+    import tempfile
+    from pathlib import Path
+
+    from django.core import serializers
+    from django.core.management import call_command
+    from django.core.serializers.base import DeserializationError
+
+    temp_dir = None
+    if destination is None:
+        temp_dir = tempfile.TemporaryDirectory()
+        path = Path(temp_dir.name) / "restore-drill.json"
+    else:
+        path = Path(destination)
+        path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        call_command("backup_database", output=str(path), verbosity=0)
+        with path.open("r", encoding="utf-8") as handle:
+            raw = json.load(handle)
+        if not isinstance(raw, list):
+            raise ValueError("Backup must be a JSON list.")
+        count = 0
+        try:
+            for _obj in serializers.deserialize("json", json.dumps(raw)):
+                count += 1
+        except (DeserializationError, ValueError) as exc:
+            raise ValueError(f"Backup cannot be deserialized: {exc}") from exc
+        if count != len(raw):
+            raise ValueError("Backup object count changed during deserialization.")
+        return {"ok": True, "backup": str(path), "objects": count}
+    finally:
+        if temp_dir is not None:
+            temp_dir.cleanup()

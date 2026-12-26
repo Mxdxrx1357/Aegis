@@ -327,6 +327,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.workspaces.tasks.evaluate_secret_rotation_task",
         "schedule": 24 * 60 * 60.0,
     },
+    "backup-restore-drill": {
+        "task": "apps.workspaces.tasks.backup_restore_drill_task",
+        "schedule": 24 * 60 * 60.0,
+    },
     "send-scheduled-reports": {
         "task": "apps.reporting.tasks.send_scheduled_reports",
         "schedule": 15 * 60.0,
