@@ -216,6 +216,7 @@ def place_broker_order(
     quantity,
     limit_price=None,
     instrument=None,
+    strategy_link=None,
     client_order_id: str | None = None,
     actor=None,
     now=None,
@@ -282,6 +283,7 @@ def place_broker_order(
             limit_price=limit_price,
             client_order_id=client_order_id,
             created_by=actor,
+            strategy_link=strategy_link,
             status=BrokerOrder.STATUS_DRY_RUN,
             submitted_at=timezone.now(),
         )
@@ -325,6 +327,7 @@ def place_broker_order(
             limit_price=limit_price,
             client_order_id=client_order_id,
             created_by=actor,
+            strategy_link=strategy_link,
             submitted_at=timezone.now(),
         )
     except IntegrityError:
@@ -1237,3 +1240,41 @@ def live_promotion_checklist(connection) -> dict:
     )
     ready = all(c["ok"] for c in checks)
     return {"connection_id": str(connection.pk), "ready": ready, "checks": checks}
+
+
+def strategy_link_performance(link) -> dict:
+    """Aggregate filled order activity and realized P&L for one strategy link."""
+    orders = list(link.orders.all())
+    buy_qty = Decimal("0")
+    buy_cost = Decimal("0")
+    sell_qty = Decimal("0")
+    sell_proceeds = Decimal("0")
+    filled_count = 0
+    for order in orders:
+        if order.status != BrokerOrder.STATUS_FILLED:
+            continue
+        filled_count += 1
+        qty = order.filled_quantity or order.quantity
+        price = order.filled_price
+        if price is None:
+            continue
+        if order.side == BrokerOrder.SIDE_BUY:
+            buy_qty += qty
+            buy_cost += qty * price
+        else:
+            sell_qty += qty
+            sell_proceeds += qty * price
+    matched = min(buy_qty, sell_qty)
+    avg_buy = (buy_cost / buy_qty) if buy_qty else Decimal("0")
+    avg_sell = (sell_proceeds / sell_qty) if sell_qty else Decimal("0")
+    realized_pnl = (avg_sell - avg_buy) * matched if matched else Decimal("0")
+    return {
+        "strategy_link_id": str(link.pk),
+        "order_count": len(orders),
+        "filled_count": filled_count,
+        "buy_quantity": format(buy_qty, "f"),
+        "sell_quantity": format(sell_qty, "f"),
+        "realized_pnl": format(realized_pnl, "f"),
+        "avg_buy_price": format(avg_buy, "f") if buy_qty else None,
+        "avg_sell_price": format(avg_sell, "f") if sell_qty else None,
+    }

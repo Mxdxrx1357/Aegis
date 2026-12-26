@@ -201,6 +201,14 @@ class BrokerOrder(models.Model):
         blank=True,
         related_name="created_broker_orders",
     )
+    strategy_link = models.ForeignKey(
+        "BrokerStrategyLink",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="orders",
+        help_text="Strategy link that originated this order, if any.",
+    )
     submitted_at = models.DateTimeField(null=True, blank=True)
     filled_at = models.DateTimeField(null=True, blank=True)
     canceled_at = models.DateTimeField(null=True, blank=True)

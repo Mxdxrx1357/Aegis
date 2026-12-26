@@ -17,7 +17,12 @@ from .broker_ops import (
     reconcile_broker_connection,
     resolve_incident,
 )
-from .models import BrokerConnection, BrokerIncident, BrokerReconciliationReport
+from .models import (
+    BrokerConnection,
+    BrokerIncident,
+    BrokerReconciliationReport,
+    BrokerStrategyLink,
+)
 from .serializers import (
     BrokerConnectionSerializer,
     BrokerIncidentSerializer,
@@ -28,6 +33,7 @@ from .services import (
     approve_live_approval,
     live_promotion_checklist,
     live_kill_switch_status,
+    strategy_link_performance,
     pause_live_trading,
     reject_live_approval,
     request_live_approval,
@@ -136,6 +142,23 @@ class BrokerPromotionChecklistView(APIView):
         membership = get_membership_or_404(request.user, workspace_id)
         connection = _get_connection_or_404(workspace_id, connection_id)
         return Response(live_promotion_checklist(connection))
+
+
+class BrokerStrategyLinkPerformanceView(APIView):
+    """Aggregated performance for one broker strategy link."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, link_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        link = BrokerStrategyLink.objects.filter(
+            pk=link_id, connection__workspace_id=workspace_id
+        ).first()
+        if link is None:
+            from rest_framework.exceptions import NotFound
+
+            raise NotFound("Strategy link not found.")
+        return Response(strategy_link_performance(link))
 
 
 class BrokerStreamView(APIView):

@@ -5,6 +5,7 @@ from .extra_views import (
     BrokerIncidentListView,
     BrokerLiveApprovalView,
     BrokerPromotionChecklistView,
+    BrokerStrategyLinkPerformanceView,
     BrokerReconciliationView,
     BrokerStreamView,
     WorkspaceBrokerKillSwitchView,
@@ -75,6 +76,11 @@ urlpatterns = [
         "<uuid:connection_id>/promotion-checklist/",
         BrokerPromotionChecklistView.as_view(),
         name="promotion-checklist",
+    ),
+    path(
+        "strategy-links/<uuid:link_id>/performance/",
+        BrokerStrategyLinkPerformanceView.as_view(),
+        name="strategy-link-performance",
     ),
     path(
         "<uuid:connection_id>/reconciliation/",
