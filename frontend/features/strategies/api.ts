@@ -5,6 +5,7 @@ import type {
   StrategyParameterSchema,
   SsoDiscovery,
   Strategy,
+  StrategyRollbackImpact,
   StrategyVersion,
   User,
   Workspace,
@@ -278,6 +279,16 @@ export function getVersionDiff(
   const params = against ? `?against=${encodeURIComponent(against)}` : "";
   return apiFetch(
     `/workspaces/${workspaceId}/strategies/${strategyId}/versions/${versionId}/diff/${params}`,
+  );
+}
+
+export function getRollbackImpact(
+  workspaceId: string,
+  strategyId: string,
+  versionId: string,
+): Promise<StrategyRollbackImpact> {
+  return apiFetch<StrategyRollbackImpact>(
+    `/workspaces/${workspaceId}/strategies/${strategyId}/versions/${versionId}/rollback/`,
   );
 }
 

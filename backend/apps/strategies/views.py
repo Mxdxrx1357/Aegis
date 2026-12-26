@@ -47,6 +47,7 @@ from .services import (
     request_version_live_approval,
     require_live_version_approval,
     rollback_strategy_version,
+    version_rollback_impact,
     share_strategy,
     version_parameter_schema,
 )
@@ -266,6 +267,11 @@ class StrategyVersionRollbackView(APIView):
     """Create a new version that restores an older version's code and params."""
 
     permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, strategy_id, version_id):
+        get_membership_or_404(request.user, workspace_id)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        return Response(version_rollback_impact(version))
 
     def post(self, request, workspace_id, strategy_id, version_id):
         membership = get_membership_or_404(request.user, workspace_id)

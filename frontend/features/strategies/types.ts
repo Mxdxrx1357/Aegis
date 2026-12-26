@@ -37,6 +37,15 @@ export type Strategy = {
   updated_at: string;
 };
 
+export type StrategyRollbackImpact = {
+  version_id: string;
+  backtest_runs: number;
+  paper_strategy_links: number;
+  broker_strategy_links: number;
+  alerts: number;
+  total: number;
+};
+
 export type StrategyVersion = {
   id: string;
   strategy_id: string;

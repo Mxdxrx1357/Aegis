@@ -188,6 +188,34 @@ def rollback_strategy_version(
     )
 
 
+def version_rollback_impact(version: StrategyVersion) -> dict:
+    """Count records that depend on one strategy version."""
+    from apps.backtesting.models import BacktestRun
+    from apps.brokers.models import BrokerStrategyLink
+    from apps.paper_trading.models import PaperStrategyLink
+    from apps.workspaces.models import Alert
+
+    backtest_count = BacktestRun.objects.filter(strategy_version=version).count()
+    paper_link_count = PaperStrategyLink.objects.filter(
+        strategy_version=version
+    ).count()
+    broker_link_count = BrokerStrategyLink.objects.filter(
+        strategy_version=version
+    ).count()
+    alert_count = Alert.objects.filter(source_id=str(version.id)).count()
+    return {
+        "version_id": str(version.id),
+        "backtest_runs": backtest_count,
+        "paper_strategy_links": paper_link_count,
+        "broker_strategy_links": broker_link_count,
+        "alerts": alert_count,
+        "total": backtest_count
+        + paper_link_count
+        + broker_link_count
+        + alert_count,
+    }
+
+
 def _parameter_field_type(value) -> str:
     if isinstance(value, bool):
         return "boolean"

@@ -18,6 +18,7 @@ import {
   createVersion,
   createWorkspace,
   listStrategies,
+  getRollbackImpact,
   getVersionDiff,
   getStrategyParameterSchema,
   rollbackVersion,
@@ -398,6 +399,20 @@ ${result.parameters_diff}`);
   async function handleRollback() {
     if (!workspaceId || !strategyId || !versionId) return;
     setDiffError(null);
+    try {
+      const impact = await getRollbackImpact(workspaceId, strategyId, versionId);
+      if (
+        impact.total > 0 &&
+        !window.confirm(
+          `This version is used by ${impact.backtest_runs} backtest runs, ${impact.paper_strategy_links} paper links, ${impact.broker_strategy_links} broker links and ${impact.alerts} alerts. Rollback anyway?`,
+        )
+      ) {
+        return;
+      }
+    } catch (error) {
+      setDiffError(errorMessage(error));
+      return;
+    }
     setBusy("rollback");
     try {
       const created = await rollbackVersion(workspaceId, strategyId, versionId);
