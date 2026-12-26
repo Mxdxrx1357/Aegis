@@ -462,6 +462,46 @@ def process_due_alert_deliveries(*, now=None, limit: int = 100) -> int:
     return processed
 
 
+def detect_anomalies(workspace: Workspace) -> list[dict]:
+    """Return a list of anomaly descriptions for a workspace."""
+    from apps.backtesting.models import BacktestRun
+    from apps.workspaces.models import Alert, AlertDelivery
+
+    anomalies: list[dict] = []
+    open_alerts = Alert.objects.filter(workspace=workspace, is_resolved=False).count()
+    if open_alerts >= 10:
+        anomalies.append(
+            {
+                "kind": "open_alerts",
+                "severity": "warning",
+                "detail": f"{open_alerts} open alerts in this workspace.",
+            }
+        )
+    failed_runs = BacktestRun.objects.filter(
+        workspace=workspace, status=BacktestRun.Status.FAILED
+    ).count()
+    if failed_runs >= 3:
+        anomalies.append(
+            {
+                "kind": "failed_backtests",
+                "severity": "warning",
+                "detail": f"{failed_runs} failed backtest runs.",
+            }
+        )
+    pending_deliveries = AlertDelivery.objects.filter(
+        alert__workspace=workspace, status="pending"
+    ).count()
+    if pending_deliveries >= 20:
+        anomalies.append(
+            {
+                "kind": "delivery_backlog",
+                "severity": "warning",
+                "detail": f"{pending_deliveries} pending alert deliveries.",
+            }
+        )
+    return anomalies
+
+
 def queue_alert_deliveries(
     alert_id, event: str, *, force: bool = False, now=None
 ) -> int:

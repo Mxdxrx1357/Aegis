@@ -86,6 +86,7 @@ from .services import (
     accept_workspace_invitation,
     create_workspace,
     create_workspace_invitation,
+    detect_anomalies,
     hash_share_token,
     lookup_workspace_invitation,
     record_audit_event,
@@ -791,6 +792,19 @@ class WorkspaceSystemHealthView(APIView):
     def get(self, request, workspace_id):
         get_membership_or_404(request.user, workspace_id)
         return Response(service_health())
+
+
+class WorkspaceAnomaliesView(APIView):
+    """Return detected anomalies for a workspace."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        from apps.workspaces.models import Workspace
+
+        workspace = membership.workspace
+        return Response({"anomalies": detect_anomalies(workspace)})
 
 
 class ApiTokenListCreateView(APIView):
