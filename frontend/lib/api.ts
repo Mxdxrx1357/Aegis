@@ -4,12 +4,14 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly data: unknown;
+  readonly requestId: string | null;
 
-  constructor(status: number, data: unknown) {
+  constructor(status: number, data: unknown, requestId: string | null = null) {
     super(`Request failed with status ${status}.`);
     this.name = "ApiError";
     this.status = status;
     this.data = data;
+    this.requestId = requestId;
   }
 }
 
@@ -49,8 +51,15 @@ export async function apiFetch<T>(
     return undefined as T;
   }
   const data: unknown = await response.json().catch(() => null);
+  const requestId =
+    (data &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    typeof (data as Record<string, unknown>).request_id === "string"
+      ? ((data as Record<string, unknown>).request_id as string)
+      : null) || response.headers.get("X-Request-ID");
   if (!response.ok) {
-    throw new ApiError(response.status, data);
+    throw new ApiError(response.status, data, requestId);
   }
   return data as T;
 }
@@ -77,19 +86,27 @@ export function errorMessage(error: unknown): string {
       typeof error.data === "object" &&
       !Array.isArray(error.data)
     ) {
-      const entries = Object.entries(error.data as Record<string, unknown>);
+      const entries = Object.entries(error.data as Record<string, unknown>).filter(
+        ([key]) => key !== "request_id",
+      );
+      const suffix = error.requestId ? ` (Request ID: ${error.requestId})` : "";
       if (entries.length > 0) {
-        return entries
-          .map(([key, value]) => {
-            const text = describe(value);
-            return key === "detail" || key === "non_field_errors"
-              ? text
-              : `${key}: ${text}`;
-          })
-          .join(" ");
+        return (
+          entries
+            .map(([key, value]) => {
+              const text = describe(value);
+              return key === "detail" || key === "non_field_errors"
+                ? text
+                : `${key}: ${text}`;
+            })
+            .join(" ") + suffix
+        );
       }
+      return error.message + suffix;
     }
-    return error.message;
+    return error.requestId
+      ? `${error.message} (Request ID: ${error.requestId})`
+      : error.message;
   }
   if (error instanceof Error) {
     return error.message;
