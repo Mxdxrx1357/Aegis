@@ -455,6 +455,14 @@ def pause_live_trading(*, workspace, actor=None, reason: str = "") -> dict:
             target_id=str(workspace.id),
             metadata={"reason": workspace.live_trading_pause_reason},
         )
+        raise_alert(
+            workspace=workspace,
+            kind="broker_kill_switch",
+            summary=f"Live trading paused on {workspace.name}",
+            detail=workspace.live_trading_pause_reason or "Kill switch activated.",
+            source_type="workspace",
+            source_id=str(workspace.pk),
+        )
     open_orders = list(
         BrokerOrder.objects.filter(
             connection__workspace=workspace,
