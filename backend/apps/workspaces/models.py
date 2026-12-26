@@ -235,6 +235,8 @@ class Alert(models.Model):
         BACKTEST_DRIFT = "backtest_drift", "Backtest drift"
         BROKER_HEALTH = "broker_health", "Broker health"
         BROKER_RECONCILIATION = "broker_reconciliation", "Broker reconciliation"
+        BROKER_ORDER_REJECTED = "broker_order_rejected", "Broker order rejected"
+        BROKER_KILL_SWITCH = "broker_kill_switch", "Broker kill switch"
         TEST = "test", "Test alert"
 
     class Severity(models.TextChoices):
@@ -252,6 +254,8 @@ class Alert(models.Model):
         "backtest_drift": Severity.WARNING,
         "broker_health": Severity.CRITICAL,
         "broker_reconciliation": Severity.WARNING,
+        "broker_order_rejected": Severity.WARNING,
+        "broker_kill_switch": Severity.CRITICAL,
     }
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -302,6 +306,8 @@ class Alert(models.Model):
                         "backtest_drift",
                         "broker_health",
                         "broker_reconciliation",
+                        "broker_order_rejected",
+                        "broker_kill_switch",
                         "test",
                     ]
                 ),

@@ -138,7 +138,7 @@ EXPECTED_DESKTOP_MIGRATIONS = {
     "paper_trading": "0010_paperorder_client_order_id_and_more.py",
     "reporting": "0001_initial.py",
     "strategies": "0004_strategyversionapproval.py",
-    "workspaces": "0024_alert_request_id.py",
+    "workspaces": "0026_remove_alert_alert_valid_kind_alert_alert_valid_kind.py",
 }
 
 
