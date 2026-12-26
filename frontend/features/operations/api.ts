@@ -349,12 +349,6 @@ export type ResearchResult = {
   autocorrelation: number | null;
   mean_reversion_signal: number | null;
   regime: string | null;
-  momentum_error?: string;
-  realized_volatility_error?: string;
-  trend_strength_error?: string;
-  autocorrelation_error?: string;
-  mean_reversion_signal_error?: string;
-  regime_error?: string;
 };
 
 export function runResearch(

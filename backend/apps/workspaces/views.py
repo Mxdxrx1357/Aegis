@@ -1265,13 +1265,20 @@ class ShareLinkRevokeView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+def _safe(callable_, *args, **kwargs):
+    try:
+        return callable_(*args, **kwargs)
+    except (ValueError, TypeError, ZeroDivisionError):
+        return None
+
+
 class WorkspaceResearchView(APIView):
     """Compute research factors and a regime label for a price series."""
 
     permission_classes = [IsAuthenticated]
 
     def post(self, request, workspace_id):
-        membership = get_membership_or_404(request.user, workspace_id)
+        get_membership_or_404(request.user, workspace_id)
         prices = request.data.get("prices")
         if not isinstance(prices, list) or len(prices) < 3:
             raise DRFValidationError(
@@ -1294,49 +1301,22 @@ class WorkspaceResearchView(APIView):
             trend_strength,
         )
 
-        result = {}
-        try:
-            result["momentum"] = momentum(values, lookback=lookback)
-        except ValueError as exc:
-            result["momentum"] = None
-            result["momentum_error"] = str(exc)
-        try:
-            returns = [
-                (values[i] - values[i - 1]) / values[i - 1]
-                for i in range(1, len(values))
-            ]
-            result["realized_volatility"] = realized_volatility(
-                returns, window=volatility_window
-            )
-        except ValueError as exc:
-            result["realized_volatility"] = None
-            result["realized_volatility_error"] = str(exc)
-        try:
-            result["trend_strength"] = trend_strength(values)
-        except ValueError as exc:
-            result["trend_strength"] = None
-            result["trend_strength_error"] = str(exc)
-        try:
-            returns = [
-                (values[i] - values[i - 1]) / values[i - 1]
-                for i in range(1, len(values))
-            ]
-            result["autocorrelation"] = autocorrelation(returns, lag=1)
-        except ValueError as exc:
-            result["autocorrelation"] = None
-            result["autocorrelation_error"] = str(exc)
-        try:
-            result["mean_reversion_signal"] = mean_reversion_signal(
-                values, window=lookback
-            )
-        except ValueError as exc:
-            result["mean_reversion_signal"] = None
-            result["mean_reversion_signal_error"] = str(exc)
-        try:
-            result["regime"] = classify_regime(
-                values, volatility_window=volatility_window
-            )
-        except ValueError as exc:
-            result["regime"] = None
-            result["regime_error"] = str(exc)
+        returns = [
+            (values[i] - values[i - 1]) / values[i - 1]
+            for i in range(1, len(values))
+        ]
+        result = {
+            "momentum": _safe(momentum, values, lookback=lookback),
+            "realized_volatility": _safe(
+                realized_volatility, returns, window=volatility_window
+            ),
+            "trend_strength": _safe(trend_strength, values),
+            "autocorrelation": _safe(autocorrelation, returns, lag=1),
+            "mean_reversion_signal": _safe(
+                mean_reversion_signal, values, window=lookback
+            ),
+            "regime": _safe(
+                classify_regime, values, volatility_window=volatility_window
+            ),
+        }
         return Response(result)

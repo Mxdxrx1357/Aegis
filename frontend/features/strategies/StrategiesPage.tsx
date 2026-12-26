@@ -9,7 +9,7 @@ import CommentsPanel from "@/features/collaboration/CommentsPanel";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
-import { runResearch } from "@/features/operations/api";
+import { runResearch, type ResearchResult } from "@/features/operations/api";
 
 import {
   checkStrategyCode,
@@ -128,14 +128,7 @@ export default function StrategiesPage() {
   const [strategyDescription, setStrategyDescription] = useState("");
 
   const [pricesText, setPricesText] = useState("100, 101, 102, 103, 104");
-  const [researchResult, setResearchResult] = useState<{
-    momentum: number | null;
-    realized_volatility: number | null;
-    trend_strength: number | null;
-    autocorrelation: number | null;
-    mean_reversion_signal: number | null;
-    regime: string | null;
-  } | null>(null);
+  const [researchResult, setResearchResult] = useState<ResearchResult | null>(null);
   const [researchError, setResearchError] = useState<string | null>(null);
   const [researchBusy, setResearchBusy] = useState(false);
   const [parameterSchema, setParameterSchema] =

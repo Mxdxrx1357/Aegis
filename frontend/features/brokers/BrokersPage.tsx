@@ -203,8 +203,7 @@ export default function BrokersPage() {
         const liveActions = events.filter(
           (event) =>
             event.action.startsWith("broker.") ||
-            event.action.startsWith("strategy.version_live") ||
-            event.action.startsWith("paper_trading."),
+            event.action.startsWith("strategy.version_live"),
         );
         setLiveAudit(liveActions);
       })
