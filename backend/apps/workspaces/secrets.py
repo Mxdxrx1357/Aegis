@@ -60,3 +60,33 @@ def decrypt_secret(value: str) -> str:
         return str(data.get("secret", ""))
     except (InvalidToken, ValueError, AttributeError):
         return value
+
+
+def rotate_secret(value: str) -> tuple[str, bool]:
+    """Re-encrypt one secret with the active key. Return (value, changed)."""
+    if not value:
+        return value, False
+    if not secret_is_encrypted(value):
+        # Plain value: encrypt it now.
+        rotated = encrypt_secret(value)
+        return rotated, rotated != value
+    try:
+        data = json.loads(_multi_fernet().decrypt(value.encode("utf-8")))
+    except (InvalidToken, ValueError):
+        return value, False
+    rotated = encrypt_secret(str(data.get("secret", "")))
+    return rotated, rotated != value
+
+
+def secret_needs_rotation(value: str) -> bool:
+    """True when the secret is encrypted with a non-primary key."""
+    if not value or not secret_is_encrypted(value):
+        return False
+    keys = _keys()
+    if len(keys) <= 1:
+        return False
+    try:
+        Fernet(keys[0]).decrypt(value.encode("utf-8"))
+        return False
+    except (InvalidToken, ValueError):
+        return True

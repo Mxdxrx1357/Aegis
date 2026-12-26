@@ -53,3 +53,11 @@ def send_api_token_expiry_reminders() -> int:
     """Email workspace owners before their API tokens expire."""
     return send_api_token_expiry_reminders_service()
 
+
+
+@shared_task
+def evaluate_secret_rotation_task() -> int:
+    """Raise alerts for stale or old-key workspace secrets."""
+    from .services import evaluate_secret_rotation
+
+    return evaluate_secret_rotation()

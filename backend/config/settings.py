@@ -323,6 +323,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.brokers.tasks.evaluate_broker_credential_rotation_task",
         "schedule": 24 * 60 * 60.0,
     },
+    "evaluate-secret-rotation": {
+        "task": "apps.workspaces.tasks.evaluate_secret_rotation_task",
+        "schedule": 24 * 60 * 60.0,
+    },
     "send-scheduled-reports": {
         "task": "apps.reporting.tasks.send_scheduled_reports",
         "schedule": 15 * 60.0,

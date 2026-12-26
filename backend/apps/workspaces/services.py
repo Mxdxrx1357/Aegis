@@ -39,6 +39,7 @@ from .models import (
     WorkspaceInvitation,
     WorkspaceNotificationSettings,
     WorkspacePortfolioLimits,
+    WorkspaceSSOSettings,
     WorkspaceUsage,
 )
 
@@ -1473,3 +1474,108 @@ def revoke_workspace_invitation(*, invitation: WorkspaceInvitation, actor: User)
         target_id=str(invitation_id),
         metadata={"email": email},
     )
+
+
+def evaluate_secret_rotation(*, workspace=None, max_age_days: int = 90, now=None) -> int:
+    """Raise alerts for secrets that are stale or encrypted with an old key."""
+    now = now or timezone.now()
+    cutoff = now - timedelta(days=max_age_days)
+    raised = 0
+    workspaces = [workspace] if workspace is not None else list(Workspace.objects.all())
+    for ws in workspaces:
+        # SSO client secret.
+        try:
+            sso = WorkspaceSSOSettings.objects.get(workspace=ws)
+        except WorkspaceSSOSettings.DoesNotExist:
+            sso = None
+        if sso is not None and sso.client_secret:
+            from .secrets import secret_needs_rotation
+
+            needs = secret_needs_rotation(sso.client_secret) or (
+                sso.updated_at is not None and sso.updated_at < cutoff
+            )
+            if needs:
+                raise_alert(
+                    workspace=ws,
+                    kind=Alert.Kind.SERVICE_HEALTH,
+                    summary="Workspace SSO client secret should be rotated.",
+                    detail="Rotate the SSO client secret for this workspace.",
+                    source_type="workspace_sso_settings",
+                    source_id=str(sso.id),
+                )
+                raised += 1
+        # Broker connections in this workspace.
+        try:
+            from apps.brokers.models import BrokerConnection
+            from apps.brokers.crypto import credential_needs_rotation
+        except Exception:  # noqa: BLE001
+            BrokerConnection = None
+        if BrokerConnection is not None:
+            for conn in BrokerConnection.objects.filter(workspace=ws, is_active=True):
+                if not conn.encrypted_credentials:
+                    continue
+                stale = credential_needs_rotation(conn.encrypted_credentials) or (
+                    conn.updated_at is not None and conn.updated_at < cutoff
+                )
+                if not stale:
+                    continue
+                raise_alert(
+                    workspace=ws,
+                    kind=Alert.Kind.BROKER_HEALTH,
+                    summary=f"Broker connection {conn.name} secret should be rotated.",
+                    detail="Rotate the broker credentials for this connection.",
+                    source_type="broker_connection",
+                    source_id=str(conn.id),
+                )
+                raised += 1
+    return raised
+
+
+def rotate_workspace_secrets(*, workspace, actor=None) -> dict:
+    """Re-encrypt all secrets in a workspace with the active key."""
+    rotated = 0
+    failed = 0
+    # SSO client secret.
+    try:
+        sso = WorkspaceSSOSettings.objects.get(workspace=workspace)
+    except WorkspaceSSOSettings.DoesNotExist:
+        sso = None
+    if sso is not None and sso.client_secret:
+        from .secrets import rotate_secret
+
+        new_value, changed = rotate_secret(sso.client_secret)
+        if changed and new_value:
+            sso.client_secret = new_value
+            sso.updated_by = actor
+            sso.save(update_fields=["client_secret", "updated_by", "updated_at"])
+            rotated += 1
+        elif sso.client_secret and not changed:
+            # may have failed to decrypt
+            failed += 0
+    # Broker connections.
+    try:
+        from apps.brokers.models import BrokerConnection
+        from apps.brokers.crypto import rotate_token, decrypt_credentials
+    except Exception:  # noqa: BLE001
+        BrokerConnection = None
+    if BrokerConnection is not None:
+        for conn in BrokerConnection.objects.filter(workspace=workspace):
+            if not conn.encrypted_credentials:
+                continue
+            new_token, changed = rotate_token(conn.encrypted_credentials)
+            if not decrypt_credentials(new_token):
+                failed += 1
+                continue
+            if changed:
+                conn.encrypted_credentials = new_token
+                conn.save(update_fields=["encrypted_credentials", "updated_at"])
+                rotated += 1
+    record_audit_event(
+        workspace=workspace,
+        action="workspace.secrets_rotated",
+        actor=actor,
+        target_type="workspace",
+        target_id=str(workspace.id),
+        metadata={"rotated": rotated, "failed": failed},
+    )
+    return {"rotated": rotated, "failed": failed}

@@ -59,3 +59,19 @@ def rotate_token(token: str) -> tuple[str, bool]:
         return token, False
     rotated = _multi_fernet().encrypt(json.dumps(data).encode("utf-8")).decode("utf-8")
     return rotated, rotated != token
+
+
+def credential_needs_rotation(token: str) -> bool:
+    """True when the credential is encrypted with a non-primary key."""
+    if not token:
+        return False
+    keys = _keys()
+    if len(keys) <= 1:
+        return False
+    try:
+        from cryptography.fernet import Fernet, InvalidToken
+
+        Fernet(keys[0]).decrypt(token.encode("utf-8"))
+        return False
+    except (InvalidToken, ValueError):
+        return True

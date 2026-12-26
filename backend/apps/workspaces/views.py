@@ -53,6 +53,8 @@ from .services import (
     acknowledge_alert,
     assign_alert,
     create_api_token,
+    evaluate_secret_rotation,
+    rotate_workspace_secrets,
     accept_workspace_invitation,
     create_workspace,
     create_workspace_invitation,
@@ -837,3 +839,22 @@ class WorkspaceUsageView(APIView):
             }
         )
 
+
+
+class WorkspaceSecretRotationView(APIView):
+    """Check and rotate workspace secrets in one call."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        count = evaluate_secret_rotation(workspace=membership.workspace)
+        return Response({"secrets_needing_rotation": count})
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        result = rotate_workspace_secrets(
+            workspace=membership.workspace, actor=request.user
+        )
+        return Response(result)
