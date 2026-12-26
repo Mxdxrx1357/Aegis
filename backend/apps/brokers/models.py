@@ -22,12 +22,14 @@ class BrokerConnection(models.Model):
     """A workspace-scoped link to a broker account."""
 
     PROVIDER_SIMULATED = "simulated"
+    PROVIDER_COINBASE = "coinbase"
     PROVIDER_ALPACA = "alpaca"
     PROVIDER_BINANCE = "binance"
     PROVIDER_INTERACTIVE_BROKERS = "interactive_brokers"
     PROVIDER_MT5_BRIDGE = "mt5_bridge"
     PROVIDER_CHOICES = [
         (PROVIDER_SIMULATED, "Simulated"),
+        (PROVIDER_COINBASE, "Coinbase (paper)"),
         (PROVIDER_ALPACA, "Alpaca"),
         (PROVIDER_BINANCE, "Binance Spot"),
         (PROVIDER_INTERACTIVE_BROKERS, "Interactive Brokers"),

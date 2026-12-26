@@ -55,14 +55,18 @@ def _latest_price(symbol: str) -> Decimal | None:
 class SimulatedBrokerAdapter:
     """A local broker that fills market orders at the latest stored candle."""
 
+    broker_prefix = "sim"
+    default_cash = Decimal("100000")
+    provider_label = "Simulated"
+
     def __init__(self, connection, credentials: dict):
         self.connection = connection
-        self.starting_cash = _decimal(credentials.get("starting_cash"), Decimal("100000"))
+        self.starting_cash = _decimal(credentials.get("starting_cash"), self.default_cash)
 
     def verify(self) -> dict:
         return {
             "ok": True,
-            "message": f"Simulated account ready with {_money(self.starting_cash)} USD.",
+            "message": f"{self.provider_label} account ready with {_money(self.starting_cash)} USD.",
         }
 
     def _filled_orders(self):
@@ -134,7 +138,7 @@ class SimulatedBrokerAdapter:
         )
 
     def submit_order(self, order) -> dict:
-        broker_id = f"sim-{order.id.hex[:12]}"
+        broker_id = f"{self.broker_prefix}-{order.id.hex[:12]}"
         if order.order_type == "market":
             price = self._order_price(order)
             if price is None:
@@ -191,6 +195,14 @@ class SimulatedBrokerAdapter:
             "filled_quantity": filled_quantity,
             "filled_price": filled_price,
         }
+
+
+class CoinbaseBrokerAdapter(SimulatedBrokerAdapter):
+    """A local Coinbase-style paper broker using stored market prices."""
+
+    broker_prefix = "cb"
+    default_cash = Decimal("25000")
+    provider_label = "Coinbase paper"
 
 
 class AlpacaBrokerAdapter:
@@ -878,6 +890,8 @@ def get_adapter(connection):
     credentials = decrypt_credentials(connection.encrypted_credentials)
     if connection.provider == "simulated":
         return SimulatedBrokerAdapter(connection, credentials)
+    if connection.provider == "coinbase":
+        return CoinbaseBrokerAdapter(connection, credentials)
     if connection.provider == "alpaca":
         return AlpacaBrokerAdapter(connection, credentials)
     if connection.provider == "binance":
