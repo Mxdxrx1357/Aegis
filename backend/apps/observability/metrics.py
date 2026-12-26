@@ -45,9 +45,7 @@ def _db_gauges() -> list[str]:
         ).count()
         failed = BacktestRun.objects.filter(status=BacktestRun.Status.FAILED).count()
         open_alerts = Alert.objects.filter(is_resolved=False).count()
-        pending_deliveries = AlertDelivery.objects.filter(
-            delivered_at__isnull=True
-        ).count()
+        pending_deliveries = AlertDelivery.objects.filter(status="pending").count()
     except Exception:  # noqa: BLE001 - migrations may not be applied yet.
         return lines
     lines.extend(
