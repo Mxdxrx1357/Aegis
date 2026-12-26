@@ -1,7 +1,5 @@
 """Public read-only views that do not need login."""
 
-import hashlib
-
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status
@@ -11,13 +9,14 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from .models import ShareLink
+from .services import hash_share_token
 
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def public_share_link(request, token):
     """Read-only public view for a share link. No login required."""
-    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    digest = hash_share_token(token)
     link = (
         ShareLink.objects.select_related("workspace")
         .filter(token_hash=digest, revoked_at__isnull=True)

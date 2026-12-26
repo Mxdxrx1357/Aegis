@@ -1,8 +1,9 @@
 import csv
 import io
 import json
+import secrets
 import uuid
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from django.conf import settings
 from django.http import HttpResponseNotAllowed
 from django.utils import timezone
@@ -44,7 +45,9 @@ from .models import (
     AlertDelivery,
     ApiToken,
     AuditLog,
+    Comment,
     Membership,
+    ShareLink,
     Workspace,
     WorkspaceInvitation,
     WorkspaceNotificationSettings,
@@ -60,8 +63,12 @@ from .serializers import (
     ApiTokenSerializer,
     ApiTokenUpdateSerializer,
     AuditLogSerializer,
+    CommentCreateSerializer,
+    CommentSerializer,
     NotificationSettingsSerializer,
     NotificationSettingsUpdateSerializer,
+    ShareLinkCreateSerializer,
+    ShareLinkSerializer,
     WorkspaceCreateSerializer,
     WorkspaceInvitationAcceptSerializer,
     WorkspaceInvitationCreateSerializer,
@@ -79,6 +86,7 @@ from .services import (
     accept_workspace_invitation,
     create_workspace,
     create_workspace_invitation,
+    hash_share_token,
     lookup_workspace_invitation,
     record_audit_event,
     remove_workspace_member,
@@ -1085,6 +1093,18 @@ class WorkspaceRolesView(APIView):
         )
 
 
+def _comment_target_exists(workspace, target_type, target_id) -> bool:
+    if target_type == Comment.TargetType.BACKTEST_RUN:
+        from apps.backtesting.models import BacktestRun
+
+        return BacktestRun.objects.filter(workspace=workspace, pk=target_id).exists()
+    from apps.strategies.models import StrategyVersion
+
+    return StrategyVersion.objects.filter(
+        strategy__workspace=workspace, pk=target_id
+    ).exists()
+
+
 class CommentListCreateView(APIView):
     """List and add short comments on a strategy version or backtest run."""
 
@@ -1092,9 +1112,6 @@ class CommentListCreateView(APIView):
 
     def get(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        from .models import Comment
-        from .serializers import CommentSerializer
-
         target_type = (request.query_params.get("target_type") or "").strip()
         target_id = (request.query_params.get("target_id") or "").strip()
         if target_type not in Comment.TargetType.values:
@@ -1113,36 +1130,19 @@ class CommentListCreateView(APIView):
     def post(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)
-        from .models import Comment
-        from .serializers import CommentCreateSerializer, CommentSerializer
-
         serializer = CommentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        body = data["body"].strip()
-        if not body:
-            raise DRFValidationError({"body": "Comment cannot be empty."})
-        # Confirm the target exists in this workspace.
-        if data["target_type"] == Comment.TargetType.BACKTEST_RUN:
-            from apps.backtesting.models import BacktestRun
-
-            exists = BacktestRun.objects.filter(
-                workspace=membership.workspace, pk=data["target_id"]
-            ).exists()
-        else:
-            from apps.strategies.models import StrategyVersion
-
-            exists = StrategyVersion.objects.filter(
-                strategy__workspace=membership.workspace, pk=data["target_id"]
-            ).exists()
-        if not exists:
+        if not _comment_target_exists(
+            membership.workspace, data["target_type"], data["target_id"]
+        ):
             raise NotFound("Comment target not found.")
         comment = Comment.objects.create(
             workspace=membership.workspace,
             author=request.user,
             target_type=data["target_type"],
             target_id=data["target_id"],
-            body=body,
+            body=data["body"],
         )
         return Response(CommentSerializer(comment).data, status=status.HTTP_201_CREATED)
 
@@ -1154,18 +1154,16 @@ class CommentDeleteView(APIView):
 
     def delete(self, request, workspace_id, comment_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        from .models import Comment
-
         comment = Comment.objects.filter(
             workspace=membership.workspace, pk=comment_id
         ).first()
         if comment is None:
             raise NotFound("Comment not found.")
-        is_manager = membership.role in ("owner", "admin")
+        is_manager = membership.role in {Membership.Role.OWNER, Membership.Role.ADMIN}
         if not is_manager and comment.author_id != request.user.id:
-            from rest_framework.exceptions import PermissionDenied
-
-            raise PermissionDenied("Only the author or a workspace manager can delete this comment.")
+            raise PermissionDenied(
+                "Only the author or a workspace manager can delete this comment."
+            )
         comment.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -1177,42 +1175,34 @@ class ShareLinkListCreateView(APIView):
 
     def get(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
-        from .models import ShareLink
-        from .serializers import ShareLinkSerializer
-
         links = ShareLink.objects.filter(
-            workspace=membership.workspace, revoked_at__isnull=True
+            workspace=membership.workspace,
+            revoked_at__isnull=True,
+            expires_at__gt=timezone.now(),
         )
         return Response(ShareLinkSerializer(links[:100], many=True).data)
 
     def post(self, request, workspace_id):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)
-        import hashlib
-        import secrets
-
-        from django.utils import timezone
-
-        from .models import ShareLink
-        from .serializers import ShareLinkCreateSerializer, ShareLinkSerializer
-
         serializer = ShareLinkCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        if data.get("backtest_run_id"):
+        backtest_run_id = data.get("backtest_run_id")
+        if backtest_run_id is not None:
             from apps.backtesting.models import BacktestRun
 
             if not BacktestRun.objects.filter(
-                workspace=membership.workspace, pk=data["backtest_run_id"]
+                workspace=membership.workspace, pk=backtest_run_id
             ).exists():
                 raise NotFound("Backtest run not found.")
-        expires_at = timezone.now() + timezone.timedelta(days=data["expires_in_days"])
+        expires_at = timezone.now() + timedelta(days=data["expires_in_days"])
         raw = secrets.token_urlsafe(24)
         link = ShareLink.objects.create(
             workspace=membership.workspace,
             created_by=request.user,
-            token_hash=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
-            backtest_run_id=data.get("backtest_run_id"),
+            token_hash=hash_share_token(raw),
+            backtest_run_id=backtest_run_id,
             section=data.get("section", ""),
             expires_at=expires_at,
         )
@@ -1230,10 +1220,6 @@ class ShareLinkRevokeView(APIView):
     def delete(self, request, workspace_id, link_id):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)
-        from django.utils import timezone
-
-        from .models import ShareLink
-
         link = ShareLink.objects.filter(
             workspace=membership.workspace, pk=link_id
         ).first()

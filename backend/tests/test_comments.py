@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
+from apps.strategies.services import add_strategy_version, create_strategy
 from apps.workspaces.models import Membership
 from apps.workspaces.services import add_member, create_workspace
 
@@ -22,9 +23,32 @@ class CommentTests(TestCase):
         )
         self.target_id = "11111111-1111-1111-1111-111111111111"
 
+    def _create_version(self, workspace=None, owner=None):
+        workspace = workspace or self.workspace
+        owner = owner or self.owner
+        strategy = create_strategy(
+            workspace=workspace, name="Momentum", created_by=owner
+        )
+        return add_strategy_version(
+            strategy=strategy,
+            code="def generate_signals(prices, parameters):\n    return []\n",
+            parameters={},
+            created_by=owner,
+        )
+
+    def _delete_url(self, comment_id, workspace=None):
+        return reverse(
+            "workspace-comment-delete",
+            kwargs={
+                "workspace_id": (workspace or self.workspace).id,
+                "comment_id": comment_id,
+            },
+        )
+
     def test_member_can_create_and_list_comment(self):
-        self.client.force_authenticate(user=self.member)
-        created = self.client.post(
+        version = self._create_version()
+        self.client.force_authenticate(user=self.owner)
+        missing_run = self.client.post(
             self.url,
             {
                 "target_type": "backtest_run",
@@ -34,20 +58,7 @@ class CommentTests(TestCase):
             format="json",
         )
         # Target must exist in the workspace.
-        self.assertEqual(created.status_code, status.HTTP_404_NOT_FOUND)
-        self.client.force_authenticate(user=self.owner)
-        # A comment on a strategy version: create a strategy and version first.
-        from apps.strategies.services import add_strategy_version, create_strategy
-
-        strategy = create_strategy(
-            workspace=self.workspace, name="Momentum", created_by=self.owner
-        )
-        version = add_strategy_version(
-            strategy=strategy,
-            code="def generate_signals(prices, parameters):\n    return []\n",
-            parameters={},
-            created_by=self.owner,
-        )
+        self.assertEqual(missing_run.status_code, status.HTTP_404_NOT_FOUND)
         response = self.client.post(
             self.url,
             {
@@ -78,68 +89,55 @@ class CommentTests(TestCase):
 
         comment_id = response.json()["id"]
         self.client.force_authenticate(user=self.member)
-        delete_url = reverse(
-            "workspace-comment-delete",
-            kwargs={"workspace_id": self.workspace.id, "comment_id": comment_id},
-        )
-        denied_delete = self.client.delete(delete_url)
+        denied_delete = self.client.delete(self._delete_url(comment_id))
         self.assertEqual(denied_delete.status_code, status.HTTP_403_FORBIDDEN)
         self.client.force_authenticate(user=self.owner)
-        self.assertEqual(self.client.delete(delete_url).status_code, status.HTTP_204_NO_CONTENT)
-
-    def _create_version(self):
-        from apps.strategies.services import add_strategy_version, create_strategy
-
-        strategy = create_strategy(
-            workspace=self.workspace, name="Momentum", created_by=self.owner
-        )
-        return add_strategy_version(
-            strategy=strategy,
-            code="def generate_signals(prices, parameters):\n    return []\n",
-            parameters={},
-            created_by=self.owner,
-        )
-
-    def test_empty_body_rejected_and_author_can_delete_own_comment(self):
-        version = self._create_version()
-        self.client.force_authenticate(user=self.member)
-        empty = self.client.post(
-            self.url,
-            {
-                "target_type": "strategy_version",
-                "target_id": str(version.id),
-                "body": "   ",
-            },
-            format="json",
-        )
-        self.assertEqual(empty.status_code, status.HTTP_400_BAD_REQUEST)
-        created = self.client.post(
-            self.url,
-            {
-                "target_type": "strategy_version",
-                "target_id": str(version.id),
-                "body": "My own note",
-            },
-            format="json",
-        )
-        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(created.json()["author_email"], "member@example.com")
-        delete_url = reverse(
-            "workspace-comment-delete",
-            kwargs={"workspace_id": self.workspace.id, "comment_id": created.json()["id"]},
-        )
-        self.assertEqual(self.client.delete(delete_url).status_code, status.HTTP_204_NO_CONTENT)
+        deleted = self.client.delete(self._delete_url(comment_id))
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
         listed = self.client.get(
             f"{self.url}?target_type=strategy_version&target_id={version.id}"
         )
         self.assertEqual(listed.json(), [])
 
+    def test_empty_and_too_long_body_rejected_and_body_is_trimmed(self):
+        version = self._create_version()
+        self.client.force_authenticate(user=self.member)
+        for body in ("   ", "x" * 2001):
+            response = self.client.post(
+                self.url,
+                {
+                    "target_type": "strategy_version",
+                    "target_id": str(version.id),
+                    "body": body,
+                },
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        created = self.client.post(
+            self.url,
+            {
+                "target_type": "strategy_version",
+                "target_id": str(version.id),
+                "body": "  My own note  ",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(created.json()["body"], "My own note")
+        self.assertEqual(created.json()["author_email"], "member@example.com")
+        delete_url = self._delete_url(created.json()["id"])
+        self.assertEqual(self.client.delete(delete_url).status_code, status.HTTP_204_NO_CONTENT)
+
     def test_invalid_target_type_and_missing_target_rejected(self):
         self.client.force_authenticate(user=self.owner)
-        bad_type = self.client.get(f"{self.url}?target_type=bogus&target_id={self.target_id}")
-        self.assertEqual(bad_type.status_code, status.HTTP_400_BAD_REQUEST)
-        bad_id = self.client.get(f"{self.url}?target_type=strategy_version&target_id=nope")
-        self.assertEqual(bad_id.status_code, status.HTTP_400_BAD_REQUEST)
+        for query in (
+            f"target_type=bogus&target_id={self.target_id}",
+            f"target_type=strategy_version&target_id=nope",
+            "target_type=strategy_version",
+            "target_id=" + self.target_id,
+        ):
+            response = self.client.get(f"{self.url}?{query}")
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         missing = self.client.post(
             self.url,
             {
@@ -151,15 +149,28 @@ class CommentTests(TestCase):
         )
         self.assertEqual(missing.status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_comments_are_scoped_to_workspace_and_target(self):
+    def test_comments_are_scoped_to_workspace(self):
         other_owner = User.objects.create_user(email="other@example.com")
         other_workspace = create_workspace(name="Other", owner=other_owner)
+        version = self._create_version()
+        self.client.force_authenticate(user=self.owner)
+        created = self.client.post(
+            self.url,
+            {
+                "target_type": "strategy_version",
+                "target_id": str(version.id),
+                "body": "Private note",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        comment_id = created.json()["id"]
+
         self.client.force_authenticate(user=other_owner)
         other_url = reverse(
             "workspace-comments", kwargs={"workspace_id": other_workspace.id}
         )
-        version = self._create_version()
-        response = self.client.post(
+        cross_post = self.client.post(
             other_url,
             {
                 "target_type": "strategy_version",
@@ -168,4 +179,12 @@ class CommentTests(TestCase):
             },
             format="json",
         )
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(cross_post.status_code, status.HTTP_404_NOT_FOUND)
+        listed = self.client.get(
+            f"{other_url}?target_type=strategy_version&target_id={version.id}"
+        )
+        self.assertEqual(listed.json(), [])
+        cross_delete = self.client.delete(
+            self._delete_url(comment_id, workspace=other_workspace)
+        )
+        self.assertEqual(cross_delete.status_code, status.HTTP_404_NOT_FOUND)

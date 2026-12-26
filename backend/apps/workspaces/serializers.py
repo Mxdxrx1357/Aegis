@@ -1,16 +1,18 @@
 from rest_framework import serializers
 
+from apps.reporting.services import REPORT_SECTIONS
+
 from .models import (
     Alert,
     AlertDelivery,
     ApiToken,
     AuditLog,
+    Comment,
     Membership,
     ServiceHeartbeat,
     ShareLink,
     Workspace,
     WorkspaceInvitation,
-    Comment,
     WorkspaceNotificationSettings,
 )
 
@@ -349,6 +351,12 @@ class CommentCreateSerializer(serializers.Serializer):
     target_id = serializers.UUIDField()
     body = serializers.CharField(max_length=2000)
 
+    def validate_body(self, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Comment cannot be empty.")
+        return cleaned
+
 
 class ShareLinkSerializer(serializers.ModelSerializer):
     class Meta:
@@ -360,15 +368,17 @@ class ShareLinkSerializer(serializers.ModelSerializer):
 class ShareLinkCreateSerializer(serializers.Serializer):
     backtest_run_id = serializers.UUIDField(required=False, allow_null=True)
     section = serializers.ChoiceField(
-        choices=["performance", "trades", "alerts", "digest"],
+        choices=REPORT_SECTIONS,
         required=False,
         allow_blank=True,
     )
     expires_in_days = serializers.IntegerField(required=False, min_value=1, max_value=90, default=7)
 
     def validate(self, attrs):
-        if not attrs.get("backtest_run_id") and not attrs.get("section"):
+        has_run = attrs.get("backtest_run_id") is not None
+        has_section = bool(attrs.get("section"))
+        if not has_run and not has_section:
             raise serializers.ValidationError("Provide backtest_run_id or section.")
-        if attrs.get("backtest_run_id") and attrs.get("section"):
+        if has_run and has_section:
             raise serializers.ValidationError("Provide only one of backtest_run_id or section.")
         return attrs

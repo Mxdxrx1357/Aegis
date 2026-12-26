@@ -1587,6 +1587,11 @@ def rotate_workspace_secrets(*, workspace, actor=None) -> dict:
     return {"rotated": rotated, "failed": failed}
 
 
+def hash_share_token(raw_token: str) -> str:
+    """Hash a raw share token so the database never stores the raw value."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
 def run_backup_restore_drill(*, destination=None, keep=False) -> dict:
     """Create a backup and verify every object can be deserialized.
 
