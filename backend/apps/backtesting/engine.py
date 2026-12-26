@@ -21,6 +21,7 @@ package in ``float64``.
 """
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from apps.analytics.risk import (
@@ -44,6 +45,17 @@ PERIODS_PER_YEAR = {
     "1mo": 12,
 }
 MAX_BACKTEST_CANDLES = 5000
+TIMEFRAME_MINUTES = {
+    "1m": 1,
+    "5m": 5,
+    "15m": 15,
+    "30m": 30,
+    "1h": 60,
+    "4h": 240,
+    "1d": 1440,
+    "1w": 10080,
+    "1mo": 43200,
+}
 
 
 class BacktestInputError(ValueError):
@@ -389,3 +401,85 @@ def compute_metrics(
 
 def _money_string(value: Decimal) -> str:
     return format(Decimal(value).quantize(Decimal("0.0000000001")), "f")
+
+
+def resample_bars(bars, timeframe: str) -> list:
+    """Aggregate bars into a higher timeframe.
+
+    The bucket start is aligned to the Unix epoch. Open is the first open,
+    close is the last close, high/low are extremes, and volume is summed.
+    """
+    if timeframe not in TIMEFRAME_MINUTES:
+        raise BacktestInputError(f"Unknown timeframe: {timeframe}.")
+    minutes = TIMEFRAME_MINUTES[timeframe]
+    buckets: dict[int, dict] = {}
+    order: list[int] = []
+    for bar in bars:
+        epoch_minutes = int(bar.timestamp.timestamp() // 60)
+        key = (epoch_minutes // minutes) * minutes
+        volume = Decimal(getattr(bar, "volume", 0) or 0)
+        if key not in buckets:
+            buckets[key] = {
+                "open": bar.open,
+                "high": bar.high,
+                "low": bar.low,
+                "close": bar.close,
+                "volume": volume,
+            }
+            order.append(key)
+        else:
+            row = buckets[key]
+            row["high"] = max(row["high"], bar.high)
+            row["low"] = min(row["low"], bar.low)
+            row["close"] = bar.close
+            row["volume"] += volume
+    result = []
+    for key in order:
+        row = buckets[key]
+        timestamp = datetime.fromtimestamp(
+            key * 60, tz=bars[0].timestamp.tzinfo
+        )
+        result.append(
+            Bar(
+                timestamp=timestamp,
+                open=row["open"],
+                high=row["high"],
+                low=row["low"],
+                close=row["close"],
+                volume=row["volume"],
+            )
+        )
+    return result
+
+
+def align_signals(
+    execution_bars,
+    signal_bars,
+    signal_values,
+    *,
+    signal_timeframe: str,
+) -> list[int]:
+    """Map higher-timeframe signals onto execution bars without look-ahead.
+
+    A signal bar is usable only after it closes. The returned list fits
+    ``simulate`` input: the value at index ``i - 1`` is executed at bar ``i``.
+    """
+    if signal_timeframe not in TIMEFRAME_MINUTES:
+        raise BacktestInputError(f"Unknown timeframe: {signal_timeframe}.")
+    if len(signal_bars) != len(signal_values):
+        raise BacktestInputError("Signals must have one entry per candle.")
+    duration = timedelta(minutes=TIMEFRAME_MINUTES[signal_timeframe])
+    closes = [
+        (bar.timestamp + duration, int(value))
+        for bar, value in zip(signal_bars, signal_values)
+    ]
+    aligned = [0] * len(execution_bars)
+    cursor = 0
+    last_signal = 0
+    for index in range(1, len(execution_bars)):
+        cutoff = execution_bars[index].timestamp
+        while cursor < len(closes) and closes[cursor][0] <= cutoff:
+            last_signal = closes[cursor][1]
+            cursor += 1
+        aligned[index - 1] = last_signal
+    return aligned

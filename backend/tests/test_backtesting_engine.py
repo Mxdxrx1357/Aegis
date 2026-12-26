@@ -221,3 +221,38 @@ class MarketImpactAndPartialFillTests(SimpleTestCase):
         )
         self.assertEqual(result.trades[0].price, Decimal("100.5"))
 
+
+
+class MultiTimeframeTests(SimpleTestCase):
+    def test_resample_bars_aggregates_ohlcv(self):
+        from apps.backtesting.engine import resample_bars
+
+        start = utc(1)
+        raw = [
+            Bar(start, Decimal("10"), Decimal("12"), Decimal("9"), Decimal("11"), Decimal("5")),
+            Bar(start + timedelta(hours=1), Decimal("11"), Decimal("15"), Decimal("10"), Decimal("14"), Decimal("7")),
+        ]
+        result = resample_bars(raw, "4h")
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0].open, Decimal("10"))
+        self.assertEqual(result[0].close, Decimal("14"))
+        self.assertEqual(result[0].high, Decimal("15"))
+        self.assertEqual(result[0].low, Decimal("9"))
+        self.assertEqual(result[0].volume, Decimal("12"))
+
+    def test_align_signals_waits_for_signal_bar_close(self):
+        from apps.backtesting.engine import align_signals
+
+        start = utc(1)
+        execution = [
+            Bar(start, Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1")),
+            Bar(start + timedelta(hours=4), Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1")),
+            Bar(start + timedelta(hours=8), Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1")),
+        ]
+        signal_bars = [
+            Bar(start, Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1")),
+            Bar(start + timedelta(hours=4), Decimal("1"), Decimal("1"), Decimal("1"), Decimal("1")),
+        ]
+        aligned = align_signals(execution, signal_bars, [1, -1], signal_timeframe="4h")
+        self.assertEqual(aligned[0], 1)
+        self.assertEqual(aligned[1], -1)

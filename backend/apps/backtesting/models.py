@@ -54,6 +54,9 @@ class BacktestRun(models.Model):
         related_name="backtest_runs",
     )
     timeframe = models.CharField(max_length=4, choices=Candle.Timeframe.choices)
+    signal_timeframe = models.CharField(
+        max_length=4, choices=Candle.Timeframe.choices, blank=True, default=""
+    )
     start = models.DateTimeField(help_text="First bar start time, UTC.")
     end = models.DateTimeField(help_text="Last bar start time, UTC.")
     initial_capital = models.DecimalField(

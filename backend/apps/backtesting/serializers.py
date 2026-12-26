@@ -67,6 +67,7 @@ class BacktestCreateSerializer(serializers.Serializer):
     version_id = serializers.UUIDField()
     instrument_id = serializers.UUIDField()
     timeframe = serializers.ChoiceField(choices=Candle.Timeframe.choices)
+    signal_timeframe = serializers.ChoiceField(choices=Candle.Timeframe.choices, required=False, allow_blank=True)
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
     initial_capital = serializers.DecimalField(

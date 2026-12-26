@@ -36,6 +36,7 @@ from apps.workspaces.services import (
 from .engine import (
     MAX_BACKTEST_CANDLES,
     BacktestInputError,
+    align_signals,
     periods_per_year_for,
     simulate,
 )
@@ -92,6 +93,7 @@ def _validate_inputs(
     slippage_bps: Decimal,
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal = Decimal("0"),
+    signal_timeframe: str = "",
     parameters,
 ) -> dict:
     if strategy_version.strategy.workspace_id != workspace.id:
@@ -100,6 +102,8 @@ def _validate_inputs(
         )
     if timeframe not in Candle.Timeframe.values:
         raise ValidationError({"timeframe": "Unknown timeframe."})
+    if signal_timeframe and signal_timeframe not in Candle.Timeframe.values:
+        raise ValidationError({"signal_timeframe": "Unknown timeframe."})
     if start is None or end is None:
         raise ValidationError({"start": "Start and end are required."})
     if end <= start:
@@ -216,6 +220,7 @@ def create_backtest_run(
     slippage_bps: Decimal = Decimal("0"),
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal = Decimal("0"),
+    signal_timeframe: str = "",
     parameters: dict | None = None,
     created_by=None,
     status: str = BacktestRun.Status.PENDING,
@@ -238,6 +243,7 @@ def create_backtest_run(
         slippage_bps=slippage_bps,
         max_participation_rate=max_participation_rate,
         market_impact_bps=market_impact_bps,
+        signal_timeframe=signal_timeframe,
         parameters=parameters,
     )
     cache_key = _backtest_cache_key(
@@ -252,6 +258,7 @@ def create_backtest_run(
         slippage_bps=slippage_bps,
         max_participation_rate=max_participation_rate,
         market_impact_bps=market_impact_bps,
+        signal_timeframe=signal_timeframe,
         parameters=parameters,
         batch_id=batch_id,
         candle_fingerprint=_candle_fingerprint(instrument, timeframe, start, end),
@@ -276,6 +283,7 @@ def create_backtest_run(
         strategy_version=strategy_version,
         instrument=instrument,
         timeframe=timeframe,
+        signal_timeframe=signal_timeframe,
         start=start,
         end=end,
         initial_capital=initial_capital,
@@ -314,7 +322,8 @@ def _backtest_cache_key(
     slippage_bps: Decimal,
     max_participation_rate: Decimal | None,
     market_impact_bps: Decimal,
-    parameters: dict,
+    signal_timeframe: str = "",
+    parameters: dict | None = None,
     batch_id=None,
     candle_fingerprint: str = "",
 ) -> str:
@@ -323,6 +332,7 @@ def _backtest_cache_key(
         "strategy_version": str(strategy_version.id),
         "instrument": str(instrument.id),
         "timeframe": timeframe,
+        "signal_timeframe": signal_timeframe or "",
         "start": _serialise_timestamp(start),
         "end": _serialise_timestamp(end),
         "initial_capital": format(Decimal(initial_capital).normalize(), "f"),
@@ -377,7 +387,21 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
     if not run.candle_snapshot:
         run.candle_snapshot = [str(candle.pk) for candle in candles]
         run.save(update_fields=["candle_snapshot", "updated_at"])
-    prices = [float(candle.close) for candle in candles]
+    signal_candles = candles
+    if run.signal_timeframe and run.signal_timeframe != run.timeframe:
+        signal_candles = list(
+            Candle.objects.filter(
+                instrument=run.instrument,
+                timeframe=run.signal_timeframe,
+                timestamp__gte=run.start,
+                timestamp__lte=run.end,
+            ).order_by("timestamp")
+        )
+        if len(signal_candles) < 2:
+            raise ValidationError(
+                {"candles": "At least two signal candles are needed for this range."}
+            )
+    prices = [float(candle.close) for candle in signal_candles]
     strategy_parameters = dict(run.parameters or {})
     strategy_parameters.pop("_walkforward", None)
     try:
@@ -404,9 +428,17 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
             if run.instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX}
             else "crypto"
         )
+        signals = run_result.signals
+        if signal_candles is not candles:
+            signals = align_signals(
+                candles,
+                signal_candles,
+                run_result.signals,
+                signal_timeframe=run.signal_timeframe,
+            )
         result = simulate(
             candles=candles,
-            signals=run_result.signals,
+            signals=signals,
             initial_capital=run.initial_capital,
             fee_rate=run.fee_rate,
             slippage_bps=run.slippage_bps,
@@ -473,6 +505,7 @@ def execute_backtest(
     slippage_bps: Decimal = Decimal("0"),
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal = Decimal("0"),
+    signal_timeframe: str = "",
     parameters: dict | None = None,
     created_by=None,
     run: BacktestRun | None = None,
@@ -497,6 +530,7 @@ def execute_backtest(
             slippage_bps=slippage_bps,
             max_participation_rate=max_participation_rate,
             market_impact_bps=market_impact_bps,
+            signal_timeframe=signal_timeframe,
             parameters=parameters,
             created_by=created_by,
             status=BacktestRun.Status.RUNNING,
