@@ -333,3 +333,13 @@ class RebalanceSimulationSerializer(serializers.Serializer):
                 "Target weights cannot add up to more than 1 (100%)."
             )
         return targets
+
+
+class PortfolioOptimizationSerializer(serializers.Serializer):
+    instrument_ids = serializers.ListField(
+        child=serializers.UUIDField(), allow_empty=False
+    )
+    risk_aversion = serializers.FloatField(min_value=0.000001, required=False, default=1.0)
+    max_weight = serializers.FloatField(min_value=0.000001, max_value=1.0, required=False, allow_null=True)
+    allow_short = serializers.BooleanField(required=False, default=False)
+    lookback = serializers.IntegerField(min_value=3, max_value=5000, required=False, default=252)

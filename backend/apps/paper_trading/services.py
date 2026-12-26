@@ -2970,3 +2970,73 @@ def account_tax_lots(account: PaperAccount) -> dict:
         "closed_lots": closed,
         "total_realized_pnl": _money(total_realized),
     }
+
+
+def optimize_rebalance(
+    *,
+    workspace: Workspace,
+    instrument_ids,
+    risk_aversion: float = 1.0,
+    max_weight=None,
+    allow_short: bool = False,
+    lookback: int = 252,
+) -> dict:
+    """Compute mean-variance weights and turn them into rebalance order deltas."""
+    from apps.analytics.portfolio import mean_variance_weights
+
+    if not instrument_ids:
+        raise ValidationError({"instrument_ids": "Provide at least one instrument."})
+    if lookback < 3:
+        raise ValidationError({"lookback": "Lookback must be at least 3 candles."})
+    instruments = {
+        item.id: item for item in Instrument.objects.filter(pk__in=instrument_ids)
+    }
+    missing = [item for item in instrument_ids if item not in instruments]
+    if missing:
+        raise ValidationError({"instrument_ids": f"Unknown instrument: {missing[0]}."})
+    series = []
+    ordered = []
+    for instrument_id in instrument_ids:
+        instrument = instruments[instrument_id]
+        closes = list(
+            Candle.objects.filter(instrument=instrument)
+            .order_by("-timestamp", "-id")
+            .values_list("close", flat=True)[:lookback]
+        )
+        closes.reverse()
+        if len(closes) < 3:
+            raise ValidationError(
+                {"instrument_ids": f"Not enough price history for {instrument.symbol}."}
+            )
+        series.append([float(value) for value in closes])
+        ordered.append(instrument)
+    length = min(len(item) for item in series)
+    series = [item[-length:] for item in series]
+    try:
+        weights = mean_variance_weights(
+            series,
+            risk_aversion=float(risk_aversion),
+            max_weight=float(max_weight) if max_weight is not None else None,
+            allow_short=bool(allow_short),
+        )
+    except ValueError as exc:
+        raise ValidationError({"instrument_ids": str(exc)}) from exc
+    targets = []
+    weight_rows = []
+    for instrument, weight in zip(ordered, weights):
+        weight_value = Decimal(str(round(float(weight), 10)))
+        targets.append(
+            {"instrument_id": instrument.id, "target_weight": weight_value}
+        )
+        weight_rows.append(
+            {"instrument_id": str(instrument.id), "symbol": instrument.symbol, "target_weight": format(weight_value, "f")}
+        )
+    simulation = simulate_rebalance(workspace=workspace, targets=targets)
+    simulated_breaches = simulation.pop("breaches", [])
+    simulation.pop("within_limits", None)
+    return {
+        **simulation,
+        "weights": weight_rows,
+        "breaches": simulated_breaches,
+        "within_limits": len(simulated_breaches) == 0,
+    }

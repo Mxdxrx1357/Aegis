@@ -40,6 +40,7 @@ from .serializers import (
     PaperStrategyLinkSerializer,
     PaperStrategyLinkUpdateSerializer,
     PortfolioLimitsUpdateSerializer,
+    PortfolioOptimizationSerializer,
     RebalanceSimulationSerializer,
 )
 from .services import (
@@ -59,6 +60,7 @@ from .services import (
     workspace_portfolio_risk,
     portfolio_snapshot,
     reset_account,
+    optimize_rebalance,
     simulate_rebalance,
     set_account_archived,
     set_account_trading_paused,
@@ -814,3 +816,27 @@ class PaperOrderCancelView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(PaperOrderSerializer(order).data)
+
+
+class PaperPortfolioOptimizeView(APIView):
+    """Compute mean-variance target weights and rebalance order deltas."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        serializer = PortfolioOptimizationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            payload = optimize_rebalance(
+                workspace=membership.workspace,
+                instrument_ids=data["instrument_ids"],
+                risk_aversion=data.get("risk_aversion", 1.0),
+                max_weight=data.get("max_weight"),
+                allow_short=data.get("allow_short", False),
+                lookback=data.get("lookback", 252),
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(payload)

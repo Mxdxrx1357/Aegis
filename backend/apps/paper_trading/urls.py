@@ -17,6 +17,7 @@ from .views import (
     PaperIncidentTimelineView,
     PaperOrderCancelView,
     PaperOrderListCreateView,
+    PaperPortfolioOptimizeView,
     PaperPortfolioSimulationView,
     PaperWorkspaceRiskView,
     PaperPortfolioView,
@@ -36,6 +37,11 @@ urlpatterns = [
         "portfolio/simulate/",
         PaperPortfolioSimulationView.as_view(),
         name="portfolio-simulate",
+    ),
+    path(
+        "portfolio/optimize/",
+        PaperPortfolioOptimizeView.as_view(),
+        name="portfolio-optimize",
     ),
     path(
         "portfolio/risk/",

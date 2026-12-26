@@ -4,6 +4,8 @@ from django.test import SimpleTestCase
 from apps.analytics.portfolio import (
     correlation_matrix,
     covariance_matrix,
+    mean_returns,
+    mean_variance_weights,
     portfolio_variance,
 )
 
@@ -31,3 +33,28 @@ class PortfolioAnalyticsTests(SimpleTestCase):
     def test_mismatched_lengths_raise(self):
         with self.assertRaises(ValueError):
             covariance_matrix([[1.0, 2.0], [1.0, 2.0, 3.0]])
+
+
+class MeanVarianceOptimizerTests(SimpleTestCase):
+    def setUp(self):
+        self.prices = [
+            [100.0, 102.0, 104.0, 107.0, 110.0, 113.0],
+            [50.0, 49.0, 50.0, 48.0, 49.0, 47.0],
+        ]
+
+    def test_weights_sum_to_one_and_are_long_only(self):
+        weights = mean_variance_weights(self.prices)
+        self.assertAlmostEqual(float(weights.sum()), 1.0, places=6)
+        self.assertTrue((weights >= -1e-9).all())
+
+    def test_max_weight_is_respected(self):
+        weights = mean_variance_weights(self.prices, max_weight=0.6)
+        self.assertAlmostEqual(float(weights.sum()), 1.0, places=6)
+        self.assertTrue((weights <= 0.6 + 1e-6).all())
+
+    def test_mean_returns_shape(self):
+        self.assertEqual(mean_returns(self.prices).shape, (2,))
+
+    def test_infeasible_max_weight_raises(self):
+        with self.assertRaises(ValueError):
+            mean_variance_weights(self.prices, max_weight=0.4)
