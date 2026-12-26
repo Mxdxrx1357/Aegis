@@ -473,7 +473,7 @@ def account_intraday_pnl(account: PaperAccount, now=None) -> dict:
 
 def _mark_account_auto_paused(account: PaperAccount, reason: str, now) -> PaperAccount:
     with transaction.atomic():
-        locked = PaperAccount.objects.select_for_update().select_related("workspace").get(
+        locked = PaperAccount.objects.select_for_update(of=("self",)).select_related("workspace").get(
             pk=account.pk
         )
         if locked.auto_paused or locked.trading_paused:
@@ -503,7 +503,7 @@ def _mark_account_auto_paused(account: PaperAccount, reason: str, now) -> PaperA
 
 def _mark_link_auto_paused(link: PaperStrategyLink, reason: str, now) -> PaperStrategyLink:
     with transaction.atomic():
-        locked = PaperStrategyLink.objects.select_for_update().select_related(
+        locked = PaperStrategyLink.objects.select_for_update(of=("self",)).select_related(
             "account", "account__workspace"
         ).get(pk=link.pk)
         if locked.auto_paused:
@@ -2067,7 +2067,7 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
     now = timezone.now()
     with transaction.atomic():
         locked = (
-            PaperStrategyLink.objects.select_for_update()
+            PaperStrategyLink.objects.select_for_update(of=("self",))
             .select_related("account", "instrument", "strategy_version", "broker_connection")
             .filter(pk=link.pk)
             .first()
