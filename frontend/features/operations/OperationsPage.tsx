@@ -51,6 +51,33 @@ function kindLabel(kind: string): string {
   return kind;
 }
 
+type UsageWarning = { level: "warning" | "critical"; text: string };
+
+function usageWarnings(usage: WorkspaceUsage): UsageWarning[] {
+  const items: UsageWarning[] = [];
+  const check = (label: string, used: number, limit: number | null) => {
+    if (!limit || limit <= 0) return;
+    const ratio = used / limit;
+    if (ratio >= 1) {
+      items.push({
+        level: "critical",
+        text: `${label} usage has reached its limit (${used} of ${limit}).`,
+      });
+    } else if (ratio >= 0.8) {
+      items.push({
+        level: "warning",
+        text: `${label} usage is near its limit (${used} of ${limit}, ${Math.round(
+          ratio * 100,
+        )}%).`,
+      });
+    }
+  };
+  check("Backtests", usage.backtests_used, usage.backtests_limit);
+  check("Paper orders", usage.paper_orders_used, usage.paper_orders_limit);
+  check("API requests", usage.api_requests_used, usage.api_requests_limit);
+  return items;
+}
+
 const SEVERITIES: Severity[] = ["info", "warning", "critical"];
 
 function severityLabel(value: string): string {
@@ -940,6 +967,15 @@ export default function OperationsPage() {
                 <h2>Usage and quotas</h2>
                 {usage ? (
                   <>
+                    {usageWarnings(usage).map((item) => (
+                      <p
+                        key={item.text}
+                        className={item.level === "critical" ? "error" : "warning"}
+                        role="alert"
+                      >
+                        {item.text}
+                      </p>
+                    ))}
                     <div className="metrics">
                       <div className="metric">
                         <span className="muted">Backtests</span>

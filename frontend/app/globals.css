@@ -9,6 +9,8 @@
   --accent-text: #ffffff;
   --danger: #a4262c;
   --danger-bg: #fdecec;
+  --warning: #9a6700;
+  --warning-bg: #fff8e1;
   --code-bg: #f0f3f6;
 }
 
@@ -323,6 +325,16 @@ button:disabled {
   border: 1px solid var(--danger);
   background: var(--danger-bg);
   color: var(--danger);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 0.9rem;
+}
+
+.warning {
+  border: 1px solid var(--warning);
+  background: var(--warning-bg);
+  color: var(--warning);
   border-radius: 6px;
   padding: 8px 12px;
   margin-bottom: 12px;
