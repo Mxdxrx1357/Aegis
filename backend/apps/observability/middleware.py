@@ -1,4 +1,4 @@
-from apps.observability.tracing import get_tracer
+from apps.observability import tracing
 
 
 class TracingMiddleware:
@@ -6,17 +6,15 @@ class TracingMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        tracer = get_tracer()
         request_id = getattr(request, "request_id", "")
-        span = tracer.start_as_current_span(
+        with tracing.span(
             "http.request",
             attributes={
                 "http.method": request.method,
                 "http.target": request.path,
                 "http.request_id": str(request_id),
             },
-        )
-        with span:
+        ) as span:
             try:
                 response = self.get_response(request)
             except Exception as exc:  # noqa: BLE001

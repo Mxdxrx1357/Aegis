@@ -192,9 +192,6 @@ class SimulatedBrokerAdapter:
             "filled_price": filled_price,
         }
 
-    def get_order_by_client_order_id(self, client_order_id: str) -> dict | None:
-        return None
-
 
 class AlpacaBrokerAdapter:
     """Alpaca REST adapter. Paper and live accounts use different base URLs."""
@@ -362,28 +359,14 @@ class AlpacaBrokerAdapter:
             return None
         if not isinstance(raw, dict):
             return None
-        status = raw.get("status", "new")
-        if status == "filled":
-            mapped = "filled"
-        elif status in {"canceled", "expired", "pending_cancel"}:
-            mapped = "canceled"
-        elif status in {"rejected", "done_for_day"}:
-            mapped = "rejected"
-        else:
-            mapped = "submitted"
-        return {
-            "broker_order_id": str(raw.get("id", "")),
-            "status": mapped,
-            "filled_quantity": _decimal(raw.get("filled_qty")),
-            "filled_price": (
-                _decimal(raw.get("filled_avg_price"))
-                if raw.get("filled_avg_price")
-                else None
-            ),
-        }
+        return self._map_alpaca_order(raw)
 
     def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
         raw = self._request("GET", f"/v2/orders/{broker_order_id}")
+        return self._map_alpaca_order(raw, default_id=broker_order_id)
+
+    @staticmethod
+    def _map_alpaca_order(raw: dict, default_id: str = "") -> dict:
         status = raw.get("status", "new")
         if status == "filled":
             mapped = "filled"
@@ -394,7 +377,7 @@ class AlpacaBrokerAdapter:
         else:
             mapped = "submitted"
         return {
-            "broker_order_id": str(raw.get("id", broker_order_id)),
+            "broker_order_id": str(raw.get("id", default_id)),
             "status": mapped,
             "filled_quantity": _decimal(raw.get("filled_qty")),
             "filled_price": (

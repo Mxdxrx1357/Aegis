@@ -345,7 +345,9 @@ def place_broker_order(
         # the order up by client order id before marking it rejected.
         recovered = None
         if client_order_id:
-            recovered = adapter.get_order_by_client_order_id(client_order_id)
+            lookup = getattr(adapter, "get_order_by_client_order_id", None)
+            if callable(lookup):
+                recovered = lookup(client_order_id)
         if recovered is not None:
             result = recovered
             order.error = ""
