@@ -46,6 +46,60 @@ def annualized_volatility(returns, *, periods_per_year: int) -> float:
     return float(np.std(returns, ddof=1) * np.sqrt(periods_per_year))
 
 
+def deflated_sharpe_ratio(
+    sharpe: float,
+    *,
+    n_trials: int = 1,
+    n_observations: int,
+    skewness: float = 0.0,
+    kurtosis: float = 3.0,
+) -> float:
+    """Deflated Sharpe ratio (Bailey and Lopez de Prado).
+
+    Adjusts an observed Sharpe ratio for the number of trials (multiple
+    testing) and the non-normality of returns. Returns a probability in
+    [0, 1] that the true Sharpe ratio is greater than zero.
+    """
+    if n_trials < 1:
+        raise ValueError("n_trials must be at least 1.")
+    if n_observations < 2:
+        raise ValueError("n_observations must be at least 2.")
+    import math
+
+    euler = 0.5772156649015329
+    # Expected maximum Sharpe ratio under the null across n_trials.
+    if n_trials == 1:
+        expected_max = 0.0
+    else:
+        z1 = _normal_quantile(1.0 - 1.0 / n_trials)
+        z2 = _normal_quantile(1.0 - 1.0 / (n_trials * math.e))
+        expected_max = (1.0 - euler) * z1 + euler * z2
+    # Standard error of the Sharpe ratio.
+    denominator = 1.0 - skewness * sharpe + (kurtosis - 1.0) / 4.0 * sharpe * sharpe
+    if denominator <= 0:
+        return float("nan")
+    se = math.sqrt(denominator / (n_observations - 1.0))
+    if se == 0.0:
+        return float("nan")
+    z = (sharpe - expected_max) / se
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def _normal_quantile(p: float) -> float:
+    """Inverse standard normal CDF (Abramowitz and Stegun)."""
+    if p <= 0.0 or p >= 1.0:
+        raise ValueError("p must be in (0, 1).")
+    import math
+
+    if p < 0.5:
+        return -_normal_quantile(1.0 - p)
+    # Rational approximation.
+    t = math.sqrt(-2.0 * math.log(1.0 - p))
+    c0, c1, c2 = 2.515517, 0.802853, 0.010328
+    d1, d2, d3 = 1.432788, 0.189269, 0.001308
+    return t - (c0 + c1 * t + c2 * t * t) / (1.0 + d1 * t + d2 * t * t + d3 * t * t * t)
+
+
 def sharpe_ratio(
     returns,
     *,
