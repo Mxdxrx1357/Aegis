@@ -64,3 +64,61 @@ class ShareLinkTests(TestCase):
         response = APIClient().get(created.json()["path"])
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.json()["run"]["id"], str(run.id))
+
+    def test_list_hides_revoked_links_and_validates_input(self):
+        created = self.client.post(self.url, {"section": "performance"}, format="json")
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        listed = self.client.get(self.url)
+        self.assertEqual(listed.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(listed.json()), 1)
+        self.assertNotIn("token", listed.json()[0])
+        link_id = created.json()["id"]
+        revoke_url = reverse(
+            "workspace-share-link-revoke",
+            kwargs={"workspace_id": self.workspace.id, "link_id": link_id},
+        )
+        self.assertEqual(self.client.delete(revoke_url).status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self.client.get(self.url).json(), [])
+        missing_target = self.client.post(self.url, {}, format="json")
+        self.assertEqual(missing_target.status_code, status.HTTP_400_BAD_REQUEST)
+        both = self.client.post(
+            self.url,
+            {"backtest_run_id": link_id, "section": "digest"},
+            format="json",
+        )
+        self.assertEqual(both.status_code, status.HTTP_400_BAD_REQUEST)
+        bad_days = self.client.post(
+            self.url, {"section": "digest", "expires_in_days": 0}, format="json"
+        )
+        self.assertEqual(bad_days.status_code, status.HTTP_400_BAD_REQUEST)
+        too_long = self.client.post(
+            self.url, {"section": "digest", "expires_in_days": 91}, format="json"
+        )
+        self.assertEqual(too_long.status_code, status.HTTP_400_BAD_REQUEST)
+        bad_section = self.client.post(
+            self.url, {"section": "unknown"}, format="json"
+        )
+        self.assertEqual(bad_section.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_viewer_cannot_create_or_revoke_links(self):
+        from apps.workspaces.models import Membership
+        from apps.workspaces.services import add_member
+
+        viewer = User.objects.create_user(email="viewer@example.com")
+        add_member(workspace=self.workspace, user=viewer, role=Membership.Role.VIEWER)
+        admin = User.objects.create_user(email="admin@example.com")
+        add_member(workspace=self.workspace, user=admin, role=Membership.Role.ADMIN)
+        created = self.client.post(self.url, {"section": "digest"}, format="json")
+        link_id = created.json()["id"]
+        revoke_url = reverse(
+            "workspace-share-link-revoke",
+            kwargs={"workspace_id": self.workspace.id, "link_id": link_id},
+        )
+        self.client.force_authenticate(user=viewer)
+        self.assertEqual(
+            self.client.post(self.url, {"section": "digest"}, format="json").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(self.client.delete(revoke_url).status_code, status.HTTP_403_FORBIDDEN)
+        self.client.force_authenticate(user=admin)
+        self.assertEqual(self.client.delete(revoke_url).status_code, status.HTTP_204_NO_CONTENT)

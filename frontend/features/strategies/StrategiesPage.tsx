@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
+import CommentsPanel from "@/features/collaboration/CommentsPanel";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
@@ -808,6 +809,14 @@ ${result.parameters_diff}`);
                       {diffText ? (
                         <pre className="code-block">{diffText}</pre>
                       ) : null}
+                    </section>
+
+                    <section className="card">
+                      <CommentsPanel
+                        workspaceId={workspaceId}
+                        targetType="strategy_version"
+                        targetId={selectedVersion.id}
+                      />
                     </section>
                     </>
                   ) : null}

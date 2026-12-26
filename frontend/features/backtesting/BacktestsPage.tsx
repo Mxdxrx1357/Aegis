@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
+import CommentsPanel from "@/features/collaboration/CommentsPanel";
+import ShareLinkButton from "@/features/collaboration/ShareLinkButton";
 import BatchBacktests from "./BatchBacktests";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
@@ -626,6 +628,10 @@ export default function BacktestsPage() {
                     {selectedRun.instrument_symbol}
                     {selectedRun.cached ? " (cached result)" : ""}
                   </h2>
+                  <ShareLinkButton
+                    workspaceId={selectedRun.workspace_id}
+                    backtestRunId={selectedRun.id}
+                  />
                   {selectedRun.status === "pending" || selectedRun.status === "running" ? (
                     <p className="muted">
                       Backtest is {selectedRun.status === "pending" ? "queued" : "running"}…
@@ -733,6 +739,11 @@ export default function BacktestsPage() {
                       )}
                     </>
                   )}
+                  <CommentsPanel
+                    workspaceId={selectedRun.workspace_id}
+                    targetType="backtest_run"
+                    targetId={selectedRun.id}
+                  />
                 </section>
               ) : null}
 
