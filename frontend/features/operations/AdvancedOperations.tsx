@@ -971,9 +971,12 @@ export default function AdvancedOperations({
         <h2>Scheduled reports</h2>
         <p>
           CSV exports:{" "}
-          <a href={`/api/v1/workspaces/${workspaceId}/reports/export/performance/`}>performance</a>,{" "}
-          <a href={`/api/v1/workspaces/${workspaceId}/reports/export/trades/`}>trades</a>,{" "}
-          <a href={`/api/v1/workspaces/${workspaceId}/reports/export/alerts/`}>alerts</a>
+                            <a href={`/api/v1/workspaces/${workspaceId}/reports/export/performance/`}>performance</a>,{" "}
+                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/trades/`}>trades</a>,{" "}
+                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/alerts/`}>alerts</a>{" "}
+                  (CSV) or{" "}
+                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/performance/?export=pdf`}>performance PDF</a>,{" "}
+                  <a href={`/api/v1/workspaces/${workspaceId}/reports/export/digest/?export=pdf`}>digest PDF</a>
         </p>
         <form onSubmit={handleCreateReport}>
           <div className="field">

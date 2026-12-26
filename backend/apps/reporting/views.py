@@ -127,6 +127,24 @@ class ReportExportView(APIView):
         membership = get_membership_or_404(request.user, workspace_id)
         if section not in ("performance", "trades", "alerts", "digest"):
             raise NotFound("Report section not found.")
+        export_format = (request.query_params.get("export") or "csv").lower()
+        if export_format not in ("csv", "pdf"):
+            raise DRFValidationError(
+                {"export": "Report format must be csv or pdf."}
+            )
+        if export_format == "pdf":
+            from .pdf import build_report_pdf
+
+            try:
+                content = build_report_pdf(membership.workspace, section)
+            except DjangoValidationError as exc:
+                raise _to_drf_error(exc) from exc
+            filename = export_filename(membership.workspace, section).rsplit(".", 1)[0]
+            response = HttpResponse(content, content_type="application/pdf")
+            response["Content-Disposition"] = (
+                f'attachment; filename="{filename}.pdf"'
+            )
+            return response
         try:
             text = build_report_csv(membership.workspace, section)
         except DjangoValidationError as exc:
