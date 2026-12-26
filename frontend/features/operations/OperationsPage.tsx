@@ -134,6 +134,7 @@ export default function OperationsPage() {
   }, [user]);
 
   useEffect(() => {
+    knownAlertIds.current = new Set();
     setAlerts([]);
     setEvents([]);
     setDeliveries([]);
