@@ -52,6 +52,16 @@ export function getBacktest(workspaceId: string, runId: string): Promise<Backtes
   return apiFetch<BacktestRun>(`/workspaces/${workspaceId}/backtests/${runId}/`);
 }
 
+export function compareBacktests(
+  workspaceId: string,
+  runIds: string[],
+): Promise<{ runs: BacktestRun[] }> {
+  const ids = encodeURIComponent(runIds.join(","));
+  return apiFetch<{ runs: BacktestRun[] }>(
+    `/workspaces/${workspaceId}/backtests/compare/?ids=${ids}`,
+  );
+}
+
 export function createBacktest(
   workspaceId: string,
   input: CreateBacktestInput,

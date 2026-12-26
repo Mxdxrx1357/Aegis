@@ -155,6 +155,33 @@ class BacktestDetailView(APIView):
         return Response(BacktestRunDetailSerializer(run).data)
 
 
+class BacktestCompareView(APIView):
+    """Compare two to five backtest runs side by side."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        raw_ids = request.query_params.get("ids", "")
+        ids = [part.strip() for part in raw_ids.split(",") if part.strip()]
+        if len(ids) < 2 or len(ids) > 5:
+            raise DRFValidationError({"ids": "Provide between 2 and 5 backtest run ids."})
+        if len(set(ids)) != len(ids):
+            raise DRFValidationError({"ids": "Remove duplicate backtest run ids."})
+
+        runs = list(
+            BacktestRun.objects.filter(workspace_id=workspace_id, pk__in=ids)
+            .select_related("strategy_version__strategy", "instrument")
+        )
+        by_id = {str(run.id): run for run in runs}
+        missing = [run_id for run_id in ids if run_id not in by_id]
+        if missing:
+            raise NotFound("Backtest run not found.")
+        ordered = [by_id[run_id] for run_id in ids]
+        data = BacktestRunDetailSerializer(ordered, many=True).data
+        return Response({"runs": data})
+
+
 class BacktestReplayView(APIView):
     """Return a bar-by-bar replay of a backtest run."""
 

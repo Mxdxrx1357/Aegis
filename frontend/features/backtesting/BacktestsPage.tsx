@@ -13,6 +13,7 @@ import { listStrategies, listVersions, listWorkspaces } from "@/features/strateg
 import type { Strategy, StrategyVersion, Workspace } from "@/features/strategies/types";
 
 import {
+  compareBacktests,
   createBacktest,
   getBacktest,
   listAllInstruments,
@@ -111,6 +112,10 @@ export default function BacktestsPage() {
   const [runs, setRuns] = useState<BacktestRunSummary[]>([]);
   const [selectedRun, setSelectedRun] = useState<BacktestRun | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [comparison, setComparison] = useState<BacktestRun[] | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [compareBusy, setCompareBusy] = useState(false);
 
   const [timeframe, setTimeframe] = useState("1h");
   const [start, setStart] = useState("2025-01-01T00:00");
@@ -121,6 +126,29 @@ export default function BacktestsPage() {
   const [parametersText, setParametersText] = useState("");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+
+  function toggleCompare(id: string) {
+    setCompareIds((current) => {
+      if (current.includes(id)) return current.filter((item) => item !== id);
+      if (current.length >= 5) return current;
+      return [...current, id];
+    });
+  }
+
+  async function handleCompare() {
+    if (compareIds.length < 2 || compareIds.length > 5 || !workspaceId) return;
+    setCompareBusy(true);
+    setCompareError(null);
+    try {
+      const data = await compareBacktests(workspaceId, compareIds);
+      setComparison(data.runs);
+    } catch (error) {
+      setCompareError(errorMessage(error));
+      setComparison(null);
+    } finally {
+      setCompareBusy(false);
+    }
+  }
 
   const selectedRunId = selectedRun?.id;
   const selectedIsActive =
@@ -492,27 +520,104 @@ export default function BacktestsPage() {
                 {runs.length === 0 ? (
                   <p className="muted">No backtest runs in this workspace yet.</p>
                 ) : (
-                  runs.map((run) => (
+                  <>
+                    {runs.map((run) => (
+                      <div key={run.id} style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                        <label style={{ display: "flex", gap: 6, alignItems: "center", minHeight: 44 }}>
+                          <input
+                            type="checkbox"
+                            checked={compareIds.includes(run.id)}
+                            onChange={() => toggleCompare(run.id)}
+                            disabled={!compareIds.includes(run.id) && compareIds.length >= 5}
+                            aria-label={`Select ${run.strategy_name} run for comparison`}
+                            style={{ width: "auto", minHeight: 0 }}
+                          />
+                          <span className="muted">Compare</span>
+                        </label>
+                        <button
+                          type="button"
+                          className={`list-item${selectedRun?.id === run.id ? " selected" : ""}`}
+                          onClick={() => handleSelectRun(run.id)}
+                          style={{ flex: 1, marginBottom: 8 }}
+                        >
+                          <strong>
+                            {run.strategy_name} v{run.version} on {run.instrument_symbol} ({run.timeframe})
+                          </strong>{" "}
+                          <span className="muted">
+                            — {run.status}
+                            {run.cached ? ", cached" : ""}
+                            {typeof run.metrics.total_return === "number"
+                              ? `, return ${percent(run.metrics.total_return)}`
+                              : ""}
+                          </span>
+                        </button>
+                      </div>
+                    ))}
                     <button
-                      key={run.id}
                       type="button"
-                      className={`list-item${selectedRun?.id === run.id ? " selected" : ""}`}
-                      onClick={() => handleSelectRun(run.id)}
+                      className="secondary"
+                      disabled={compareIds.length < 2 || compareBusy}
+                      onClick={handleCompare}
                     >
-                      <strong>
-                        {run.strategy_name} v{run.version} on {run.instrument_symbol} ({run.timeframe})
-                      </strong>{" "}
-                      <span className="muted">
-                        — {run.status}
-                        {run.cached ? ", cached" : ""}
-                        {typeof run.metrics.total_return === "number"
-                          ? `, return ${percent(run.metrics.total_return)}`
-                          : ""}
-                      </span>
+                      {compareBusy
+                        ? "Comparing…"
+                        : `Compare selected (${compareIds.length}/5)`}
                     </button>
-                  ))
+                  </>
                 )}
               </section>
+
+              {compareError ? (
+                <p className="error" role="alert">{compareError}</p>
+              ) : null}
+
+              {comparison ? (
+                <section className="card">
+                  <h2>Backtest comparison</h2>
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Metric</th>
+                          {comparison.map((run) => (
+                            <th key={run.id}>
+                              {run.strategy_name} v{run.version} ({run.instrument_symbol})
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[
+                          ["Total return", (run: BacktestRun) => percent(run.metrics.total_return)],
+                          ["Sharpe", (run: BacktestRun) => ratio(run.metrics.sharpe_ratio)],
+                          ["Max drawdown", (run: BacktestRun) => percent(run.metrics.max_drawdown)],
+                          ["Trades", (run: BacktestRun) => String(run.metrics.number_of_trades ?? 0)],
+                          ["Win rate", (run: BacktestRun) => percent(run.metrics.win_rate, 1)],
+                          ["Parameters", (run: BacktestRun) => JSON.stringify(run.parameters ?? {})],
+                        ].map(([label, value]) => (
+                          <tr key={String(label)}>
+                            <td>{String(label)}</td>
+                            {comparison.map((run) => (
+                              <td key={run.id}>
+                                {(value as (run: BacktestRun) => string)(run)}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <h3>Equity curves</h3>
+                  {comparison.map((run) => (
+                    <div key={run.id} style={{ marginBottom: 12 }}>
+                      <strong>
+                        {run.strategy_name} v{run.version} ({run.instrument_symbol})
+                      </strong>
+                      <EquityChart points={run.equity_curve} />
+                    </div>
+                  ))}
+                </section>
+              ) : null}
 
               {selectedRun ? (
                 <section className="card">
