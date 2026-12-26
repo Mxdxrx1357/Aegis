@@ -11,3 +11,9 @@ class ObservabilityConfig(AppConfig):
             import apps.observability.signals  # noqa: F401
         except Exception:  # noqa: BLE001
             pass
+        try:
+            from apps.observability import tracing
+
+            tracing.configure_tracing()
+        except Exception:  # noqa: BLE001
+            pass

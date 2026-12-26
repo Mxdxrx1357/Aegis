@@ -85,6 +85,7 @@ def raise_alert(
     detail: str = "",
     source_type: str = "",
     source_id: str = "",
+    request_id: str | None = None,
 ) -> Alert:
     """Create or refresh one open alert for ``workspace`` and source.
 
@@ -97,6 +98,14 @@ def raise_alert(
     detail = detail or ""
     source_type = source_type or ""
     source_id = str(source_id or "")
+    if request_id is None:
+        try:
+            from config.middleware import get_request_id
+
+            request_id = get_request_id()
+        except Exception:  # noqa: BLE001
+            request_id = ""
+    request_id = str(request_id or "")
     lookup = {
         "workspace": workspace,
         "kind": kind,
@@ -113,6 +122,9 @@ def raise_alert(
         if existing.detail != detail:
             existing.detail = detail
             update_fields.append("detail")
+        if existing.request_id != request_id:
+            existing.request_id = request_id
+            update_fields.append("request_id")
         if update_fields:
             update_fields.append("updated_at")
             existing.save(update_fields=update_fields)
@@ -129,6 +141,7 @@ def raise_alert(
                         **lookup,
                         summary=summary,
                         detail=detail,
+                        request_id=request_id,
                     )
             except IntegrityError:
                 # Another worker opened the same alert at the same time.

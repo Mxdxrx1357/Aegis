@@ -123,6 +123,7 @@ class AlertSerializer(serializers.ModelSerializer):
             "detail",
             "source_type",
             "source_id",
+            "request_id",
             "is_resolved",
             "resolved_at",
             "acknowledged_at",

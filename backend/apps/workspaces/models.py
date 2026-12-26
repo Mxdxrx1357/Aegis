@@ -265,6 +265,7 @@ class Alert(models.Model):
     detail = models.TextField(blank=True)
     source_type = models.CharField(max_length=60, blank=True)
     source_id = models.CharField(max_length=64, blank=True)
+    request_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
     is_resolved = models.BooleanField(default=False, db_index=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
     acknowledged_at = models.DateTimeField(null=True, blank=True)

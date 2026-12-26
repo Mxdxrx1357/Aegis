@@ -180,6 +180,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "config.exception_handler.exception_handler",
     # Rates for views that set throttle_classes. Used by the auth endpoints.
     "DEFAULT_THROTTLE_RATES": {
         "auth_login_ip": os.environ.get("AUTH_LOGIN_IP_RATE", "10/min"),
@@ -583,14 +584,23 @@ REALTIME_STREAM_RECONNECT_SECONDS = float(
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    "filters": {
+        "request_id": {
+            "()": "config.middleware.RequestIdLogFilter",
+        },
+    },
     "formatters": {
         "plain": {
-            "format": "{asctime} {levelname} {name}: {message}",
+            "format": "{asctime} {levelname} {name} [request_id={request_id}] {message}",
             "style": "{",
         },
     },
     "handlers": {
-        "console": {"class": "logging.StreamHandler", "formatter": "plain"},
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "plain",
+            "filters": ["request_id"],
+        },
     },
     "root": {
         "handlers": ["console"],
