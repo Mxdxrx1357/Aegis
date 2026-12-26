@@ -39,6 +39,25 @@ export function resolveAlert(
   );
 }
 
+export function markAlertRead(
+  workspaceId: string,
+  alertId: string,
+): Promise<WorkspaceAlert> {
+  return apiFetch<WorkspaceAlert>(
+    `/workspaces/${workspaceId}/alerts/${alertId}/read/`,
+    { method: "POST" },
+  );
+}
+
+export function markAllAlertsRead(
+  workspaceId: string,
+): Promise<{ marked: number; unread_count: number }> {
+  return apiFetch<{ marked: number; unread_count: number }>(
+    `/workspaces/${workspaceId}/alerts/read-all/`,
+    { method: "POST" },
+  );
+}
+
 export type AuditFilters = {
   action?: string;
   q?: string;

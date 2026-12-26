@@ -327,6 +327,29 @@ class Alert(models.Model):
         return f"{self.kind}: {self.summary}"
 
 
+class AlertRead(models.Model):
+    """Per-user read state for a workspace alert."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    alert = models.ForeignKey(
+        Alert, on_delete=models.CASCADE, related_name="reads"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="alert_reads",
+    )
+    read_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-read_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["alert", "user"], name="alert_read_unique_alert_user"
+            )
+        ]
+
+
 class AlertDelivery(models.Model):
     """One outbound delivery attempt for an alert event.
 

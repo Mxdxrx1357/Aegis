@@ -17,6 +17,8 @@ import {
   listQualityIncidents,
   listWorkspaceInvitations,
   listWorkspaceMembers,
+  markAlertRead,
+  markAllAlertsRead,
   removeWorkspaceMember,
   revokeWorkspaceInvitation,
   listScheduledReports,
@@ -152,6 +154,23 @@ export default function AdvancedOperations({
         );
       } else {
         await assignAlert(workspaceId, alertId, userId);
+      }
+      await onAlertsChanged();
+    } catch (actionError) {
+      setError(errorMessage(actionError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleMarkRead(alertId?: string) {
+    setBusy(alertId ?? "all-alerts");
+    setError(null);
+    try {
+      if (alertId) {
+        await markAlertRead(workspaceId, alertId);
+      } else {
+        await markAllAlertsRead(workspaceId);
       }
       await onAlertsChanged();
     } catch (actionError) {
@@ -409,6 +428,27 @@ export default function AdvancedOperations({
                 ? ` (${health.queue.pending_backtests_old} old backtests, ${health.queue.due_alert_deliveries_old} old deliveries)`
                 : ""}
             </p>
+            {health.event_transport ? (
+              <p className="muted">
+                Event wakes:{" "}
+                <strong>
+                  {health.event_transport.degraded
+                    ? "degraded"
+                    : health.event_transport.mode === "redis"
+                      ? "Redis"
+                      : "Local only"}
+                </strong>
+                {health.event_transport.degraded
+                  ? ` — cross-process wakes paused, streams poll.${
+                      health.event_transport.last_error
+                        ? ` Last error: ${health.event_transport.last_error}`
+                        : ""
+                    }`
+                  : health.event_transport.mode === "local"
+                    ? " — cross-process wakes are off."
+                    : " — cross-process wakes are active."}
+              </p>
+            ) : null}
             <div className="table-wrap">
               <table className="table">
                 <thead>
@@ -434,6 +474,14 @@ export default function AdvancedOperations({
 
       <section className="card">
         <h2>Alert actions</h2>
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy === "all-alerts"}
+          onClick={() => handleMarkRead()}
+        >
+          Mark all as read
+        </button>
         {openAlerts.length === 0 ? (
           <p className="muted">No open alerts to acknowledge, snooze or assign.</p>
         ) : (
@@ -447,6 +495,7 @@ export default function AdvancedOperations({
                   <tr key={alert.id}>
                     <td>{alert.summary}</td>
                     <td>
+                      {alert.is_read === false ? "Unread · " : ""}
                       {alert.acknowledged_at ? "Acknowledged" : "Open"}
                       {alert.snoozed_until
                         ? `, snoozed to ${new Date(alert.snoozed_until).toLocaleTimeString()}`
@@ -477,6 +526,14 @@ export default function AdvancedOperations({
                         onClick={() => handleAlertAction(alert.id, "assign")}
                       >
                         Assign to me
+                      </button>{" "}
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy === alert.id || alert.is_read === true}
+                        onClick={() => handleMarkRead(alert.id)}
+                      >
+                        Mark read
                       </button>
                     </td>
                   </tr>

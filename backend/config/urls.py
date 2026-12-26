@@ -14,7 +14,10 @@ from apps.workspaces.views import (
     WorkspaceAlertAcknowledgeView,
     WorkspaceAlertAssignView,
     WorkspaceAlertDeliveryListView,
+    WorkspaceAlertInboxView,
     WorkspaceAlertListView,
+    WorkspaceAlertReadAllView,
+    WorkspaceAlertReadView,
     WorkspaceAlertResolveView,
     WorkspaceAlertSnoozeView,
     WorkspaceAuditListView,
@@ -45,6 +48,21 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/alerts/",
         WorkspaceAlertListView.as_view(),
         name="workspace-alerts",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/alerts/inbox/",
+        WorkspaceAlertInboxView.as_view(),
+        name="workspace-alert-inbox",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/alerts/read-all/",
+        WorkspaceAlertReadAllView.as_view(),
+        name="workspace-alert-read-all",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/alerts/<uuid:alert_id>/read/",
+        WorkspaceAlertReadView.as_view(),
+        name="workspace-alert-read",
     ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/alerts/<uuid:alert_id>/resolve/",

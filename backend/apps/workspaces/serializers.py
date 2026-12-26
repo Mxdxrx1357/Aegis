@@ -101,6 +101,13 @@ class AlertSerializer(serializers.ModelSerializer):
     assigned_to_email = serializers.EmailField(
         source="assigned_to.email", read_only=True, allow_null=True
     )
+    is_read = serializers.SerializerMethodField()
+
+    def get_is_read(self, obj) -> bool:
+        read_ids = self.context.get("read_alert_ids")
+        if read_ids is not None:
+            return str(obj.id) in read_ids
+        return False
 
     class Meta:
         model = Alert
@@ -120,6 +127,7 @@ class AlertSerializer(serializers.ModelSerializer):
             "assigned_to",
             "assigned_to_email",
             "escalated_at",
+            "is_read",
             "created_at",
             "updated_at",
         ]

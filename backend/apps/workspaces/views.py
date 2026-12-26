@@ -465,8 +465,27 @@ class WorkspaceAuditExportView(APIView):
         return response
 
 
+def _read_alert_ids(user, alerts) -> set[str]:
+    from .models import AlertRead
+
+    alert_ids = [alert.id for alert in alerts if getattr(alert, "id", None)]
+    if not alert_ids:
+        return set()
+    return {
+        str(alert_id)
+        for alert_id in AlertRead.objects.filter(
+            user=user, alert_id__in=alert_ids
+        ).values_list("alert_id", flat=True)
+    }
+
+
+def _serialize_alerts(user, alerts) -> list[dict]:
+    read_ids = _read_alert_ids(user, alerts)
+    return AlertSerializer(alerts, many=True, context={"read_alert_ids": read_ids}).data
+
+
 class WorkspaceAlertListView(APIView):
-    """List workspace alerts. Use ``?status=open|resolved|all``."""
+    """List workspace alerts. Use ``?status=open|resolved|all|unread``."""
 
     permission_classes = [IsAuthenticated]
 
@@ -478,9 +497,94 @@ class WorkspaceAlertListView(APIView):
             queryset = queryset.filter(is_resolved=False)
         elif status_filter == "resolved":
             queryset = queryset.filter(is_resolved=True)
+        elif status_filter == "unread":
+            from .models import AlertRead
+
+            read_ids = AlertRead.objects.filter(user=request.user).values_list(
+                "alert_id", flat=True
+            )
+            queryset = queryset.exclude(id__in=read_ids)
         elif status_filter != "all":
-            raise DRFValidationError({"status": "Status must be open, resolved or all."})
-        return Response(AlertSerializer(queryset[:200], many=True).data)
+            raise DRFValidationError(
+                {"status": "Status must be open, resolved, unread or all."}
+            )
+        alerts = list(queryset[:200])
+        return Response(_serialize_alerts(request.user, alerts))
+
+
+class WorkspaceAlertInboxView(APIView):
+    """Return the caller's unread alert count and recent alerts with read state."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        from .models import AlertRead
+
+        queryset = Alert.objects.filter(workspace=membership.workspace)
+        read_ids = set(
+            str(alert_id)
+            for alert_id in AlertRead.objects.filter(user=request.user).values_list(
+                "alert_id", flat=True
+            )
+        )
+        unread_count = queryset.filter(is_resolved=False).exclude(
+            id__in=read_ids
+        ).count()
+        alerts = list(queryset[:200])
+        return Response(
+            {
+                "unread_count": unread_count,
+                "alerts": AlertSerializer(
+                    alerts,
+                    many=True,
+                    context={"read_alert_ids": read_ids},
+                ).data,
+            }
+        )
+
+
+class WorkspaceAlertReadView(APIView):
+    """Mark one alert as read for the current user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, alert_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        alert = _get_alert_or_404(membership.workspace, alert_id)
+        from .models import AlertRead
+
+        AlertRead.objects.get_or_create(alert=alert, user=request.user)
+        return Response(
+            AlertSerializer(
+                alert, context={"read_alert_ids": {str(alert.id)}}
+            ).data
+        )
+
+
+class WorkspaceAlertReadAllView(APIView):
+    """Mark all workspace alerts as read for the current user."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        from .models import AlertRead
+
+        alerts = list(Alert.objects.filter(workspace=membership.workspace)[:500])
+        existing = set(
+            AlertRead.objects.filter(user=request.user, alert__in=alerts)
+            .values_list("alert_id", flat=True)
+        )
+        AlertRead.objects.bulk_create(
+            [
+                AlertRead(alert=alert, user=request.user)
+                for alert in alerts
+                if alert.id not in existing
+            ],
+            ignore_conflicts=True,
+        )
+        return Response({"marked": len(alerts), "unread_count": 0})
 
 
 def _get_alert_or_404(workspace, alert_id):

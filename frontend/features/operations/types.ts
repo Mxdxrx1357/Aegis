@@ -24,6 +24,7 @@ export type WorkspaceAlert = {
   source_type: string;
   source_id: string;
   is_resolved: boolean;
+  is_read?: boolean;
   resolved_at: string | null;
   acknowledged_at?: string | null;
   acknowledged_by_email?: string | null;
@@ -153,7 +154,7 @@ export type AuditEvent = {
   created_at: string;
 };
 
-export type AlertStatusFilter = "open" | "resolved" | "all";
+export type AlertStatusFilter = "open" | "resolved" | "all" | "unread";
 
 export type Severity = "info" | "warning" | "critical";
 
