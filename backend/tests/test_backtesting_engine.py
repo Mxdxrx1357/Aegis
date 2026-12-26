@@ -154,6 +154,9 @@ class SessionAndParticipationTests(SimpleTestCase):
         self.assertEqual(periods_per_year_for("1d", "equity"), 252)
         self.assertEqual(periods_per_year_for("1d", "crypto"), 365)
         self.assertEqual(periods_per_year_for("1d"), 365)
+        # Intraday equity counts use the 6.5 hour session, not 24 hours.
+        self.assertEqual(periods_per_year_for("1h", "equity"), 252 * 6)
+        self.assertEqual(periods_per_year_for("1h", "crypto"), 365 * 24)
 
     def test_participation_rate_caps_fill_size(self):
         # Bar volume is 5; participation rate 0.5 allows buying at most 2.5 units.
@@ -221,6 +224,89 @@ class MarketImpactAndPartialFillTests(SimpleTestCase):
         )
         self.assertEqual(result.trades[0].price, Decimal("100.5"))
 
+
+
+class LimitOrderTests(SimpleTestCase):
+    def test_limit_order_fills_when_bar_crosses_limit(self):
+        # A 50 bps limit offset places a buy limit below the open. The bar's
+        # low crosses it, so the fill happens at the limit price.
+        candle_bars = [
+            Bar(
+                timestamp=utc(1),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("10"),
+            ),
+            Bar(
+                timestamp=utc(2),
+                open=Decimal("100"),
+                high=Decimal("101"),
+                low=Decimal("99"),
+                close=Decimal("100"),
+                volume=Decimal("10"),
+            ),
+            Bar(
+                timestamp=utc(3),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("10"),
+            ),
+        ]
+        result = simulate(
+            candles=candle_bars,
+            signals=[1, 1, 1],
+            initial_capital=Decimal("1000"),
+            fee_rate=Decimal("0"),
+            slippage_bps=Decimal("0"),
+            timeframe="1d",
+            limit_offset_bps=Decimal("50"),
+        )
+        self.assertEqual(len(result.trades), 2)
+        self.assertEqual(result.trades[0].side, "buy")
+        self.assertEqual(result.trades[0].price, Decimal("99.5"))
+
+    def test_limit_order_does_not_fill_when_bar_does_not_cross(self):
+        candle_bars = [
+            Bar(
+                timestamp=utc(1),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("10"),
+            ),
+            Bar(
+                timestamp=utc(2),
+                open=Decimal("100"),
+                high=Decimal("101"),
+                low=Decimal("99.5"),
+                close=Decimal("100"),
+                volume=Decimal("10"),
+            ),
+            Bar(
+                timestamp=utc(3),
+                open=Decimal("100"),
+                high=Decimal("100"),
+                low=Decimal("100"),
+                close=Decimal("100"),
+                volume=Decimal("10"),
+            ),
+        ]
+        result = simulate(
+            candles=candle_bars,
+            signals=[1, 1, 1],
+            initial_capital=Decimal("1000"),
+            fee_rate=Decimal("0"),
+            slippage_bps=Decimal("0"),
+            timeframe="1d",
+            limit_offset_bps=Decimal("100"),  # limit at 99.0, bar low 99.5 -> no cross
+        )
+        # The limit never crosses, so no buy trade is recorded.
+        self.assertEqual(result.trades, [])
 
 
 class MultiTimeframeTests(SimpleTestCase):
