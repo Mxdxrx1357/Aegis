@@ -1,10 +1,11 @@
-const { app, BrowserWindow, dialog, Menu, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
-const https = require("https");
 const net = require("net");
 const path = require("path");
+
+const updater = require("./updater");
 
 let mainWindow = null;
 let backend = null;
@@ -22,76 +23,162 @@ function updateStatePath() {
   return path.join(app.getPath("userData"), "update-state.json");
 }
 
-function readUpdateState() {
+function updateSettingsPath() {
+  return path.join(app.getPath("userData"), "update-settings.json");
+}
+
+function updateDownloadDir() {
+  return path.join(app.getPath("temp"), "aegis-updates");
+}
+
+function savedFeedUrl() {
+  return updater.readFeedSettings(updateSettingsPath()).feedUrl || "";
+}
+
+function currentFeedUrl() {
+  return updater.resolveFeedUrl({
+    envUrl: process.env.AEGIS_UPDATE_URL,
+    savedUrl: savedFeedUrl(),
+  });
+}
+
+function updateStatusLabel() {
+  return updater.describeLastCheck(updater.readUpdateState(updateStatePath()));
+}
+
+function updateFeedLabel() {
   try {
-    return JSON.parse(fs.readFileSync(updateStatePath(), "utf8"));
-  } catch {
-    return {};
+    return `Update feed: ${currentFeedUrl()}`;
+  } catch (error) {
+    return `Update feed: invalid (${error.message})`;
   }
 }
 
-function writeUpdateState(state) {
-  try {
-    fs.mkdirSync(path.dirname(updateStatePath()), { recursive: true });
-    fs.writeFileSync(updateStatePath(), JSON.stringify(state, null, 2));
-  } catch {
-    // State is best-effort; rollback is unavailable if it cannot be saved.
-  }
-}
-
-function rememberVersionForRollback() {
-  const state = readUpdateState();
-  const current = app.getVersion();
-  if (!state.version) {
-    writeUpdateState({ ...state, previousVersion: current, version: current });
-  } else if (state.version !== current) {
-    writeUpdateState({ ...state, previousVersion: state.version, version: current });
-  }
-  return readUpdateState();
+function updateLog(line) {
+  writeLog("UPD ", `${line}\n`);
 }
 
 async function rollbackUpdate() {
-  const state = rememberVersionForRollback();
-  const target = state.previousVersion;
-  if (!target || target === app.getVersion()) {
-    dialog.showMessageBox({
-      type: "info",
-      title: "Roll Back Update",
-      message: "No previous version is recorded.",
-      detail: `Version ${app.getVersion()} is installed.`,
-    });
-    return;
-  }
-  const base = process.env.AEGIS_UPDATE_URL || DEFAULT_UPDATE_URL;
-  const url = base.replace(/\/latest(\?.*)?$/, `/tags/${encodeURIComponent(target)}`);
-  try {
-    const release = await fetchLatestRelease(url);
-    const page = release && (release.html_url || release.url);
-    if (!page) throw new Error("No download page found for the previous version.");
-    const result = await dialog.showMessageBox({
-      type: "info",
-      title: "Roll Back Update",
-      message: `Reinstall Aegis ${target}?`,
-      detail: "Open the previous release page and download its installer.",
-      buttons: ["Open download page", "Cancel"],
-      defaultId: 0,
-      cancelId: 1,
-    });
-    if (result.response === 0 && /^https?:\/\//i.test(page)) {
-      shell.openExternal(page).catch(() => undefined);
-    }
-  } catch (error) {
-    dialog.showMessageBox({
-      type: "warning",
-      title: "Roll Back Update",
-      message: "Could not load the previous release.",
-      detail: `${error.message}`,
-    });
-  }
+  await updater.rollbackUpdate({
+    currentVersion: app.getVersion(),
+    envUrl: process.env.AEGIS_UPDATE_URL,
+    savedUrl: savedFeedUrl(),
+    dialog,
+    shell,
+    statePath: updateStatePath(),
+    downloadDir: updateDownloadDir(),
+    log: updateLog,
+  });
+  setupMenu();
 }
 
-const DEFAULT_UPDATE_URL =
-  "https://api.github.com/repos/Mxdxrx1357/Aegis/releases/latest";
+let feedSettingsWindow = null;
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function feedSettingsHtml() {
+  const envUrl = (process.env.AEGIS_UPDATE_URL || "").trim();
+  const saved = savedFeedUrl();
+  const value = saved || updater.DEFAULT_UPDATE_URL;
+  const envNote = envUrl
+    ? `<p class="warn">AEGIS_UPDATE_URL is set to <code>${escapeHtml(envUrl)}</code>. The environment variable overrides this setting.</p>`
+    : "";
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Update Feed URL</title>
+<style>
+  body { font-family: Segoe UI, system-ui, sans-serif; margin: 0; padding: 20px; background: #f6f7f9; color: #1c2530; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  p { font-size: 13px; color: #5d6b7a; margin: 0 0 10px; }
+  .warn { color: #8a4b00; }
+  input { width: 100%; box-sizing: border-box; padding: 8px 10px; font: inherit; border: 1px solid #d8dee6; border-radius: 6px; }
+  .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+  button { font: inherit; border-radius: 6px; padding: 8px 14px; border: 1px solid #1f5fbf; background: #1f5fbf; color: #fff; cursor: pointer; }
+  button.secondary { background: transparent; color: #1f5fbf; }
+  #error { color: #a4262c; font-size: 13px; min-height: 18px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Update feed URL</h1>
+<p>Enter an https URL that returns a release JSON object with <code>tag_name</code> and <code>html_url</code>. GitHub feeds use the form <code>https://api.github.com/repos/OWNER/REPO/releases/latest</code>. Plain http is allowed only for localhost. Clear the field to use the built-in default.</p>
+${envNote}
+<input id="feed-url" spellcheck="false" value="${escapeHtml(value)}">
+<div id="error"></div>
+<div class="row">
+  <button type="button" class="secondary" id="cancel">Cancel</button>
+  <button type="button" id="save">Save</button>
+</div>
+<script>
+  const input = document.getElementById("feed-url");
+  const errorBox = document.getElementById("error");
+  document.getElementById("save").addEventListener("click", async () => {
+    errorBox.textContent = "";
+    const result = await window.aegisUpdate.save(input.value);
+    if (result.ok) { window.aegisUpdate.close(); } else { errorBox.textContent = result.error || "Could not save the URL."; }
+  });
+  document.getElementById("cancel").addEventListener("click", () => window.aegisUpdate.close());
+</script>
+</body>
+</html>`;
+}
+
+function showFeedSettingsWindow() {
+  if (feedSettingsWindow && !feedSettingsWindow.isDestroyed()) {
+    feedSettingsWindow.focus();
+    return;
+  }
+  feedSettingsWindow = new BrowserWindow({
+    width: 560,
+    height: 400,
+    parent: mainWindow || undefined,
+    modal: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    title: "Update Feed URL",
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      preload: path.join(__dirname, "preload.js"),
+    },
+  });
+  feedSettingsWindow.setMenuBarVisibility(false);
+  feedSettingsWindow.loadURL(
+    `data:text/html;charset=utf-8,${encodeURIComponent(feedSettingsHtml())}`,
+  );
+  feedSettingsWindow.on("closed", () => {
+    feedSettingsWindow = null;
+  });
+}
+
+ipcMain.handle("update-feed:save", (event, rawUrl) => {
+  if (!feedSettingsWindow || event.sender !== feedSettingsWindow.webContents) {
+    return { ok: false, error: "This window cannot change the update feed." };
+  }
+  try {
+    updater.saveFeedSetting(updateSettingsPath(), rawUrl);
+    setupMenu();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+ipcMain.handle("update-feed:close", (event) => {
+  if (feedSettingsWindow && event.sender === feedSettingsWindow.webContents) {
+    feedSettingsWindow.close();
+  }
+});
 
 app.setAppUserModelId("com.aegis.desktop");
 
@@ -332,128 +419,24 @@ function openFolder(folder) {
   shell.openPath(folder).catch(() => undefined);
 }
 
-function parseVersion(value) {
-  const match = String(value || "")
-    .trim()
-    .replace(/^v/i, "")
-    .match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
-  if (!match) return null;
-  return {
-    parts: [Number(match[1]), Number(match[2]), Number(match[3])],
-    prerelease: match[4] || "",
-  };
-}
-
-function isNewerVersion(candidate, current) {
-  const next = parseVersion(candidate);
-  const now = parseVersion(current);
-  if (!next || !now) return false;
-  for (let index = 0; index < 3; index += 1) {
-    if (next.parts[index] !== now.parts[index]) {
-      return next.parts[index] > now.parts[index];
-    }
-  }
-  if (next.prerelease === now.prerelease) return false;
-  if (!next.prerelease) return true;
-  if (!now.prerelease) return false;
-  return next.prerelease > now.prerelease;
-}
-
-function fetchLatestRelease(url) {
-  return new Promise((resolve, reject) => {
-    const request = https.get(
-      url,
-      {
-        headers: {
-          Accept: "application/json",
-          "User-Agent": `Aegis/${app.getVersion()}`,
-        },
-        timeout: 10000,
-      },
-      (response) => {
-        let body = "";
-        response.setEncoding("utf8");
-        response.on("data", (chunk) => {
-          body += chunk;
-          if (body.length > 200000) request.destroy();
-        });
-        response.on("end", () => {
-          if (response.statusCode === 404) {
-            resolve(null);
-            return;
-          }
-          if (response.statusCode !== 200) {
-            reject(new Error(`Update server returned HTTP ${response.statusCode}.`));
-            return;
-          }
-          try {
-            resolve(JSON.parse(body));
-          } catch {
-            reject(new Error("Update server returned invalid data."));
-          }
-        });
-      },
-    );
-    request.on("timeout", () => request.destroy(new Error("The request timed out.")));
-    request.on("error", reject);
-  });
-}
-
 async function checkForUpdates(silent = false) {
   if (updateCheckRunning) return;
   updateCheckRunning = true;
   try {
-    const url = process.env.AEGIS_UPDATE_URL || DEFAULT_UPDATE_URL;
-    const release = await fetchLatestRelease(url);
-    const current = app.getVersion();
-    if (!release) {
-      if (silent) return;
-      dialog.showMessageBox({
-        type: "info",
-        title: "Check for Updates",
-        message: "No updates are published yet.",
-        detail: `Version ${current} is installed.`,
-      });
-      return;
-    }
-    const version = release.tag_name || release.version || "";
-    const page = release.html_url || release.url || "";
-    if (!version) {
-      throw new Error("The update data has no version.");
-    }
-    if (isNewerVersion(version, current)) {
-      const result = await dialog.showMessageBox({
-        type: "info",
-        title: "Update Available",
-        message: `Aegis ${version} is available.`,
-        detail: `You have version ${current}. Download the new installer from the release page.`,
-        buttons: ["Open download page", "Later"],
-        defaultId: 0,
-        cancelId: 1,
-      });
-      if (result.response === 0 && /^https?:\/\//i.test(page)) {
-        rememberVersionForRollback();
-        shell.openExternal(page).catch(() => undefined);
-      }
-      return;
-    }
-    if (silent) return;
-    dialog.showMessageBox({
-      type: "info",
-      title: "Check for Updates",
-      message: "You have the latest version.",
-      detail: `Version ${current} is installed.`,
-    });
-  } catch (error) {
-    if (silent) return;
-    dialog.showMessageBox({
-      type: "warning",
-      title: "Check for Updates",
-      message: "Could not check for updates.",
-      detail: `${error.message}\nCheck your internet connection and try again.`,
+    await updater.checkForUpdates({
+      currentVersion: app.getVersion(),
+      envUrl: process.env.AEGIS_UPDATE_URL,
+      savedUrl: savedFeedUrl(),
+      dialog,
+      shell,
+      statePath: updateStatePath(),
+      downloadDir: updateDownloadDir(),
+      silent,
+      log: updateLog,
     });
   } finally {
     updateCheckRunning = false;
+    setupMenu();
   }
 }
 
@@ -469,11 +452,11 @@ function backendArgs(extra) {
   return [path.join(__dirname, "..", "backend", "desktop_entry.py")].concat(extra || []);
 }
 
-function runMaintenance(args) {
+function runMaintenance(args, extraEnv = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(backendCommand(), backendArgs(args), {
       windowsHide: true,
-      env: { ...process.env },
+      env: { ...process.env, ...extraEnv },
     });
     let stdout = "";
     let stderr = "";
@@ -534,6 +517,33 @@ function setupMenu() {
         {
           label: "Open Logs",
           click: () => openFolder(app.getPath("logs")),
+        },
+        {
+          label: "Export Diagnostics...",
+          click: async () => {
+            const result = await dialog.showSaveDialog(mainWindow, {
+              title: "Export diagnostics",
+              defaultPath: path.join(
+                dataFolder(),
+                `aegis-diagnostics-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`,
+              ),
+              filters: [{ name: "Zip archive", extensions: ["zip"] }],
+            });
+            if (result.canceled || !result.filePath) return;
+            try {
+              await runMaintenance(["--aegis-diagnostics", result.filePath], {
+                AEGIS_LOG_DIR: app.getPath("logs"),
+              });
+              dialog.showMessageBox(mainWindow, {
+                type: "info",
+                title: "Diagnostics exported",
+                message: "The diagnostics file was written.",
+                detail: result.filePath,
+              });
+            } catch (error) {
+              dialog.showErrorBox("Diagnostics failed", error.message);
+            }
+          },
         },
         { type: "separator" },
         {
@@ -643,6 +653,9 @@ function setupMenu() {
     {
       label: "Help",
       submenu: [
+        { label: updateStatusLabel(), enabled: false },
+        { label: updateFeedLabel(), enabled: false },
+        { type: "separator" },
         {
           label: "Check for Updates",
           click: () => checkForUpdates(),
@@ -650,6 +663,10 @@ function setupMenu() {
         {
           label: "Roll Back Update",
           click: () => rollbackUpdate(),
+        },
+        {
+          label: "Set Update Feed URL...",
+          click: () => showFeedSettingsWindow(),
         },
         { type: "separator" },
         {

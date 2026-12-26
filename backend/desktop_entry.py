@@ -49,6 +49,7 @@ def run_sandbox_harness() -> None:
 
 BACKUP_FLAG = "--aegis-backup"
 RESTORE_FLAG = "--aegis-restore"
+DIAGNOSTICS_FLAG = "--aegis-diagnostics"
 
 
 def main():
@@ -70,6 +71,14 @@ def main():
         index = sys.argv.index(RESTORE_FLAG)
         restore_database(sys.argv[index + 1])
         print("Restored database.")
+        return
+    if DIAGNOSTICS_FLAG in sys.argv[1:]:
+        from desktop_diagnostics import export_diagnostics
+
+        configure()
+        index = sys.argv.index(DIAGNOSTICS_FLAG)
+        export_diagnostics(sys.argv[index + 1], log_dir=os.environ.get("AEGIS_LOG_DIR"))
+        print(f"Diagnostics written to {sys.argv[index + 1]}")
         return
     configure()
     import django
