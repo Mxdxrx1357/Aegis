@@ -1,7 +1,7 @@
 "use client";
 
 import Page from "@/components/Page";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
@@ -66,6 +66,23 @@ export default function OperationsPage() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [alerts, setAlerts] = useState<WorkspaceAlert[]>([]);
+  const groupedAlerts = useMemo(() => {
+    const groups = new Map<string, WorkspaceAlert & { count: number }>();
+    const sorted = [...alerts].sort(
+      (a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+    );
+    for (const alert of sorted) {
+      const key = `${alert.kind}|${alert.source_type}|${alert.source_id}|${alert.is_resolved}`;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        groups.set(key, { ...alert, count: 1 });
+      }
+    }
+    return Array.from(groups.values());
+  }, [alerts]);
   const knownAlertIds = useRef<Set<string>>(new Set());
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [alertFilter, setAlertFilter] = useState<AlertStatusFilter>("open");
@@ -693,10 +710,13 @@ export default function OperationsPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {alerts.map((alert) => (
+                        {groupedAlerts.map((alert) => (
                           <tr key={alert.id}>
                             <td>{new Date(alert.created_at).toLocaleString()}</td>
-                            <td>{kindLabel(alert.kind)}</td>
+                            <td>
+                              {kindLabel(alert.kind)}
+                              {alert.count > 1 ? ` (${alert.count})` : ""}
+                            </td>
                             <td>{alert.summary}</td>
                             <td>{alert.detail || "—"}</td>
                             <td>{alert.is_resolved ? "Resolved" : "Open"}</td>
