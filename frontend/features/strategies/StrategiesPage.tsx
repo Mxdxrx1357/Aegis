@@ -120,7 +120,6 @@ export default function StrategiesPage() {
   const [strategyDescription, setStrategyDescription] = useState("");
 
   const [pricesText, setPricesText] = useState("100, 101, 102, 103, 104");
-  const [runParametersText, setRunParametersText] = useState("");
   const [parameterSchema, setParameterSchema] =
     useState<StrategyParameterSchema | null>(null);
   const [parameterValues, setParameterValues] = useState<
