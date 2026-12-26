@@ -148,6 +148,11 @@ def _validate_inputs(
 
 
 def _load_candles(run: BacktestRun) -> list[Candle]:
+    if run.candle_snapshot:
+        queryset = Candle.objects.filter(pk__in=run.candle_snapshot).order_by("timestamp")
+        candles = list(queryset)
+        if len(candles) >= 2:
+            return candles
     queryset = Candle.objects.filter(
         instrument=run.instrument,
         timeframe=run.timeframe,
@@ -369,6 +374,9 @@ def _candle_fingerprint(instrument, timeframe: str, start, end) -> str:
 def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
     """Execute one running run using only its stored inputs."""
     candles = _load_candles(run)
+    if not run.candle_snapshot:
+        run.candle_snapshot = [str(candle.pk) for candle in candles]
+        run.save(update_fields=["candle_snapshot", "updated_at"])
     prices = [float(candle.close) for candle in candles]
     strategy_parameters = dict(run.parameters or {})
     strategy_parameters.pop("_walkforward", None)

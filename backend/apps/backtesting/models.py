@@ -93,6 +93,11 @@ class BacktestRun(models.Model):
     )
     batch_id = models.UUIDField(null=True, blank=True, db_index=True)
     cache_key = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    candle_snapshot = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Primary keys of the candles used, for reproducible replays.",
+    )
     status = models.CharField(
         max_length=10,
         choices=Status.choices,
