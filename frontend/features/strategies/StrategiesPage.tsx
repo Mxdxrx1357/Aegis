@@ -14,6 +14,8 @@ import {
   checkStrategyCode,
   type StrategyCheckResult,
   createStrategy,
+  createStrategyFromTemplate,
+  listStrategyTemplates,
   approveVersionLiveApproval,
   createVersion,
   createWorkspace,
@@ -31,6 +33,7 @@ import {
 import type {
   Strategy,
   StrategyParameterField,
+  StrategyTemplate,
   StrategyParameterSchema,
   StrategyVersion,
   Workspace,
@@ -106,6 +109,9 @@ export default function StrategiesPage() {
   const [workspaceId, setWorkspaceId] = useState("");
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [strategyId, setStrategyId] = useState("");
+  const [templates, setTemplates] = useState<StrategyTemplate[]>([]);
+  const [templateId, setTemplateId] = useState("");
+  const [templateName, setTemplateName] = useState("");
   const [versions, setVersions] = useState<StrategyVersion[]>([]);
   const [versionId, setVersionId] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -147,6 +153,30 @@ export default function StrategiesPage() {
         if (!active) return;
         setWorkspaces(list);
         setWorkspaceId((current) =>
+          list.some((item) => item.id === current)
+            ? current
+            : (list[0]?.id ?? ""),
+        );
+      })
+      .catch((error) => {
+        if (active) setLoadError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) {
+      setTemplates([]);
+      return;
+    }
+    let active = true;
+    listStrategyTemplates()
+      .then((list) => {
+        if (!active) return;
+        setTemplates(list);
+        setTemplateId((current) =>
           list.some((item) => item.id === current)
             ? current
             : (list[0]?.id ?? ""),
@@ -302,6 +332,27 @@ export default function StrategiesPage() {
       setStrategyId(created.id);
       setStrategyName("");
       setStrategyDescription("");
+    } catch (error) {
+      setLoadError(errorMessage(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleCloneTemplate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspaceId || !templateId || !templateName.trim()) return;
+    setBusy("template");
+    setLoadError(null);
+    try {
+      const created = await createStrategyFromTemplate(
+        workspaceId,
+        templateId,
+        templateName.trim(),
+      );
+      setStrategies((current) => [...current, created]);
+      setStrategyId(created.id);
+      setTemplateName("");
     } catch (error) {
       setLoadError(errorMessage(error));
     } finally {
@@ -554,6 +605,48 @@ ${result.parameters_diff}`);
                     ))}
                   </select>
                 </div>
+              </section>
+
+              <section className="card">
+                <h2>Strategy templates</h2>
+                <form onSubmit={handleCloneTemplate} className="row">
+                  <div className="field grow">
+                    <label htmlFor="template-select">Template</label>
+                    <select
+                      id="template-select"
+                      value={templateId}
+                      onChange={(event) => setTemplateId(event.target.value)}
+                    >
+                      {templates.map((template) => (
+                        <option key={template.id} value={template.id}>
+                          {template.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field grow">
+                    <label htmlFor="template-name">New strategy name</label>
+                    <input
+                      id="template-name"
+                      value={templateName}
+                      onChange={(event) => setTemplateName(event.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="field">
+                    <button type="submit" disabled={busy === "template" || !templateId}>
+                      {busy === "template" ? "Cloning…" : "Clone template"}
+                    </button>
+                  </div>
+                </form>
+                {templates.length > 0 ? (
+                  <p className="muted">
+                    {
+                      templates.find((item) => item.id === templateId)
+                        ?.description
+                    }
+                  </p>
+                ) : null}
               </section>
 
               <section className="card">

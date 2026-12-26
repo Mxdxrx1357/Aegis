@@ -37,6 +37,14 @@ export type Strategy = {
   updated_at: string;
 };
 
+export type StrategyTemplate = {
+  id: string;
+  name: string;
+  description: string;
+  code: string;
+  parameters: Record<string, unknown>;
+};
+
 export type StrategyRollbackImpact = {
   version_id: string;
   backtest_runs: number;

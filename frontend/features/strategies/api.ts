@@ -6,6 +6,7 @@ import type {
   SsoDiscovery,
   Strategy,
   StrategyRollbackImpact,
+  StrategyTemplate,
   StrategyVersion,
   User,
   Workspace,
@@ -192,6 +193,21 @@ export function createStrategy(
     method: "POST",
     body: JSON.stringify({ name, description }),
   });
+}
+
+export function listStrategyTemplates(): Promise<StrategyTemplate[]> {
+  return apiFetch<StrategyTemplate[]>("/strategy-templates/");
+}
+
+export function createStrategyFromTemplate(
+  workspaceId: string,
+  templateId: string,
+  name: string,
+): Promise<Strategy> {
+  return apiFetch<Strategy>(
+    `/workspaces/${workspaceId}/strategies/from-template/`,
+    { method: "POST", body: JSON.stringify({ template_id: templateId, name }) },
+  );
 }
 
 export type StrategyCheckResult = {
