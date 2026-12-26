@@ -32,6 +32,7 @@ from .serializers import (
 from .services import (
     approve_live_approval,
     live_promotion_checklist,
+    kill_switch_drill,
     live_kill_switch_status,
     strategy_link_performance,
     pause_live_trading,
@@ -159,6 +160,16 @@ class BrokerStrategyLinkPerformanceView(APIView):
 
             raise NotFound("Strategy link not found.")
         return Response(strategy_link_performance(link))
+
+
+class WorkspaceBrokerKillSwitchDrillView(APIView):
+    """Read-only drill report for the workspace kill switch."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        return Response(kill_switch_drill(membership.workspace))
 
 
 class BrokerStreamView(APIView):

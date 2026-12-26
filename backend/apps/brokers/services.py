@@ -1278,3 +1278,27 @@ def strategy_link_performance(link) -> dict:
         "avg_buy_price": format(avg_buy, "f") if buy_qty else None,
         "avg_sell_price": format(avg_sell, "f") if sell_qty else None,
     }
+
+
+def kill_switch_drill(workspace) -> dict:
+    """Read-only drill report for the workspace kill switch."""
+    open_orders = BrokerOrder.objects.filter(
+        connection__workspace=workspace,
+        status__in=[BrokerOrder.STATUS_PENDING, BrokerOrder.STATUS_SUBMITTED],
+    )
+    active_connections = BrokerConnection.objects.filter(
+        workspace=workspace, is_active=True
+    ).count()
+    return {
+        "workspace_id": str(workspace.pk),
+        "currently_paused": bool(workspace.live_trading_paused),
+        "active_connections": active_connections,
+        "open_order_count": open_orders.count(),
+        "would_cancel": open_orders.count(),
+        "ready": not workspace.live_trading_paused,
+        "detail": (
+            "Kill switch is ready to pause live trading."
+            if not workspace.live_trading_paused
+            else "Kill switch is already paused."
+        ),
+    }

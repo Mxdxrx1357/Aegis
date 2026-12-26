@@ -3,6 +3,7 @@ from django.urls import path
 from .extra_views import (
     BrokerIncidentActionView,
     BrokerIncidentListView,
+    WorkspaceBrokerKillSwitchDrillView,
     BrokerLiveApprovalView,
     BrokerPromotionChecklistView,
     BrokerStrategyLinkPerformanceView,
@@ -31,6 +32,11 @@ urlpatterns = [
         "kill-switch/",
         WorkspaceBrokerKillSwitchView.as_view(),
         name="kill-switch",
+    ),
+    path(
+        "kill-switch/drill/",
+        WorkspaceBrokerKillSwitchDrillView.as_view(),
+        name="kill-switch-drill",
     ),
     path(
         "incidents/",
