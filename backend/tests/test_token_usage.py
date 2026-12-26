@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
@@ -47,9 +49,14 @@ class ApiTokenUsageTests(TestCase):
         )
         bearer = APIClient()
         url = f"/api/v1/workspaces/{self.workspace.id}/alerts/"
-        first = bearer.get(url, HTTP_AUTHORIZATION=f"Bearer {raw}")
-        second = bearer.get(url, HTTP_AUTHORIZATION=f"Bearer {raw}")
-        self.assertIn(first.status_code, (200, 429))
+        cache.clear()
+        # Freeze time so both requests use the same one-minute bucket.
+        with mock.patch(
+            "apps.workspaces.middleware.time.time", return_value=1_700_000_010.0
+        ):
+            first = bearer.get(url, HTTP_AUTHORIZATION=f"Bearer {raw}")
+            second = bearer.get(url, HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
     def test_update_rate_limit_via_api(self):
