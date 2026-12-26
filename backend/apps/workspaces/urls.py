@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     WorkspaceAuditExportView,
+    WorkspaceBillingView,
     WorkspaceInvitationListCreateView,
     WorkspaceInvitationLookupView,
     WorkspaceInvitationRevokeView,
@@ -33,6 +34,11 @@ urlpatterns = [
         "<uuid:workspace_id>/usage/",
         WorkspaceUsageView.as_view(),
         name="workspace-usage",
+    ),
+    path(
+        "<uuid:workspace_id>/billing/",
+        WorkspaceBillingView.as_view(),
+        name="workspace-billing",
     ),
     path(
         "<uuid:workspace_id>/sso/",

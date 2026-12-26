@@ -617,3 +617,13 @@ if "test" in sys.argv or "pytest" in _ARGV0:
     # Unit tests need no Redis. Stream event tests override this setting.
     if "EVENTS_REDIS_URL" not in os.environ:
         EVENTS_REDIS_URL = "memory://"
+
+
+# --- Stripe billing ----------------------------------------------------------
+STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+STRIPE_PRICE_PRO = os.environ.get("STRIPE_PRICE_PRO", "")
+STRIPE_PRICE_ENTERPRISE = os.environ.get("STRIPE_PRICE_ENTERPRISE", "")
+STRIPE_HTTP_TIMEOUT_SECONDS = float(
+    os.environ.get("STRIPE_HTTP_TIMEOUT_SECONDS", "10")
+)

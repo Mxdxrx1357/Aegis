@@ -650,6 +650,29 @@ class ApiToken(models.Model):
         return f"{self.name} ({self.prefix})"
 
 
+class WorkspaceBilling(models.Model):
+    """Stripe customer and subscription state for one workspace."""
+
+    class Plan(models.TextChoices):
+        FREE = "free", "Free"
+        PRO = "pro", "Pro"
+        ENTERPRISE = "enterprise", "Enterprise"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.OneToOneField(
+        Workspace, on_delete=models.CASCADE, related_name="billing"
+    )
+    stripe_customer_id = models.CharField(max_length=120, blank=True, default="")
+    stripe_subscription_id = models.CharField(max_length=120, blank=True, default="")
+    plan = models.CharField(max_length=20, choices=Plan.choices, default=Plan.FREE)
+    status = models.CharField(max_length=40, blank=True, default="")
+    current_period_end = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Billing for {self.workspace_id}"
+
+
 class FeatureFlag(models.Model):
     """A simple on/off (or percentage) feature flag."""
 

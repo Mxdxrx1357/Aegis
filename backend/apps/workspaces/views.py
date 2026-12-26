@@ -2,7 +2,10 @@ import csv
 import io
 import json
 from datetime import datetime, time
+from django.conf import settings
+from django.http import HttpResponseNotAllowed
 from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
 from django.utils.dateparse import parse_date, parse_datetime
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -15,6 +18,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .access import get_membership_or_404, require_write_role
+from .billing import (
+    create_checkout_session,
+    create_portal_session,
+    get_billing,
+    handle_webhook_event,
+    verify_webhook_signature,
+)
 from .secrets import encrypt_secret
 from apps.accounts.models import User
 
@@ -858,3 +868,73 @@ class WorkspaceSecretRotationView(APIView):
             workspace=membership.workspace, actor=request.user
         )
         return Response(result)
+
+
+class WorkspaceBillingView(APIView):
+    """Read billing state and start Stripe Checkout or the customer portal."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        billing = get_billing(membership.workspace)
+        usage, _ = WorkspaceUsage.objects.get_or_create(workspace=membership.workspace)
+        return Response(
+            {
+                "plan": billing.plan,
+                "status": billing.status,
+                "stripe_customer_id": billing.stripe_customer_id,
+                "stripe_subscription_id": billing.stripe_subscription_id,
+                "current_period_end": billing.current_period_end,
+                "usage": {
+                    "backtests_used": usage.backtests_used,
+                    "paper_orders_used": usage.paper_orders_used,
+                    "api_requests_used": usage.api_requests_used,
+                    "backtests_limit": usage.backtests_limit,
+                    "paper_orders_limit": usage.paper_orders_limit,
+                    "api_requests_limit": usage.api_requests_limit,
+                },
+            }
+        )
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        action = str(request.data.get("action") or "checkout").strip().lower()
+        frontend_url = str(getattr(settings, "FRONTEND_URL", "") or "").rstrip("/")
+        try:
+            if action == "portal":
+                payload = create_portal_session(
+                    workspace=membership.workspace,
+                    return_url=f"{frontend_url}/operations",
+                )
+            else:
+                payload = create_checkout_session(
+                    workspace=membership.workspace,
+                    plan=str(request.data.get("plan") or "").strip().lower(),
+                    success_url=f"{frontend_url}/operations",
+                    cancel_url=f"{frontend_url}/operations",
+                )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(
+                getattr(exc, "message_dict", {"detail": exc.messages})
+            ) from exc
+        return Response(payload)
+
+
+@csrf_exempt
+def stripe_webhook(request):
+    """Receive and verify Stripe webhook events."""
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    payload = request.body
+    signature = request.META.get("HTTP_STRIPE_SIGNATURE", "")
+    secret = str(getattr(settings, "STRIPE_WEBHOOK_SECRET", "") or "")
+    if not verify_webhook_signature(payload, signature, secret):
+        return HttpResponse(status=400)
+    try:
+        event = json.loads(payload)
+    except (TypeError, ValueError):
+        return HttpResponse(status=400)
+    handle_webhook_event(event)
+    return HttpResponse(status=200)

@@ -138,7 +138,7 @@ EXPECTED_DESKTOP_MIGRATIONS = {
     "paper_trading": "0009_paperstrategylink_max_order_value_and_more.py",
     "reporting": "0001_initial.py",
     "strategies": "0004_strategyversionapproval.py",
-    "workspaces": "0018_remove_alertdelivery_alert_delivery_valid_channel_and_more.py",
+    "workspaces": "0019_workspacebilling.py",
 }
 
 
