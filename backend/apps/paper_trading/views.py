@@ -568,16 +568,22 @@ class PaperOrderListCreateView(APIView):
                 limit_price=data.get("limit_price"),
                 stop_price=data.get("stop_price"),
                 created_by=request.user,
+                client_order_id=data.get("client_order_id"),
             )
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
+        replay = bool(getattr(order, "idempotent_replay", False))
         order = (
             PaperOrder.objects.filter(pk=order.pk)
             .select_related("instrument")
             .prefetch_related("fills")
             .first()
         )
-        return Response(PaperOrderSerializer(order).data, status=status.HTTP_201_CREATED)
+        order.idempotent_replay = replay
+        return Response(
+            PaperOrderSerializer(order).data,
+            status=status.HTTP_200_OK if replay else status.HTTP_201_CREATED,
+        )
 
 
 class PaperStrategyLinkListCreateView(APIView):

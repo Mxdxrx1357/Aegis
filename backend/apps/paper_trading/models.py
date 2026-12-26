@@ -255,6 +255,11 @@ class PaperOrder(models.Model):
         blank=True,
         help_text="Earliest time this pending order can fill.",
     )
+    client_order_id = models.CharField(
+        max_length=120,
+        blank=True,
+        help_text="Caller supplied id for idempotent order placement.",
+    )
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True
     )
@@ -320,6 +325,11 @@ class PaperOrder(models.Model):
                 fields=["source_link", "source_candle_at"],
                 condition=Q(source_link__isnull=False),
                 name="paper_order_unique_link_candle",
+            ),
+            models.UniqueConstraint(
+                fields=["account", "client_order_id"],
+                condition=~Q(client_order_id=""),
+                name="paper_order_unique_client_order_id",
             ),
         ]
         indexes = [

@@ -18,6 +18,10 @@ class PaperOrderSerializer(serializers.ModelSerializer):
     instrument_id = serializers.UUIDField(read_only=True)
     instrument_symbol = serializers.CharField(source="instrument.symbol", read_only=True)
     fills = PaperFillSerializer(many=True, read_only=True)
+    idempotent_replay = serializers.SerializerMethodField()
+
+    def get_idempotent_replay(self, obj) -> bool:
+        return bool(getattr(obj, "idempotent_replay", False))
 
     class Meta:
         model = PaperOrder
@@ -26,6 +30,8 @@ class PaperOrderSerializer(serializers.ModelSerializer):
             "account_id",
             "instrument_id",
             "instrument_symbol",
+            "client_order_id",
+            "idempotent_replay",
             "side",
             "order_type",
             "quantity",
@@ -256,6 +262,9 @@ class PaperOrderCreateSerializer(serializers.Serializer):
     )
     stop_price = serializers.DecimalField(
         max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    client_order_id = serializers.CharField(
+        max_length=120, required=False, allow_blank=True
     )
 
 

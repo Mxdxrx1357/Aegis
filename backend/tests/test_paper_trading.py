@@ -572,3 +572,56 @@ class PaperTradingApiTests(TestCase):
             ).status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+
+class PaperOrderIdempotencyTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(email="idem@example.com")
+        self.workspace = create_workspace(name="Desk", owner=self.user)
+        self.instrument = make_instrument()
+        add_candle(self.instrument, 100)
+        self.account = create_account(
+            workspace=self.workspace, name="Main", initial_cash=Decimal("10000")
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.url = reverse(
+            "paper_trading:order-list-create",
+            kwargs={
+                "workspace_id": self.workspace.id,
+                "account_id": self.account.id,
+            },
+        )
+
+    def place(self, **extra):
+        payload = {
+            "instrument_id": str(self.instrument.id),
+            "side": "buy",
+            "order_type": "market",
+            "quantity": "1",
+        }
+        payload.update(extra)
+        return self.client.post(self.url, payload, format="json")
+
+    def test_repeated_client_order_id_returns_same_order(self):
+        first = self.place(client_order_id="order-123")
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(first.json()["idempotent_replay"])
+        second = self.place(client_order_id="order-123")
+        self.assertEqual(second.status_code, status.HTTP_200_OK)
+        self.assertTrue(second.json()["idempotent_replay"])
+        self.assertEqual(first.json()["id"], second.json()["id"])
+        self.assertEqual(PaperOrder.objects.filter(account=self.account).count(), 1)
+        self.account.refresh_from_db()
+        self.assertEqual(self.account.cash, Decimal("9899.9000"))
+
+    def test_blank_client_order_id_allows_multiple_orders(self):
+        first = self.place()
+        second = self.place()
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
+        self.assertNotEqual(first.json()["id"], second.json()["id"])
+
+    def test_client_order_id_too_long_is_rejected(self):
+        response = self.place(client_order_id="x" * 121)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

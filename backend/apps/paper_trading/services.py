@@ -1342,6 +1342,7 @@ def place_order(
     created_by=None,
     source_link: PaperStrategyLink | None = None,
     source_candle_at=None,
+    client_order_id=None,
 ) -> PaperOrder:
     """Validate and place a paper order.
 
@@ -1350,6 +1351,16 @@ def place_order(
     when the market crosses it. Stop orders trigger when the market crosses
     the stop price. Account volume limits can produce partial fills.
     """
+    client_order_id = str(client_order_id or "").strip()
+    if len(client_order_id) > 120:
+        raise ValidationError({"client_order_id": "Client order id must be 120 characters or less."})
+    if client_order_id:
+        existing = PaperOrder.objects.filter(
+            account=account, client_order_id=client_order_id
+        ).first()
+        if existing is not None:
+            existing.idempotent_replay = True
+            return existing
     quantity, limit_price, stop_price = _validate_order_inputs(
         account=account,
         instrument=instrument,
@@ -1408,8 +1419,16 @@ def place_order(
     with transaction.atomic():
         Workspace.objects.select_for_update().get(pk=account.workspace_id)
         account = PaperAccount.objects.select_for_update().get(pk=account.pk)
+        if client_order_id:
+            existing = PaperOrder.objects.filter(
+                account=account, client_order_id=client_order_id
+            ).first()
+            if existing is not None:
+                existing.idempotent_replay = True
+                return existing
         order = PaperOrder.objects.create(
             account=account,
+            client_order_id=client_order_id,
             instrument=instrument,
             side=side,
             order_type=order_type,
