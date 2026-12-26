@@ -7,6 +7,8 @@ from django.urls import include, path, re_path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from apps.workspaces.views import (
+    CommentDeleteView,
+    CommentListCreateView,
     stripe_webhook,
     ApiTokenListCreateView,
     ApiTokenRevokeView,
@@ -86,6 +88,16 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/alerts/<uuid:alert_id>/assign/",
         WorkspaceAlertAssignView.as_view(),
         name="workspace-alert-assign",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/comments/",
+        CommentListCreateView.as_view(),
+        name="workspace-comments",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/comments/<uuid:comment_id>/",
+        CommentDeleteView.as_view(),
+        name="workspace-comment-delete",
     ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/system-health/",

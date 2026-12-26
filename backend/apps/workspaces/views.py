@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import uuid
 from datetime import datetime, time
 from django.conf import settings
 from django.http import HttpResponseNotAllowed
@@ -1082,3 +1083,88 @@ class WorkspaceRolesView(APIView):
                 },
             }
         )
+
+
+class CommentListCreateView(APIView):
+    """List and add short comments on a strategy version or backtest run."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        from .models import Comment
+        from .serializers import CommentSerializer
+
+        target_type = (request.query_params.get("target_type") or "").strip()
+        target_id = (request.query_params.get("target_id") or "").strip()
+        if target_type not in Comment.TargetType.values:
+            raise DRFValidationError({"target_type": "Unknown comment target type."})
+        try:
+            target_uuid = uuid.UUID(target_id)
+        except (ValueError, AttributeError):
+            raise DRFValidationError({"target_id": "Enter a valid target id."})
+        comments = Comment.objects.filter(
+            workspace=membership.workspace,
+            target_type=target_type,
+            target_id=target_uuid,
+        ).select_related("author")[:200]
+        return Response(CommentSerializer(comments, many=True).data)
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        from .models import Comment
+        from .serializers import CommentCreateSerializer, CommentSerializer
+
+        serializer = CommentCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        body = data["body"].strip()
+        if not body:
+            raise DRFValidationError({"body": "Comment cannot be empty."})
+        # Confirm the target exists in this workspace.
+        if data["target_type"] == Comment.TargetType.BACKTEST_RUN:
+            from apps.backtesting.models import BacktestRun
+
+            exists = BacktestRun.objects.filter(
+                workspace=membership.workspace, pk=data["target_id"]
+            ).exists()
+        else:
+            from apps.strategies.models import StrategyVersion
+
+            exists = StrategyVersion.objects.filter(
+                strategy__workspace=membership.workspace, pk=data["target_id"]
+            ).exists()
+        if not exists:
+            raise NotFound("Comment target not found.")
+        comment = Comment.objects.create(
+            workspace=membership.workspace,
+            author=request.user,
+            target_type=data["target_type"],
+            target_id=data["target_id"],
+            body=body,
+        )
+        return Response(CommentSerializer(comment).data, status=status.HTTP_201_CREATED)
+
+
+class CommentDeleteView(APIView):
+    """Delete one comment. Only the author or a workspace owner/admin may."""
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, workspace_id, comment_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        from .models import Comment
+
+        comment = Comment.objects.filter(
+            workspace=membership.workspace, pk=comment_id
+        ).first()
+        if comment is None:
+            raise NotFound("Comment not found.")
+        is_manager = membership.role in ("owner", "admin")
+        if not is_manager and comment.author_id != request.user.id:
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied("Only the author or a workspace manager can delete this comment.")
+        comment.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

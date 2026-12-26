@@ -327,6 +327,40 @@ class Alert(models.Model):
         return f"{self.kind}: {self.summary}"
 
 
+class Comment(models.Model):
+    """A short workspace note attached to a strategy version or backtest run."""
+
+    class TargetType(models.TextChoices):
+        STRATEGY_VERSION = "strategy_version", "Strategy version"
+        BACKTEST_RUN = "backtest_run", "Backtest run"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE, related_name="comments"
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="comments",
+    )
+    target_type = models.CharField(max_length=24, choices=TargetType.choices)
+    target_id = models.UUIDField(db_index=True)
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["workspace", "target_type", "target_id"],
+                name="comment_target_idx",
+            )
+        ]
+
+
 class AlertRead(models.Model):
     """Per-user read state for a workspace alert."""
 

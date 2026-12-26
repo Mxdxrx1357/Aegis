@@ -9,6 +9,7 @@ from .models import (
     ServiceHeartbeat,
     Workspace,
     WorkspaceInvitation,
+    Comment,
     WorkspaceNotificationSettings,
 )
 
@@ -331,3 +332,18 @@ class ServiceHeartbeatSerializer(serializers.ModelSerializer):
         model = ServiceHeartbeat
         fields = ["service", "last_seen", "detail", "updated_at"]
         read_only_fields = fields
+
+
+class CommentSerializer(serializers.ModelSerializer):
+    author_email = serializers.EmailField(source="author.email", read_only=True, allow_null=True)
+
+    class Meta:
+        model = Comment
+        fields = ["id", "author_email", "target_type", "target_id", "body", "created_at", "updated_at"]
+        read_only_fields = ["id", "author_email", "target_type", "target_id", "created_at", "updated_at"]
+
+
+class CommentCreateSerializer(serializers.Serializer):
+    target_type = serializers.ChoiceField(choices=Comment.TargetType.choices)
+    target_id = serializers.UUIDField()
+    body = serializers.CharField(max_length=2000)
