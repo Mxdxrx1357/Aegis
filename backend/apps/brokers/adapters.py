@@ -350,7 +350,7 @@ class AlpacaBrokerAdapter:
         except (urllib.error.HTTPError, urllib.error.URLError):
             raise BrokerError("Alpaca market data unavailable.")
 
-    def get_order_by_client_order_id(self, client_order_id: str) -> dict | None:
+    def get_order_by_client_order_id(self, client_order_id: str, symbol: str | None = None) -> dict | None:
         if not client_order_id:
             return None
         try:
@@ -487,6 +487,8 @@ class BinanceBrokerAdapter:
             "quantity": _quantity(order.quantity),
             "newOrderRespType": "FULL",
         }
+        if getattr(order, "client_order_id", None):
+            params["newClientOrderId"] = order.client_order_id
         if order.order_type == "limit":
             params["price"] = format(order.limit_price, "f")
             params["timeInForce"] = "GTC"
@@ -542,6 +544,38 @@ class BinanceBrokerAdapter:
             "filled_quantity": executed,
             "filled_price": average or (_decimal(raw.get("price")) if raw.get("price") else None),
         }
+
+    def get_order_by_client_order_id(self, client_order_id: str, symbol: str | None = None) -> dict | None:
+        if not client_order_id or not symbol:
+            return None
+        try:
+            raw = self._request(
+                "GET", "/api/v3/order", {"symbol": symbol, "origClientOrderId": client_order_id}
+            )
+        except BrokerError:
+            return None
+        if not isinstance(raw, dict):
+            return None
+        status = str(raw.get("status", "NEW"))
+        if status == "FILLED":
+            mapped = "filled"
+        elif status in {"CANCELED", "EXPIRED"}:
+            mapped = "canceled"
+        elif status == "REJECTED":
+            mapped = "rejected"
+        else:
+            mapped = "submitted"
+        executed = _decimal(raw.get("executedQty"))
+        quote = _decimal(raw.get("cummulativeQuoteQty"))
+        average = (quote / executed) if executed > 0 and quote > 0 else None
+        return {
+            "broker_order_id": str(raw.get("orderId", "")),
+            "status": mapped,
+            "filled_quantity": executed,
+            "filled_price": average or (_decimal(raw.get("price")) if raw.get("price") else None),
+        }
+
+
 
 
 class InteractiveBrokersAdapter:
@@ -668,6 +702,26 @@ class InteractiveBrokersAdapter:
             "DELETE", f"/iserver/account/{self.account_id}/order/{broker_order_id}"
         )
         return {"broker_order_id": broker_order_id, "status": "canceled"}
+
+    def get_order_by_client_order_id(self, client_order_id: str, symbol: str | None = None) -> dict | None:
+        if not client_order_id:
+            return None
+        try:
+            raw = self._request("GET", f"/iserver/account/{self.account_id}/orders")
+        except BrokerError:
+            return None
+        orders = raw.get("orders") if isinstance(raw, dict) else raw
+        if not isinstance(orders, list):
+            return None
+        for row in orders:
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("clientOrderId") or row.get("client_order_id") or "") != str(client_order_id):
+                continue
+            order_id = row.get("orderId") or row.get("order_id")
+            if order_id:
+                return self.get_order(str(order_id), symbol)
+        return None
 
     def get_order(self, broker_order_id: str, symbol: str | None = None) -> dict:
         raw = self._request(
