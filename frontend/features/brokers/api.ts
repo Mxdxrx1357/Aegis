@@ -5,6 +5,7 @@ import type {
   BrokerIncident,
   BrokerKillSwitchStatus,
   BrokerOrder,
+  BrokerReadiness,
   BrokerReconciliationReport,
   BrokerSnapshot,
   BrokerStrategyLink,
@@ -238,6 +239,19 @@ export function updateBrokerStrategyLink(
   return apiFetch<BrokerStrategyLink>(
     `${base(workspaceId)}/${connectionId}/strategies/${linkId}/`,
     { method: "PATCH", body: JSON.stringify(input) },
+  );
+}
+
+export function getBrokerReadiness(
+  workspaceId: string,
+  connectionId: string,
+  strategyVersionId?: string,
+): Promise<BrokerReadiness> {
+  const query = strategyVersionId
+    ? `?strategy_version_id=${encodeURIComponent(strategyVersionId)}`
+    : "";
+  return apiFetch<BrokerReadiness>(
+    `${base(workspaceId)}/${connectionId}/promotion-checklist/${query}`,
   );
 }
 

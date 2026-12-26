@@ -198,10 +198,9 @@ def version_content_hash(version: StrategyVersion) -> str:
 
 
 def _approval(version: StrategyVersion) -> StrategyVersionApproval | None:
-    try:
-        return version.live_approval
-    except StrategyVersionApproval.DoesNotExist:
-        return None
+    # Query the row so a version instance with a cached relation stays correct
+    # right after a request or approval changes the approval state.
+    return StrategyVersionApproval.objects.filter(strategy_version=version).first()
 
 
 def version_live_approval_status(version: StrategyVersion) -> str:

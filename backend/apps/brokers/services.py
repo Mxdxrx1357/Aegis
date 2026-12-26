@@ -596,15 +596,7 @@ def create_broker_strategy_link(
             raise ValidationError(
                 {"connection": "Live trading is disabled on this server."}
             )
-        _require_live_approval(connection)
-        from apps.strategies.services import require_live_version_approval
-
-        try:
-            require_live_version_approval(strategy_version)
-        except ValidationError:
-            raise ValidationError(
-                {"strategy_version": "This strategy version needs live approval by a second workspace member."}
-            ) from None
+        _require_live_link_ready(connection, strategy_version)
     if strategy_version.strategy.workspace_id != connection.workspace_id:
         raise ValidationError(
             {"strategy_version": "Strategy version must belong to this workspace."}
@@ -660,15 +652,7 @@ def update_broker_strategy_link(
                     raise ValidationError(
                         {"connection": "Live trading is disabled on this server."}
                     )
-                _require_live_approval(link.connection)
-                from apps.strategies.services import require_live_version_approval
-
-                try:
-                    require_live_version_approval(link.strategy_version)
-                except ValidationError:
-                    raise ValidationError(
-                        {"strategy_version": "This strategy version needs live approval by a second workspace member."}
-                    ) from None
+                _require_live_link_ready(link.connection, link.strategy_version)
             link.last_candle_at = _latest_candle_time(link.instrument, link.timeframe)
             fields.append("last_candle_at")
         link.is_active = next_active
@@ -1232,9 +1216,14 @@ def live_promotion_checklist(connection) -> dict:
         "There must be no open broker incidents.",
     )
     workspace = connection.workspace
+    try:
+        limits = workspace.portfolio_limits
+    except Exception:  # noqa: BLE001 - no limits row yet
+        limits = None
+    max_daily_loss = limits.max_daily_loss if limits is not None else None
     add(
         "daily_loss_limit_set",
-        workspace.max_daily_loss is not None and workspace.max_daily_loss > 0,
+        max_daily_loss is not None and max_daily_loss > 0,
         "Workspace max daily loss must be configured.",
     )
     latest_report = (
@@ -1250,6 +1239,67 @@ def live_promotion_checklist(connection) -> dict:
     )
     ready = all(c["ok"] for c in checks)
     return {"connection_id": str(connection.pk), "ready": ready, "checks": checks}
+
+
+def live_link_readiness(connection, strategy_version=None) -> dict:
+    """Connection checklist plus strategy backtest, approval and paper history."""
+    base = live_promotion_checklist(connection)
+    checks = list(base["checks"])
+
+    def add(key, ok, detail):
+        checks.append({"key": key, "ok": bool(ok), "detail": detail})
+
+    if strategy_version is not None:
+        from apps.backtesting.models import BacktestRun
+        from apps.paper_trading.models import PaperFill
+        from apps.strategies.services import require_live_version_approval
+
+        add(
+            "backtest_completed",
+            BacktestRun.objects.filter(
+                workspace=connection.workspace,
+                strategy_version=strategy_version,
+                status=BacktestRun.Status.COMPLETED,
+            ).exists(),
+            "The strategy version needs a completed backtest in this workspace.",
+        )
+        try:
+            require_live_version_approval(strategy_version)
+        except ValidationError:
+            approved = False
+        else:
+            approved = True
+        add(
+            "strategy_live_approved",
+            approved,
+            "The strategy version needs two-person live approval.",
+        )
+        add(
+            "paper_track_record",
+            PaperFill.objects.filter(
+                order__account__workspace=connection.workspace,
+                order__source_link__strategy_version=strategy_version,
+            ).exists(),
+            "The strategy version needs at least one filled paper trade.",
+        )
+    ready = all(c["ok"] for c in checks)
+    return {
+        "connection_id": str(connection.pk),
+        "strategy_version_id": (
+            str(strategy_version.pk) if strategy_version is not None else None
+        ),
+        "ready": ready,
+        "checks": checks,
+    }
+
+
+def _require_live_link_ready(connection, strategy_version) -> None:
+    checks = live_link_readiness(connection, strategy_version)["checks"]
+    failed = [check["key"] for check in checks if not check["ok"]]
+    if failed:
+        raise ValidationError(
+            {"detail": "Live readiness check failed: " + ", ".join(failed) + "."}
+        )
 
 
 def strategy_link_performance(link) -> dict:

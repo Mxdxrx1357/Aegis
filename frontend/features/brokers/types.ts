@@ -1,3 +1,17 @@
+export type BrokerReadinessCheck = {
+  key: string;
+  ok: boolean;
+  detail: string;
+};
+
+export type BrokerReadiness = {
+  connection_id: string;
+  strategy_version_id?: string | null;
+  link_id?: string;
+  ready: boolean;
+  checks: BrokerReadinessCheck[];
+};
+
 export type BrokerKillSwitchStatus = {
   paused: boolean;
   paused_at: string | null;

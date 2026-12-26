@@ -31,6 +31,7 @@ from .serializers import (
 )
 from .services import (
     approve_live_approval,
+    live_link_readiness,
     live_promotion_checklist,
     kill_switch_drill,
     live_kill_switch_status,
@@ -142,7 +143,34 @@ class BrokerPromotionChecklistView(APIView):
     def get(self, request, workspace_id, connection_id):
         membership = get_membership_or_404(request.user, workspace_id)
         connection = _get_connection_or_404(workspace_id, connection_id)
-        return Response(live_promotion_checklist(connection))
+        version_id = (request.query_params.get("strategy_version_id") or "").strip()
+        if not version_id:
+            return Response(live_promotion_checklist(connection))
+        from apps.strategies.models import StrategyVersion
+
+        version = StrategyVersion.objects.filter(
+            pk=version_id, strategy__workspace_id=workspace_id
+        ).first()
+        if version is None:
+            raise NotFound("Strategy version not found.")
+        return Response(live_link_readiness(connection, version))
+
+
+class BrokerStrategyLinkReadinessView(APIView):
+    """Readiness checklist for one broker strategy link."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, link_id):
+        get_membership_or_404(request.user, workspace_id)
+        link = BrokerStrategyLink.objects.select_related(
+            "connection", "strategy_version"
+        ).filter(pk=link_id, connection__workspace_id=workspace_id).first()
+        if link is None:
+            raise NotFound("Strategy link not found.")
+        return Response(
+            {"link_id": str(link.pk), **live_link_readiness(link.connection, link.strategy_version)}
+        )
 
 
 class BrokerStrategyLinkPerformanceView(APIView):

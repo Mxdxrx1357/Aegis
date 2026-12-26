@@ -27,6 +27,7 @@ import {
   deleteBrokerStrategyLink,
   disableBrokerConnection,
   getBrokerKillSwitch,
+  getBrokerReadiness,
   getBrokerSnapshot,
   listBrokerConnections,
   listBrokerIncidents,
@@ -46,6 +47,7 @@ import type {
   BrokerIncident,
   BrokerKillSwitchStatus,
   BrokerOrder,
+  BrokerReadiness,
   BrokerReconciliationReport,
   BrokerSnapshot,
   BrokerStrategyLink,
@@ -76,6 +78,7 @@ export default function BrokersPage() {
   const [linkInstrumentId, setLinkInstrumentId] = useState("");
   const [linkTimeframe, setLinkTimeframe] = useState("1h");
   const [linkQuantity, setLinkQuantity] = useState("1");
+  const [readiness, setReadiness] = useState<BrokerReadiness | null>(null);
 
   const [name, setName] = useState("My broker");
   const [provider, setProvider] = useState("simulated");
@@ -535,6 +538,24 @@ export default function BrokersPage() {
       setBusy(null);
     }
   }
+
+  useEffect(() => {
+    if (!user || !workspaceId || !connectionId) {
+      setReadiness(null);
+      return;
+    }
+    let active = true;
+    getBrokerReadiness(workspaceId, connectionId, versionId || undefined)
+      .then((result) => {
+        if (active) setReadiness(result);
+      })
+      .catch(() => {
+        if (active) setReadiness(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId, connectionId, versionId]);
 
   async function handleCreateLink(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1381,6 +1402,24 @@ export default function BrokersPage() {
                         {busy === "link" ? "Linking…" : "Link strategy"}
                       </button>
                     </form>
+                    {readiness ? (
+                      <div className="readiness">
+                        <h3>Live readiness</h3>
+                        <p className="muted">
+                          {readiness.ready
+                            ? "All live readiness checks passed."
+                            : "Some live readiness checks are not met yet. A live link cannot start until all checks pass."}
+                        </p>
+                        <ul>
+                          {readiness.checks.map((check) => (
+                            <li key={check.key}>
+                              <strong>{check.ok ? "Pass" : "Fail"}</strong>{" "}
+                              {check.key}: {check.detail}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                     <h3>Active links</h3>
                     {links.length === 0 ? (
                       <p className="muted">
