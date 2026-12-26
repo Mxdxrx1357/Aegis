@@ -37,6 +37,7 @@ import {
   listAccounts,
   listOrders,
   listStrategyLinks,
+  paperAccountStreamUrl,
   placeOrder,
   setAccountControl,
   setPaperControl,
@@ -478,6 +479,40 @@ export default function PaperPage() {
       });
     return () => {
       active = false;
+    };
+  }, [user, workspaceId, accountId]);
+
+  useEffect(() => {
+    if (!user || !workspaceId || !accountId) return;
+    const source = new EventSource(
+      paperAccountStreamUrl(workspaceId, accountId),
+    );
+    source.addEventListener("snapshot", (event) => {
+      try {
+        const payload = JSON.parse(
+          (event as MessageEvent).data,
+        ) as PaperAccountDetail;
+        setAccount((current) =>
+          current && current.id === payload.id ? payload : current,
+        );
+        setAccounts((current) =>
+          current.map((item) =>
+            item.id === payload.id
+              ? {
+                  ...item,
+                  cash: payload.cash,
+                  positions_value: payload.positions_value,
+                  equity: payload.equity,
+                }
+              : item,
+          ),
+        );
+      } catch {
+        // Ignore a malformed event and wait for the next one.
+      }
+    });
+    return () => {
+      source.close();
     };
   }, [user, workspaceId, accountId]);
 
@@ -1140,6 +1175,14 @@ export default function PaperPage() {
                       <div className="metric">
                         <span className="muted">Equity</span>
                         <strong>{amount(account.equity)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Intraday P&amp;L</span>
+                        <strong>
+                          {account.intraday
+                            ? `${amount(account.intraday.daily_pnl)} (${(account.intraday.daily_return * 100).toFixed(2)}%)`
+                            : "—"}
+                        </strong>
                       </div>
                       <div className="metric">
                         <span className="muted">Currency</span>

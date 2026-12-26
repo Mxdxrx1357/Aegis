@@ -67,10 +67,19 @@ export type PaperAccount = {
   position_count?: number;
 };
 
+export type PaperIntradayPnl = {
+  as_of: string;
+  equity: string;
+  day_start_equity: string;
+  daily_pnl: string;
+  daily_return: number;
+};
+
 export type PaperAccountDetail = PaperAccount & {
   positions_value: string;
   equity: string;
   positions: PaperPosition[];
+  intraday?: PaperIntradayPnl;
 };
 
 export type PaperAccountControl = {

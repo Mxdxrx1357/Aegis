@@ -11,6 +11,7 @@ from .views import (
     PaperAccountRiskView,
     PaperAccountListCreateView,
     PaperAccountResetView,
+    PaperAccountStreamView,
     PaperBulkControlView,
     PaperControlView,
     PaperEquityHistoryView,
@@ -79,6 +80,11 @@ urlpatterns = [
         "accounts/<uuid:account_id>/equity-history/",
         PaperEquityHistoryView.as_view(),
         name="account-equity-history",
+    ),
+    path(
+        "accounts/<uuid:account_id>/stream/",
+        PaperAccountStreamView.as_view(),
+        name="account-stream",
     ),
     path(
         "accounts/<uuid:account_id>/tax-lots/",

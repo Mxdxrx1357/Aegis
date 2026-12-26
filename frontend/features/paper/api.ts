@@ -89,6 +89,13 @@ export function getAccount(
   );
 }
 
+export function paperAccountStreamUrl(
+  workspaceId: string,
+  accountId: string,
+): string {
+  return `/api/v1/workspaces/${workspaceId}/paper/accounts/${accountId}/stream/`;
+}
+
 export function getEquityHistory(
   workspaceId: string,
   accountId: string,

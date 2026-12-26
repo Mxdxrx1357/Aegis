@@ -404,12 +404,8 @@ def _price_at_or_before(instrument: Instrument, when) -> Decimal | None:
     return candle.close if candle is not None else None
 
 
-def _daily_loss(account: PaperAccount, now=None) -> Decimal:
-    """Return today's equity loss from UTC midnight, floored at zero."""
-    now = now or timezone.now()
-    day_start = now.astimezone(dt_timezone.utc).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
+def _day_start_equity(account: PaperAccount, day_start) -> Decimal:
+    """Return the account equity at UTC midnight before ``day_start``."""
     fills = (
         PaperFill.objects.filter(order__account=account, filled_at__lt=day_start)
         .select_related("order", "order__instrument")
@@ -438,9 +434,41 @@ def _daily_loss(account: PaperAccount, now=None) -> Decimal:
         if price is None:
             price = last_prices[instrument_id]
         start_equity += quantity * price
+    return start_equity
+
+
+def _daily_loss(account: PaperAccount, now=None) -> Decimal:
+    """Return today's equity loss from UTC midnight, floored at zero."""
+    now = now or timezone.now()
+    day_start = now.astimezone(dt_timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    start_equity = _day_start_equity(account, day_start)
     current_equity = account_snapshot(account)["equity"]
     loss = start_equity - current_equity
     return loss if loss > 0 else Decimal("0")
+
+
+def account_intraday_pnl(account: PaperAccount, now=None) -> dict:
+    """Return the live mark-to-market equity and UTC day P&L for an account."""
+    now = now or timezone.now()
+    day_start = now.astimezone(dt_timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    snapshot = account_snapshot(account)
+    equity = snapshot["equity"]
+    start_equity = _day_start_equity(account, day_start)
+    daily_pnl = equity - start_equity
+    daily_return = (
+        daily_pnl / start_equity if start_equity != 0 else Decimal("0")
+    )
+    return {
+        "as_of": now.isoformat(),
+        "equity": _money(equity),
+        "day_start_equity": _money(start_equity),
+        "daily_pnl": _money(daily_pnl),
+        "daily_return": float(daily_return),
+    }
 
 
 def _mark_account_auto_paused(account: PaperAccount, reason: str, now) -> PaperAccount:
