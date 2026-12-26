@@ -47,9 +47,28 @@ def run_sandbox_harness() -> None:
     runpy.run_path(str(harness), run_name="__main__")
 
 
+import sqlite3
+
 BACKUP_FLAG = "--aegis-backup"
 RESTORE_FLAG = "--aegis-restore"
 DIAGNOSTICS_FLAG = "--aegis-diagnostics"
+
+
+def verify_database() -> None:
+    """Fail early when the local SQLite database is corrupt."""
+    db_path = os.environ.get("AEGIS_DB_PATH")
+    if not db_path or not os.path.exists(db_path):
+        return
+    try:
+        connection = sqlite3.connect(db_path)
+        result = connection.execute("PRAGMA integrity_check").fetchone()
+        connection.close()
+    except Exception as exc:  # pragma: no cover - defensive
+        raise RuntimeError(f"Could not open the database: {exc}") from exc
+    if not result or result[0] != "ok":
+        raise RuntimeError(
+            f"The local database failed its integrity check: {result[0] if result else 'unknown'}"
+        )
 
 
 def main():
@@ -81,6 +100,7 @@ def main():
         print(f"Diagnostics written to {sys.argv[index + 1]}")
         return
     configure()
+    verify_database()
     import django
 
     django.setup()
