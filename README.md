@@ -903,6 +903,27 @@ provider or a corrected bar can be audited without losing the original data.
 `provider_name` unless a source is passed. `GET .../candles/` includes
 `source` and `revision` on each bar.
 
+### Deterministic market-data replay
+
+`apps.markets.replay.replay_candles` turns stored candles for one instrument
+and timeframe into a canonical, read-only stream. Bars are ordered by
+timestamp, timestamps are UTC with a `Z` suffix, and prices/volume are plain
+decimals without exponents or trailing zeros. Each bar includes its current
+`source` and `revision`. The SHA-256 digest covers the canonical JSON lines
+joined by newlines with no trailing newline, so it matches the `jsonl` output
+byte for byte. The summary counts missing bars between the first and last
+replayed bar for fixed timeframes, `1w` and `1mo` (leading and trailing
+range edges are not treated as gaps).
+
+```powershell
+python manage.py replay_market_data --instrument BINANCE:BTCUSDT --timeframe 1h --format summary
+python manage.py replay_market_data --instrument BINANCE:BTCUSDT --timeframe 1h --start 2025-01-01T00:00:00Z --end 2025-01-31T23:59:59Z --source binance --format jsonl
+```
+
+`--instrument` accepts an instrument UUID or `EXCHANGE:SYMBOL`. `--start` and
+`--end` are inclusive; naive timestamps are treated as UTC. `--fail-on-gaps`
+prints the output and then exits with an error when missing bars are found.
+
 ## Project structure
 
 ```
@@ -979,6 +1000,7 @@ Key decisions to read first:
 | [0037](documentation/decisions/0037-paper-safety-pauses-and-kill-switches.md) | Paper safety pauses and kill switches |
 | [0038](documentation/decisions/0038-operations-and-paper-dashboard-controls.md) | Operations and paper dashboard controls |
 | [0048](documentation/decisions/0048-market-data-provenance-and-revisions.md) | Market-data provenance and revision history |
+| [0049](documentation/decisions/0049-deterministic-market-data-replay.md) | Deterministic market-data replay |
 
 ## Roadmap
 

@@ -15,6 +15,14 @@ All notable changes to Project Aegis are listed here. The format follows
   row. Adapters publish `provider_name`, `ingest_candles` and
   `ingest_from_adapter` accept a source, and the candle API returns
   `source` and `revision` on each bar. See ADR 0048.
+- Deterministic historical market-data replay.
+  `apps.markets.replay.replay_candles` returns ordered, canonical bars
+  (UTC `Z` timestamps, plain decimals without trailing zeros, current
+  `source` and `revision`), a summary with missing-bar/gap counts for fixed
+  timeframes, `1w` and `1mo`, and a SHA-256 digest over the canonical JSONL
+  lines. New `python manage.py replay_market_data` command supports summary or
+  JSONL output, UUID or `EXCHANGE:SYMBOL` instruments, inclusive start/end
+  and source filters, and `--fail-on-gaps`. See ADR 0049.
 - Catch-up recovery regression tests in `backend/tests/test_catch_up_recovery.py`.
   They cover the `MAX_CATCH_UP_CANDLES` limit resuming on the next run, a
   failing link not blocking other links (and auto-pausing only itself), earlier
