@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import SandboxRunRecord, Strategy, StrategyVersion
+from .models import SandboxRunRecord, Strategy, StrategyState, StrategyVersion
 
 
 class StrategyVersionInline(admin.TabularInline):
@@ -59,3 +59,17 @@ class SandboxRunRecordAdmin(admin.ModelAdmin):
     search_fields = ("error", "workspace__name")
     list_select_related = ("workspace", "strategy_version__strategy")
     readonly_fields = ("id", "started_at", "finished_at", "created_at")
+
+
+@admin.register(StrategyState)
+class StrategyStateAdmin(admin.ModelAdmin):
+    list_display = ("strategy_version", "revision", "updated_at")
+    list_select_related = ("strategy_version__strategy",)
+    readonly_fields = ("strategy_version", "data", "revision", "updated_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        # State is reset through the API so the reset is audited.
+        return False

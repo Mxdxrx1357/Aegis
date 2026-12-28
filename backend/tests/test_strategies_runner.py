@@ -11,7 +11,8 @@ from unittest.mock import patch
 from django.test import SimpleTestCase, TestCase
 
 from apps.accounts.models import User
-from apps.strategies.models import SandboxRunRecord
+from apps.strategies import state as state_store
+from apps.strategies.models import SandboxRunRecord, StrategyState
 from apps.strategies.runner import (
     RUN_TRIGGERS,
     FakeStrategyRunner,
@@ -21,6 +22,7 @@ from apps.strategies.runner import (
     StrategySandboxError,
     build_request,
     run_strategy_version,
+    state_mode_for_trigger,
     validate_output,
     validate_parameters,
     validate_prices,
@@ -89,6 +91,42 @@ class BuildRequestTests(SimpleTestCase):
             with self.assertRaises(StrategyInputError, msg=repr(bad)):
                 build_request(code="return []", prices=[1], trigger=bad)
 
+    def test_state_is_optional_and_only_in_payload_when_non_empty(self):
+        request = build_request(code="return []", prices=[1])
+        self.assertEqual(request.state, {})
+        self.assertEqual(set(request.to_payload()), {"code", "prices", "parameters"})
+
+        with_state = build_request(
+            code="return []", prices=[1], state={"last": 100.5, "count": 2}
+        )
+        self.assertEqual(with_state.state, {"last": 100.5, "count": 2})
+        self.assertEqual(with_state.to_payload()["state"], {"last": 100.5, "count": 2})
+        self.assertEqual(
+            build_request(code="return []", prices=[1], state={}).to_payload(),
+            request.to_payload(),
+        )
+        self.assertEqual(
+            build_request(code="return []", prices=[1], state=None).state, {}
+        )
+
+    def test_rejects_bad_state(self):
+        # The limit is measured on compact JSON with sorted keys.
+        exact = {"blob": "x" * (4096 - len('{"blob":""}'))}
+        self.assertEqual(len(build_request(code="return []", prices=[1], state=exact).state["blob"]), 4085)
+        bad_inputs = [
+            "state",
+            [],
+            5,
+            {"bad": float("nan")},
+            {"bad": float("inf")},
+            {1: "numeric key"},
+            {"nested": (1, 2)},
+            {"blob": "x" * 4086},
+        ]
+        for state in bad_inputs:
+            with self.assertRaises(StrategyInputError, msg=repr(state)[:60]):
+                build_request(code="return []", prices=[1], state=state)
+
     def test_run_triggers_match_run_record_choices(self):
         self.assertEqual(RUN_TRIGGERS, tuple(SandboxRunRecord.Trigger.values))
         self.assertEqual(validate_trigger(None), "")
@@ -139,6 +177,26 @@ class ValidateOutputTests(SimpleTestCase):
 
         self.assertEqual(result.signals, [-1, 0, 1])
 
+    def test_accepts_valid_state_beside_signals(self):
+        result = validate_output(
+            {"signals": [0, 1], "state": {"last": 101.0, "count": 2}},
+            expected_length=2,
+        )
+        self.assertEqual(result.signals, [0, 1])
+        self.assertEqual(result.state, {"last": 101.0, "count": 2})
+
+    def test_state_is_none_when_not_returned(self):
+        self.assertIsNone(validate_output({"signals": [0]}, expected_length=1).state)
+
+    def test_rejects_bad_or_oversize_output_state(self):
+        for state in ("x", [1], 5, None, {"bad": float("nan")}, {"blob": "x" * 5000}):
+            with self.assertRaises(StrategyOutputError, msg=repr(state)[:60]):
+                validate_output({"signals": [0], "state": state}, expected_length=1)
+
+    def test_rejects_state_only_output(self):
+        with self.assertRaises(StrategyOutputError):
+            validate_output({"state": {"a": 1}}, expected_length=1)
+
     def test_rejects_non_object_or_extra_keys(self):
         for payload in ([0, 1], "signals", {"signals": [0], "extra": 1}):
             with self.assertRaises(StrategyOutputError):
@@ -188,6 +246,14 @@ class FakeStrategyRunnerTests(SimpleTestCase):
 
         with self.assertRaises(StrategyOutputError):
             runner.run(build_request(code="return []", prices=[100, 101]))
+
+
+class StateModeTests(SimpleTestCase):
+    def test_state_modes_follow_trigger(self):
+        for trigger in ("paper", "broker", "schedule"):
+            self.assertEqual(state_mode_for_trigger(trigger), "read_write")
+        for trigger in ("api", "backtest", ""):
+            self.assertEqual(state_mode_for_trigger(trigger), "isolated")
 
 
 class RunStrategyVersionTests(TestCase):
@@ -275,6 +341,102 @@ class RunStrategyVersionTests(TestCase):
         sandbox_runner = FakeStrategyRunner(error=StrategySandboxError("boom"))
         with self.assertRaises(StrategySandboxError):
             run_strategy_version(version=self.version, prices=[100], runner=sandbox_runner)
+
+    def test_paper_run_loads_and_saves_state_with_increasing_revision(self):
+        runner = FakeStrategyRunner(signals=[1], state={"last": 100.0, "count": 1})
+
+        result = run_strategy_version(
+            version=self.version, prices=[100], runner=runner, trigger="paper"
+        )
+
+        self.assertEqual(result.state, {"last": 100.0, "count": 1})
+        self.assertEqual(runner.calls[0].state, {})
+        self.assertNotIn("state", runner.calls[0].to_payload())
+        row = StrategyState.objects.get(strategy_version=self.version)
+        self.assertEqual(row.data, {"last": 100.0, "count": 1})
+        self.assertEqual(row.revision, 1)
+
+        second = FakeStrategyRunner(signals=[1], state={"last": 101.0, "count": 2})
+        run_strategy_version(
+            version=self.version, prices=[101], runner=second, trigger="paper"
+        )
+        self.assertEqual(second.calls[0].state, {"last": 100.0, "count": 1})
+        self.assertEqual(second.calls[0].to_payload()["state"], {"last": 100.0, "count": 1})
+        row.refresh_from_db()
+        self.assertEqual(row.data, {"last": 101.0, "count": 2})
+        self.assertEqual(row.revision, 2)
+
+    def test_paper_run_without_returned_state_keeps_stored_state(self):
+        state_store.save_state(self.version.pk, {"last": 99.0}, expected_revision=0)
+        runner = FakeStrategyRunner(signals=[0])
+
+        result = run_strategy_version(
+            version=self.version, prices=[100], runner=runner, trigger="paper"
+        )
+
+        self.assertIsNone(result.state)
+        self.assertEqual(runner.calls[0].state, {"last": 99.0})
+        row = StrategyState.objects.get(strategy_version=self.version)
+        self.assertEqual(row.data, {"last": 99.0})
+        self.assertEqual(row.revision, 1)
+
+    def test_isolated_runs_ignore_stored_and_returned_state(self):
+        state_store.save_state(self.version.pk, {"last": 99.0}, expected_revision=0)
+        for trigger in ("api", "backtest"):
+            runner = FakeStrategyRunner(signals=[0], state={"last": 1.0})
+            result = run_strategy_version(
+                version=self.version, prices=[100], runner=runner, trigger=trigger
+            )
+            self.assertEqual(result.state, {"last": 1.0})
+            self.assertEqual(runner.calls[-1].state, {})
+            self.assertNotIn("state", runner.calls[-1].to_payload())
+        row = StrategyState.objects.get(strategy_version=self.version)
+        self.assertEqual(row.data, {"last": 99.0})
+        self.assertEqual(row.revision, 1)
+
+    def test_isolated_trigger_creates_no_state_row(self):
+        runner = FakeStrategyRunner(signals=[0], state={"last": 1.0})
+        run_strategy_version(
+            version=self.version, prices=[100], runner=runner, trigger="api"
+        )
+        self.assertFalse(StrategyState.objects.filter(strategy_version=self.version).exists())
+
+    def test_state_mode_override_and_invalid_mode(self):
+        runner = FakeStrategyRunner(signals=[0], state={"saved": True})
+        run_strategy_version(
+            version=self.version,
+            prices=[100],
+            runner=runner,
+            trigger="api",
+            state_mode="read_write",
+        )
+        row = StrategyState.objects.get(strategy_version=self.version)
+        self.assertEqual(row.data, {"saved": True})
+
+        with self.assertRaises(StrategyInputError):
+            run_strategy_version(
+                version=self.version, prices=[100], runner=runner, state_mode="write_only"
+            )
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_stale_state_write_keeps_newer_state_and_logs_warning(self):
+        version_pk = self.version.pk
+
+        class RacingRunner(FakeStrategyRunner):
+            def run(self, request):
+                result = super().run(request)
+                state_store.save_state(version_pk, {"winner": "other"}, expected_revision=0)
+                return result
+
+        runner = RacingRunner(signals=[0], state={"winner": "mine"})
+        with self.assertLogs("apps.strategies.runner", level="WARNING") as logs:
+            run_strategy_version(
+                version=self.version, prices=[100], runner=runner, trigger="paper"
+            )
+        self.assertIn("changed during a run", "\n".join(logs.output))
+        row = StrategyState.objects.get(strategy_version=self.version)
+        self.assertEqual(row.data, {"winner": "other"})
+        self.assertEqual(row.revision, 1)
 
 
 class DockerSandboxRunnerTests(SimpleTestCase):

@@ -116,6 +116,12 @@ process. Aegis separates them:
   (`api`, `paper`, `broker`, `backtest`). `GET .../versions/{id}/runs/`
   lists a version's recent runs, and `/metrics/` reports
   `aegis_sandbox_runs_running` and `aegis_sandbox_runs_24h{status=...}`.
+- Stateful strategies can keep a small JSON state per version across live
+  runs (`paper`, `broker`, `schedule`). Declare
+  `generate_signals(prices, parameters, state)` and return
+  `{"signals": [...], "state": {...}}` (max 4096 bytes); manual runs and
+  backtests stay isolated. `GET/DELETE .../versions/{id}/state/` reads or
+  resets the state, and a reset is audited as `strategy_state.reset`.
 
 ### Backtesting
 
@@ -372,6 +378,9 @@ root:
 ```bash
 docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
 ```
+
+Rebuild the image after pulling changes under `infrastructure/docker/sandbox/`,
+including the strategy state support in ADR 0051.
 
 #### 5. Optional: run Celery worker, Beat and the real-time stream
 

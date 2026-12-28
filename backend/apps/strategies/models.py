@@ -231,6 +231,50 @@ class SandboxRunRecord(models.Model):
         return f"Sandbox run {self.workspace_id} ({self.status})"
 
 
+class StrategyState(models.Model):
+    """The latest state one strategy version saved from its runs.
+
+    One row per version, created on the first accepted write. ``revision``
+    increases on every accepted write and acts as an optimistic lock so two
+    overlapping runs cannot overwrite each other's newer state. Strategy code
+    never touches this table; the run service reads and writes it around a
+    run (ADR 0051).
+    """
+
+    strategy_version = models.OneToOneField(
+        StrategyVersion,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="state",
+    )
+    data = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="State object returned by the last accepted run.",
+    )
+    revision = models.PositiveIntegerField(
+        default=0,
+        help_text="Increments on every accepted state write.",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(revision__gte=0),
+                name="strategy_state_revision_non_negative",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if not isinstance(self.data, dict):
+            raise ValidationError({"data": "State must be a JSON object."})
+
+    def __str__(self) -> str:
+        return f"State for {self.strategy_version_id} (revision {self.revision})"
+
+
 class StrategyVersionApproval(models.Model):
     """Second-person approval before a strategy version can run live."""
 

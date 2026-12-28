@@ -24,6 +24,7 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
 | Candle | Historical OHLCV data | shared | Implemented |
 | Strategy | Strategy metadata | workspace | Implemented (milestone 5) |
 | StrategyVersion | Versioned algorithm definitions | workspace | Implemented (milestone 5) |
+| StrategyState | Latest persisted state per strategy version | workspace | Implemented |
 | SandboxSlot | Active sandbox run slot per workspace | workspace | Implemented |
 | SandboxRunRecord | Runner service quota, audit and run history record | workspace | Implemented |
 | BacktestRun | Simulation results | workspace | Implemented (milestone 6) |
@@ -232,6 +233,17 @@ The following items still need work in provider adapters and scheduled jobs:
 - The runner service uses these rows for concurrency and rate quotas. Every
   run also creates workspace audit events `sandbox_run.*` whose metadata
   carries the version id and trigger when set. See ADR 0032 and ADR 0050.
+
+### `StrategyState` (`strategies`)
+
+- Primary key is `strategy_version` (one-to-one `CASCADE`, related name
+  `state`), so each version has at most one row and deleting the version or
+  workspace deletes its state. `data` (JSON object, default `{}`),
+  `revision` (positive integer, default 0, check constraint
+  `strategy_state_revision_non_negative`) and `updated_at`.
+- `clean()` rejects non-object data. Rows are created by the first accepted
+  state write from a live run and cleared by the state reset endpoint, which
+  writes a new revision rather than deleting the row. See ADR 0051.
 
 ### Rules in code
 

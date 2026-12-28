@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 import uuid
 from datetime import timedelta
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -69,6 +69,15 @@ class SandboxRunnerServiceTests(TestCase):
         )
         self.assertIn("sandbox_run.started", actions)
         self.assertIn("sandbox_run.completed", actions)
+
+    def test_state_returned_by_runner_is_passed_through(self):
+        result = execute_sandbox_run(
+            workspace_id=self.workspace.id,
+            request=self.request,
+            runner=FakeStrategyRunner(signals=[1, 0], state={"last": 101.0}),
+        )
+        self.assertEqual(result.signals, [1, 0])
+        self.assertEqual(result.state, {"last": 101.0})
 
     def test_workspace_concurrency_quota_denies_and_audits(self):
         SandboxRunRecord.objects.create(
@@ -451,6 +460,116 @@ class RunnerServiceHttpTests(SimpleTestCase):
             "request": {"code": "x = 1\n", "prices": [100, 101], "parameters": {}},
             "strategy_version_id": "not-a-uuid",
             "trigger": "paper",
+        }
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.http(
+                "POST",
+                "/v1/runs",
+                body=payload,
+                headers={"Authorization": f"Bearer {self.token}"},
+            )
+        self.assertEqual(ctx.exception.code, 400)
+
+
+    def test_state_travels_with_request_and_response(self):
+        self.start_server()
+        request = build_request(
+            code="x = 1\n",
+            prices=[100, 101],
+            parameters={},
+            workspace_id="workspace-1",
+            state={"count": 2},
+        )
+        client = RunnerServiceSandboxRunner(
+            url=f"http://127.0.0.1:{self.port}",
+            token=self.token,
+            timeout=5,
+        )
+
+        with patch(
+            "apps.strategies.runner_service.execute_sandbox_run",
+            return_value=StrategyRunResult(signals=[0, 1], state={"count": 3}),
+        ) as execute:
+            result = client.run(request)
+
+        self.assertEqual(result.signals, [0, 1])
+        self.assertEqual(result.state, {"count": 3})
+        forwarded = execute.call_args.kwargs["request"]
+        self.assertEqual(forwarded.state, {"count": 2})
+        self.assertEqual(forwarded.to_payload()["state"], {"count": 2})
+
+    def test_client_omits_empty_state_and_sends_non_empty_state(self):
+        captured = []
+
+        class CaptureHandler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                captured.append(json.loads(self.rfile.read(length)))
+                body = b'{"signals": [0, 1]}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), CaptureHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = RunnerServiceSandboxRunner(
+                url=f"http://127.0.0.1:{server.server_address[1]}",
+                token=self.token,
+                timeout=5,
+            )
+            base = dict(
+                code="x = 1\n",
+                prices=[100, 101],
+                parameters={},
+                workspace_id="workspace-1",
+            )
+            client.run(build_request(**base))
+            client.run(build_request(**base, state={"count": 2}))
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+
+        self.assertNotIn("state", captured[0]["request"])
+        self.assertEqual(captured[1]["request"]["state"], {"count": 2})
+
+    def test_handler_rejects_bad_state(self):
+        self.start_server()
+        payload = {
+            "workspace_id": "workspace-1",
+            "request": {
+                "code": "x = 1\n",
+                "prices": [100, 101],
+                "parameters": {},
+                "state": [1, 2],
+            },
+        }
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.http(
+                "POST",
+                "/v1/runs",
+                body=payload,
+                headers={"Authorization": f"Bearer {self.token}"},
+            )
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_handler_rejects_oversize_state(self):
+        self.start_server()
+        payload = {
+            "workspace_id": "workspace-1",
+            "request": {
+                "code": "x = 1\n",
+                "prices": [100, 101],
+                "parameters": {},
+                "state": {"blob": "x" * 5000},
+            },
         }
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.http(

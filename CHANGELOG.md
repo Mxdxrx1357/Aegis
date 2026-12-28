@@ -7,6 +7,15 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Strategy state persistence across live runs. Strategies may declare
+  `generate_signals(prices, parameters, state)` and return
+  `{"signals": [...], "state": {...}}`; the state is a JSON object of at
+  most 4096 bytes kept per strategy version in `StrategyState` with a
+  `revision` optimistic lock. Paper, broker and scheduled runs read and save
+  it, while the run endpoint and backtests stay isolated. New
+  `GET/DELETE .../strategies/{id}/versions/{id}/state/` reads or resets state
+  (reset is audited as `strategy_state.reset`). Rebuild the sandbox image to
+  pick up the harness change. See ADR 0051.
 - Strategy run attribution, history and execution metrics. `SandboxRunRecord`
   now records the `strategy_version` that ran and a `trigger` (`api`,
   `paper`, `broker`, `backtest`, `schedule`); the run endpoint, paper links,

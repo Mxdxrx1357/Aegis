@@ -24,6 +24,45 @@ class LocalProcessSandboxRunnerTests(SimpleTestCase):
         )
         self.assertEqual(result.signals, [1, 1, 1])
 
+    def test_state_round_trip_through_local_harness(self):
+        runner = LocalProcessSandboxRunner()
+        code = (
+            "def generate_signals(prices, parameters, state):\n"
+            "    count = state.get('count', 0) + 1\n"
+            "    return {'signals': [1 for _ in prices], 'state': {'count': count}}\n"
+        )
+        result = runner.run(
+            StrategyRunRequest(
+                code=code,
+                prices=[1.0, 2.0],
+                parameters={},
+                state={"count": 4},
+            )
+        )
+        self.assertEqual(result.signals, [1, 1])
+        self.assertEqual(result.state, {"count": 5})
+
+        plain = runner.run(
+            StrategyRunRequest(
+                code=BUY_HOLD,
+                prices=[1.0],
+                parameters={},
+                state={"count": 4},
+            )
+        )
+        self.assertIsNone(plain.state)
+
+    def test_oversize_returned_state_raises_sandbox_error(self):
+        runner = LocalProcessSandboxRunner()
+        code = (
+            "def generate_signals(prices, parameters, state):\n"
+            "    return {'signals': [0], 'state': {'blob': 'x' * 5000}}\n"
+        )
+        with self.assertRaises(StrategySandboxError):
+            runner.run(
+                StrategyRunRequest(code=code, prices=[1.0], parameters={})
+            )
+
     def test_bad_output_raises_sandbox_error(self):
         runner = LocalProcessSandboxRunner()
         with self.assertRaises(StrategySandboxError):

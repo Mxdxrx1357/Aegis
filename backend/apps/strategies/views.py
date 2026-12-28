@@ -15,6 +15,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.workspaces.access import get_membership_or_404, require_write_role
+from apps.workspaces.services import record_audit_event
 
 from .models import SandboxRunRecord, Strategy, StrategyVersion
 from .templates import list_templates
@@ -38,6 +39,7 @@ from .serializers import (
     StrategyVersionCreateSerializer,
     StrategyVersionSerializer,
 )
+from .state import reset_state, state_snapshot
 from .services import (
     add_strategy_version,
     clone_strategy_from_template,
@@ -266,6 +268,39 @@ class StrategyVersionRunListView(APIView):
             strategy_version_id=version.id,
         ).order_by("-started_at", "-id")[:limit]
         return Response(StrategyRunRecordSerializer(records, many=True).data)
+
+
+class StrategyVersionStateView(APIView):
+    """Read or reset the state one strategy version saved across runs.
+
+    Any workspace member, viewers included, can read the state. Reset needs a
+    write role, clears the state in a new revision and is audited.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, strategy_id, version_id):
+        get_membership_or_404(request.user, workspace_id)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        return Response(state_snapshot(version.pk))
+
+    def delete(self, request, workspace_id, strategy_id, version_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        had_state = reset_state(version.pk)
+        record_audit_event(
+            workspace=membership.workspace,
+            action="strategy_state.reset",
+            actor=request.user,
+            target_type="strategy_version",
+            target_id=str(version.pk),
+            metadata={
+                "strategy_id": str(version.strategy_id),
+                "had_state": had_state,
+            },
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class StrategyVersionDiffView(APIView):

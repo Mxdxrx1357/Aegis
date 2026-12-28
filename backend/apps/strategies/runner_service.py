@@ -421,6 +421,7 @@ class SandboxRunnerRequestHandler(BaseHTTPRequestHandler):
                 workspace_id=workspace_id if isinstance(workspace_id, str) else None,
                 strategy_version_id=strategy_version_id,
                 trigger=trigger,
+                state=request_payload.get("state"),
             )
             if not isinstance(workspace_id, str):
                 raise StrategyInputError("workspace_id must be a string.")
@@ -444,7 +445,10 @@ class SandboxRunnerRequestHandler(BaseHTTPRequestHandler):
                 502, {"error": "sandbox", "detail": GENERIC_SANDBOX_MESSAGE}
             )
             return
-        self._send_json(200, {"signals": result.signals})
+        response = {"signals": result.signals}
+        if result.state is not None:
+            response["state"] = result.state
+        self._send_json(200, response)
 
 
 def _safe_runner_url(url: str) -> str:

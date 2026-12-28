@@ -185,6 +185,11 @@ service through `SANDBOX_RUNNER_URL`. Do not mount the Docker socket into the
   strategy version and trigger when the caller sends them; members can read
   them at `GET .../strategies/{id}/versions/{id}/runs/`, and `/metrics/`
   exposes `aegis_sandbox_runs_running` and `aegis_sandbox_runs_24h`.
+- Live runs (`paper`, `broker`, `schedule`) read and save a version's small
+  JSON state (at most 4096 bytes); manual runs and backtests stay isolated.
+  Members can read it and writers can reset it at
+  `GET/DELETE .../strategies/{id}/versions/{id}/state/`; a reset is audited
+  as `strategy_state.reset`.
 - Quotas cover active runs per workspace, accepted runs per workspace per
   minute and active runs across all workspaces. A denied run returns HTTP 429
   and does not start a container.
@@ -192,7 +197,9 @@ service through `SANDBOX_RUNNER_URL`. Do not mount the Docker socket into the
   `link_failure` alerts on the Operations page.
 
 The sandbox image is read from the host daemon. Rebuild it on the host after
-changing files in `infrastructure/docker/sandbox/`.
+changing files in `infrastructure/docker/sandbox/`. State support (ADR 0051)
+needs a rebuilt image; an old image ignores the `state` input and never
+returns state, so strategies keep running with empty state.
 
 ## 7. Background jobs and real-time trading
 

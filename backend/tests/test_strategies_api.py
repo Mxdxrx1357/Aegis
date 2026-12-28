@@ -8,14 +8,15 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
-from apps.strategies.models import StrategyVersion
+from apps.strategies import state as state_store
+from apps.strategies.models import StrategyState, StrategyVersion
 from apps.strategies.runner import (
     FakeStrategyRunner,
     StrategyInputError,
     StrategySandboxError,
 )
 from apps.strategies.services import add_strategy_version, create_strategy
-from apps.workspaces.models import Membership
+from apps.workspaces.models import AuditLog, Membership
 from apps.workspaces.services import add_member, create_workspace
 
 
@@ -558,3 +559,141 @@ class StrategyVersionRunApiTests(StrategyApiTestCase):
             )
             self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(fake.calls, [])
+
+
+class StrategyVersionStateApiTests(StrategyApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.version = add_strategy_version(
+            strategy=self.strategy, code="return [0] * len(prices)", created_by=self.owner
+        )
+        self.other_version = add_strategy_version(
+            strategy=self.strategy, code="return [1] * len(prices)", created_by=self.owner
+        )
+
+    def state_url(self, version=None, workspace=None, strategy=None):
+        version = version or self.version
+        return reverse(
+            "strategies:version-state",
+            kwargs={
+                "workspace_id": (workspace or self.workspace).id,
+                "strategy_id": (strategy or self.strategy).id,
+                "version_id": getattr(version, "id", version),
+            },
+        )
+
+    def test_state_requires_authentication(self):
+        self.assertEqual(self.client.get(self.state_url()).status_code, 403)
+        self.assertEqual(self.client.delete(self.state_url()).status_code, 403)
+
+    def test_empty_state_snapshot_for_any_member(self):
+        for user in (self.owner, self.admin, self.member, self.viewer):
+            self.authenticate(user)
+            response = self.client.get(self.state_url())
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                response.data,
+                {
+                    "strategy_version_id": str(self.version.id),
+                    "state": {},
+                    "revision": 0,
+                    "updated_at": None,
+                    "max_bytes": 4096,
+                },
+            )
+
+    def test_saved_state_is_returned_per_version(self):
+        state_store.save_state(
+            self.version.pk, {"last": 101.5, "count": 3}, expected_revision=0
+        )
+        self.authenticate(self.viewer)
+
+        response = self.client.get(self.state_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["strategy_version_id"], str(self.version.id))
+        self.assertEqual(response.data["state"], {"last": 101.5, "count": 3})
+        self.assertEqual(response.data["revision"], 1)
+        self.assertIsNotNone(response.data["updated_at"])
+        self.assertEqual(response.data["max_bytes"], 4096)
+
+        other = self.client.get(self.state_url(version=self.other_version))
+        self.assertEqual(other.data["state"], {})
+        self.assertEqual(other.data["revision"], 0)
+
+    def test_outsider_and_foreign_version_get_404(self):
+        other_workspace = create_workspace(name="Other Desk", owner=self.outsider)
+        other_strategy = create_strategy(workspace=other_workspace, name="Carry")
+        other_version = add_strategy_version(
+            strategy=other_strategy, code="return [0]", created_by=self.outsider
+        )
+
+        self.authenticate(self.outsider)
+        for method in (self.client.get, self.client.delete):
+            self.assertEqual(method(self.state_url()).status_code, 404)
+
+        self.authenticate(self.owner)
+        self.assertEqual(
+            self.client.get(self.state_url(version=other_version)).status_code, 404
+        )
+        self.assertEqual(
+            self.client.delete(self.state_url(version=other_version)).status_code, 404
+        )
+
+    def test_member_reset_clears_state_in_new_revision_and_audits(self):
+        state_store.save_state(self.version.pk, {"last": 99.0}, expected_revision=0)
+        self.authenticate(self.member)
+
+        response = self.client.delete(self.state_url())
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        row = StrategyState.objects.get(strategy_version=self.version)
+        self.assertEqual(row.data, {})
+        self.assertEqual(row.revision, 2)
+        audit = AuditLog.objects.get(
+            workspace=self.workspace, action="strategy_state.reset"
+        )
+        self.assertEqual(audit.actor, self.member)
+        self.assertEqual(audit.target_type, "strategy_version")
+        self.assertEqual(audit.target_id, str(self.version.pk))
+        self.assertEqual(audit.metadata["strategy_id"], str(self.strategy.id))
+        self.assertIs(audit.metadata["had_state"], True)
+
+        second = self.client.delete(self.state_url())
+        self.assertEqual(second.status_code, status.HTTP_204_NO_CONTENT)
+        row.refresh_from_db()
+        self.assertEqual(row.revision, 3)
+        latest = AuditLog.objects.filter(
+            workspace=self.workspace, action="strategy_state.reset"
+        ).order_by("-created_at", "-id").first()
+        self.assertIs(latest.metadata["had_state"], False)
+
+    def test_viewer_cannot_reset_state(self):
+        state_store.save_state(self.version.pk, {"last": 99.0}, expected_revision=0)
+        self.authenticate(self.viewer)
+
+        response = self.client.delete(self.state_url())
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        row = StrategyState.objects.get(strategy_version=self.version)
+        self.assertEqual(row.data, {"last": 99.0})
+        self.assertEqual(row.revision, 1)
+        self.assertFalse(
+            AuditLog.objects.filter(
+                workspace=self.workspace, action="strategy_state.reset"
+            ).exists()
+        )
+
+    def test_reset_without_saved_state_is_no_content_and_leaves_no_row(self):
+        self.authenticate(self.owner)
+
+        response = self.client.delete(self.state_url())
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            StrategyState.objects.filter(strategy_version=self.version).exists()
+        )
+        audit = AuditLog.objects.get(
+            workspace=self.workspace, action="strategy_state.reset"
+        )
+        self.assertIs(audit.metadata["had_state"], False)

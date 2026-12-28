@@ -137,7 +137,7 @@ EXPECTED_DESKTOP_MIGRATIONS = {
     "markets": "0006_backfill_candle_sources.py",
     "paper_trading": "0011_paperstrategylink_lag_count.py",
     "reporting": "0001_initial.py",
-    "strategies": "0005_sandbox_run_attribution.py",
+    "strategies": "0006_strategystate.py",
     "workspaces": "0027_remove_alert_alert_valid_kind_alter_alert_kind_and_more.py",
 }
 
