@@ -7,6 +7,7 @@ stores pending limit orders. Pending limit orders fill later through
 """
 
 import logging
+import uuid
 from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 
@@ -3483,6 +3484,16 @@ def bulk_paper_control(
     return result
 
 
+def _timeline_uuid(value):
+    """Parse an optional timeline filter id; return None for invalid values."""
+    if value is None:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
 def paper_incident_timeline(
     *,
     workspace: Workspace,
@@ -3490,32 +3501,61 @@ def paper_incident_timeline(
     link_id=None,
     limit: int = 100,
 ) -> list[dict]:
-    """Return a merged timeline of paper alerts and related audit events."""
+    """Return a merged timeline of paper alerts and related audit events.
+
+    The timeline covers safety, data-quality, link-failure, backtest-drift,
+    risk-limit and execution-anomaly alerts. Filtering by account includes
+    the account's own alerts, alerts of its strategy links and alerts on its
+    orders; filtering by link includes the link's alerts and alerts on orders
+    the link placed. Audit events follow the same scope.
+    """
     from apps.workspaces.models import AuditLog
 
-    link_ids = list(
-        PaperStrategyLink.objects.filter(account__workspace=workspace).values_list(
-            "id", flat=True
+    account_uuid = _timeline_uuid(account_id)
+    if account_id is not None and account_uuid is None:
+        return []
+    link_uuid = _timeline_uuid(link_id)
+    if link_id is not None and link_uuid is None:
+        return []
+    link_ids: list = []
+    if account_uuid is not None:
+        link_ids = list(
+            PaperStrategyLink.objects.filter(
+                account_id=account_uuid, account__workspace=workspace
+            ).values_list("id", flat=True)
         )
-    )
+    orders_qs = PaperOrder.objects.filter(account__workspace=workspace)
+    if account_uuid is not None:
+        orders_qs = orders_qs.filter(account_id=account_uuid)
+    if link_uuid is not None:
+        orders_qs = orders_qs.filter(source_link_id=link_uuid)
+    order_ids: list[str] = []
+    if account_uuid is not None or link_uuid is not None:
+        order_ids = [str(item) for item in orders_qs.values_list("id", flat=True)]
+
     alerts_qs = Alert.objects.filter(workspace=workspace).filter(
         kind__in=[
             Alert.Kind.SAFETY_PAUSE,
             Alert.Kind.DATA_QUALITY,
             Alert.Kind.LINK_FAILURE,
             Alert.Kind.BACKTEST_DRIFT,
+            Alert.Kind.RISK_LIMIT,
+            Alert.Kind.EXECUTION_ANOMALY,
         ]
     )
-    if account_id is not None:
-        source_ids = [str(account_id)] + [str(item) for item in link_ids]
-        alerts_qs = alerts_qs.filter(
+    if account_uuid is not None:
+        scope = Q(
             source_type__in=["paper_account", "paper_strategy_link"],
-            source_id__in=source_ids,
+            source_id__in=[str(account_uuid)] + [str(item) for item in link_ids],
         )
-    if link_id is not None:
-        alerts_qs = alerts_qs.filter(
-            source_type="paper_strategy_link", source_id=str(link_id)
-        )
+        if order_ids:
+            scope |= Q(source_type="paper_order", source_id__in=order_ids)
+        alerts_qs = alerts_qs.filter(scope)
+    if link_uuid is not None:
+        scope = Q(source_type="paper_strategy_link", source_id=str(link_uuid))
+        if order_ids:
+            scope |= Q(source_type="paper_order", source_id__in=order_ids)
+        alerts_qs = alerts_qs.filter(scope)
     items = []
     for alert in alerts_qs.order_by("-created_at")[: max(1, int(limit))]:
         items.append(
@@ -3534,15 +3574,18 @@ def paper_incident_timeline(
     audit_qs = AuditLog.objects.filter(workspace=workspace).filter(
         action__startswith="paper_"
     )
-    if account_id is not None:
+    if account_uuid is not None:
         audit_qs = audit_qs.filter(
             target_type__in=["paper_account", "paper_order", "paper_strategy_link"],
-            target_id__in=[str(account_id)] + [str(item) for item in link_ids],
+            target_id__in=[str(account_uuid)]
+            + [str(item) for item in link_ids]
+            + order_ids,
         )
-    if link_id is not None:
-        audit_qs = audit_qs.filter(
-            target_type="paper_strategy_link", target_id=str(link_id)
-        )
+    if link_uuid is not None:
+        scope = Q(target_type="paper_strategy_link", target_id=str(link_uuid))
+        if order_ids:
+            scope |= Q(target_type="paper_order", target_id__in=order_ids)
+        audit_qs = audit_qs.filter(scope)
     for event in audit_qs.order_by("-created_at")[: max(1, int(limit))]:
         items.append(
             {

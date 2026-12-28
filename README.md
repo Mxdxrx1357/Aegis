@@ -200,6 +200,12 @@ process. Aegis separates them:
   are recorded in an append-only log, raise a critical `execution_anomaly`
   alert and pause the offending strategy link until manually resumed;
   `GET .../paper/execution-anomalies/` lists them with filters.
+- Paper incident timeline: `GET .../paper/incidents/` merges safety-pause,
+  data-quality, link-failure, backtest-drift, risk-limit and
+  execution-anomaly alerts with paper audit events, newest first. Filtering
+  by `account_id` covers the account's own alerts, its links' alerts and
+  alerts on its orders; `link_id` covers the link's alerts and its orders'
+  alerts, including the matching order audit rows.
 - Per-link paper performance from the link's own fills, including fees,
   slippage cost, total return, turnover and max drawdown. A performance
   endpoint compares it side by side with the matching completed backtest.
@@ -906,7 +912,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/archive/` | Archive or restore an account (`archived`) |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/cash-adjustment/` | Add or remove cash (`amount`, `reason`) |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/bulk-control/` | Pause or resume many accounts or links (`action`, `scope`) |
-| GET | `/api/v1/workspaces/{workspace_id}/paper/incidents/` | Paper incident timeline. Query: `account_id`, `link_id` |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/incidents/` | Paper incident timeline (safety, data, link, drift, risk-limit and execution-anomaly alerts plus audits). Query: `account_id`, `link_id`, `limit` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/risk-decisions/` | Recorded paper risk-limit decisions, newest first. Query: `account_id`, `link_id`, `outcome`, `stage`, `limit` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/execution-anomalies/` | Recorded paper execution anomalies, newest first. Query: `account_id`, `link_id`, `code`, `limit` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/` | Daily equity snapshots, oldest first |

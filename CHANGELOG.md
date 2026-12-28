@@ -7,6 +7,15 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Paper incident timeline covers risk and execution alerts (M5).
+  `GET .../paper/incidents/` now merges `risk_limit` alerts raised for
+  rejected orders, stress-loss alerts and the new `execution_anomaly`
+  alerts with the existing safety-pause, data-quality, link-failure,
+  backtest-drift and audit events. Alerts and audits sourced from
+  `paper_order` are matched to their order's account and strategy link, and
+  filtering by `account_id` is now limited to that account's own links
+  instead of all workspace links. Invalid UUID filters return an empty
+  timeline. See ADR 0062.
 - Paper execution anomaly detection (M5). A new scheduled scan
   (`evaluate_paper_execution_anomalies`, every five minutes) checks recent
   paper fills and orders for future-dated fills, fills before their order
