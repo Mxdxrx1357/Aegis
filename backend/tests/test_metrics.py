@@ -6,11 +6,19 @@ from unittest import mock
 from django.test import Client, TestCase
 from django.utils import timezone
 
+from apps.accounts.models import User
 from apps.markets.models import Candle, Instrument, MarketQualityIncident
 from apps.observability import metrics
 from apps.observability.metrics import reset_metrics
+from apps.paper_trading.models import (
+    PaperExecutionAnomaly,
+    PaperOrder,
+    PaperRiskDecision,
+)
+from apps.paper_trading.services import create_account
 from apps.workspaces.models import ServiceHeartbeat
-from apps.workspaces.services import record_service_heartbeat
+from apps.workspaces.services import create_workspace, record_service_heartbeat
+from tests.test_paper_oms import make_instrument
 
 
 class _FakePipeline:
@@ -92,6 +100,10 @@ class MetricsEndpointTests(TestCase):
         self.assertIn("aegis_market_quality_incidents_open", body)
         self.assertIn("aegis_service_heartbeat_age_seconds", body)
         self.assertIn("aegis_realtime_stream_events", body)
+        self.assertIn("aegis_paper_orders", body)
+        self.assertIn("aegis_paper_risk_decisions_24h", body)
+        self.assertIn("aegis_paper_order_fill_latency_seconds_avg", body)
+        self.assertIn("aegis_paper_execution_anomalies_24h", body)
 
     def test_metrics_scrape_is_not_counted(self):
         self.client.get("/metrics/")
@@ -359,4 +371,154 @@ class MarketObservabilityMetricsTests(TestCase):
         self.assertEqual(
             _metric_value(body, "aegis_realtime_stream_events", 'kind="delayed"'),
             "7",
+        )
+
+
+class PaperObservabilityMetricsTests(TestCase):
+    def setUp(self):
+        reset_metrics()
+        self.client = Client()
+        self.now = timezone.now()
+        self.user = User.objects.create_user(
+            email="metrics-paper@example.com", password="x"
+        )
+        self.workspace = create_workspace(name="Metrics Desk", owner=self.user)
+        self.instrument = make_instrument()
+        self.account = create_account(
+            workspace=self.workspace,
+            name="Main",
+            initial_cash=Decimal("10000"),
+            fee_rate=Decimal("0"),
+            created_by=self.user,
+        )
+
+    def _body(self) -> str:
+        response = self.client.get("/metrics/")
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def _order(self, *, status, filled_at=None, created_at=None):
+        order = PaperOrder.objects.create(
+            account=self.account,
+            instrument=self.instrument,
+            side=PaperOrder.Side.BUY,
+            quantity=Decimal("1"),
+            status=status,
+            filled_at=filled_at,
+        )
+        if created_at is not None:
+            PaperOrder.objects.filter(pk=order.pk).update(created_at=created_at)
+        return order
+
+    def test_order_counts_emit_every_lifecycle_status(self):
+        self._order(status=PaperOrder.Status.PENDING)
+        self._order(status=PaperOrder.Status.PENDING)
+        self._order(status=PaperOrder.Status.FILLED, filled_at=self.now)
+        self._order(status=PaperOrder.Status.CANCELLED)
+        body = self._body()
+        expected = {
+            "pending": "2",
+            "partially_filled": "0",
+            "filled": "1",
+            "cancelled": "1",
+            "rejected": "0",
+            "expired": "0",
+        }
+        for status_value in PaperOrder.Status.values:
+            self.assertEqual(
+                _metric_value(
+                    body, "aegis_paper_orders", f'status="{status_value}"'
+                ),
+                expected[status_value],
+            )
+
+    def test_fill_count_and_mean_latency_cover_last_24_hours_only(self):
+        # 10 seconds and 30 seconds to fill in the last day: mean 20.
+        self._order(
+            status=PaperOrder.Status.FILLED,
+            created_at=self.now - timedelta(seconds=60),
+            filled_at=self.now - timedelta(seconds=50),
+        )
+        self._order(
+            status=PaperOrder.Status.FILLED,
+            created_at=self.now - timedelta(seconds=40),
+            filled_at=self.now - timedelta(seconds=10),
+        )
+        # Filled 25 hours ago: excluded from both count and mean.
+        self._order(
+            status=PaperOrder.Status.FILLED,
+            created_at=self.now - timedelta(hours=25, seconds=100),
+            filled_at=self.now - timedelta(hours=25),
+        )
+        body = self._body()
+        self.assertEqual(_metric_value(body, "aegis_paper_order_fills_24h"), "2")
+        average = float(
+            _metric_value(body, "aegis_paper_order_fill_latency_seconds_avg")
+        )
+        self.assertAlmostEqual(average, 20.0, delta=0.5)
+
+    def test_no_recent_fills_report_zero_average(self):
+        self._order(status=PaperOrder.Status.PENDING)
+        body = self._body()
+        self.assertEqual(_metric_value(body, "aegis_paper_order_fills_24h"), "0")
+        self.assertEqual(
+            _metric_value(body, "aegis_paper_order_fill_latency_seconds_avg"),
+            "0.000",
+        )
+
+    def test_risk_decisions_are_counted_by_stage_and_outcome_last_24_hours(self):
+        recent = [
+            (PaperRiskDecision.Stage.PLACEMENT, PaperRiskDecision.Outcome.ALLOWED),
+            (PaperRiskDecision.Stage.PLACEMENT, PaperRiskDecision.Outcome.ALLOWED),
+            (PaperRiskDecision.Stage.PLACEMENT, PaperRiskDecision.Outcome.BLOCKED),
+            (PaperRiskDecision.Stage.FILL, PaperRiskDecision.Outcome.ALLOWED),
+        ]
+        for stage, outcome in recent:
+            PaperRiskDecision.objects.create(
+                account=self.account, stage=stage, outcome=outcome
+            )
+        # Older than the 24 hour window: excluded.
+        PaperRiskDecision.objects.create(
+            account=self.account,
+            stage=PaperRiskDecision.Stage.FILL,
+            outcome=PaperRiskDecision.Outcome.BLOCKED,
+            created_at=self.now - timedelta(hours=25),
+        )
+        body = self._body()
+        expected = {
+            ("placement", "allowed"): "2",
+            ("placement", "blocked"): "1",
+            ("fill", "allowed"): "1",
+            ("fill", "blocked"): "0",
+        }
+        for stage in PaperRiskDecision.Stage.values:
+            for outcome in PaperRiskDecision.Outcome.values:
+                self.assertEqual(
+                    _metric_value(
+                        body,
+                        "aegis_paper_risk_decisions_24h",
+                        f'stage="{stage}",outcome="{outcome}"',
+                    ),
+                    expected[(stage, outcome)],
+                )
+
+    def test_execution_anomalies_count_last_24_hours(self):
+        PaperExecutionAnomaly.objects.create(
+            account=self.account,
+            code=PaperExecutionAnomaly.Code.FILL_IN_FUTURE,
+            created_at=self.now - timedelta(hours=1),
+        )
+        PaperExecutionAnomaly.objects.create(
+            account=self.account,
+            code=PaperExecutionAnomaly.Code.OVERFILL,
+            created_at=self.now - timedelta(hours=2),
+        )
+        PaperExecutionAnomaly.objects.create(
+            account=self.account,
+            code=PaperExecutionAnomaly.Code.OVERFILL,
+            created_at=self.now - timedelta(hours=48),
+        )
+        body = self._body()
+        self.assertEqual(
+            _metric_value(body, "aegis_paper_execution_anomalies_24h"), "2"
         )

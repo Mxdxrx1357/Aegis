@@ -290,11 +290,25 @@ database at scrape time (see ADR 0067):
   and `aegis_realtime_stream_events{kind="late|duplicate|delayed"}`: the
   stream worker's own counters from its latest heartbeat. The event counters
   reset when the stream worker restarts.
+- `aegis_paper_orders{status}`: current paper orders by lifecycle status.
+  Every status is present, including zero counts.
+- `aegis_paper_risk_decisions_24h{stage,outcome}`: paper risk-limit
+  decisions in the last 24 hours for `placement` and `fill` stages, each
+  `allowed` or `blocked`.
+- `aegis_paper_order_fills_24h` and
+  `aegis_paper_order_fill_latency_seconds_avg`: orders filled in the last 24
+  hours and the mean seconds from order creation to fill (0 when none). The
+  mean includes any configured account fill delay and the wait of resting
+  limit orders.
+- `aegis_paper_execution_anomalies_24h`: paper execution anomalies recorded
+  in the last 24 hours.
 
 Set Prometheus alert rules on these series rather than on dashboard panels
 only. Reasonable starting points are a feed lag above a few bar lengths for
 liquid timeframes, any increase in `aegis_market_quality_incidents_open`,
-and a heartbeat age above `SERVICE_HEARTBEAT_STALE_SECONDS`.
+a heartbeat age above `SERVICE_HEARTBEAT_STALE_SECONDS`, a growing count of
+pending paper orders with a falling fill rate, and any paper execution
+anomaly.
 
 All services log plain text to standard output. Use `docker compose -f
 docker-compose.prod.yml logs -f --tail=100` or your host log collector. Do not

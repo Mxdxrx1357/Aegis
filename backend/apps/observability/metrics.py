@@ -364,6 +364,127 @@ def _market_gauges() -> list[str]:
     return lines
 
 
+def _paper_gauges() -> list[str]:
+    """Gauges for paper order lifecycle, risk decisions and anomalies."""
+    lines: list[str] = []
+    try:
+        from datetime import timedelta
+
+        from django.db.models import Count
+        from django.utils import timezone
+
+        from apps.paper_trading.models import (
+            PaperExecutionAnomaly,
+            PaperOrder,
+            PaperRiskDecision,
+        )
+    except Exception:  # noqa: BLE001 - migrations may not be applied yet.
+        return lines
+    now = timezone.now()
+    since = now - timedelta(hours=24)
+
+    # Current paper orders by status. Every status is emitted so dashboards
+    # see a stable series while a status count is zero.
+    try:
+        order_counts = {status_value: 0 for status_value in PaperOrder.Status.values}
+        for row in (
+            PaperOrder.objects.values("status").annotate(total=Count("id"))
+        ):
+            if row["status"] in order_counts:
+                order_counts[row["status"]] = row["total"]
+    except Exception:  # noqa: BLE001 - keep the rest of the scrape working.
+        order_counts = None
+    if order_counts is not None:
+        lines.extend(
+            [
+                "# HELP aegis_paper_orders Paper orders by current lifecycle status.",
+                "# TYPE aegis_paper_orders gauge",
+            ]
+        )
+        for status_value, total in sorted(order_counts.items()):
+            lines.append(
+                f'aegis_paper_orders{{status="{_escape(status_value)}"}} {total}'
+            )
+
+    # Risk-limit decisions in the last 24 hours by stage and outcome.
+    try:
+        decision_counts = {
+            (stage, outcome): 0
+            for stage in PaperRiskDecision.Stage.values
+            for outcome in PaperRiskDecision.Outcome.values
+        }
+        for row in (
+            PaperRiskDecision.objects.filter(created_at__gte=since)
+            .values("stage", "outcome")
+            .annotate(total=Count("id"))
+        ):
+            key = (row["stage"], row["outcome"])
+            if key in decision_counts:
+                decision_counts[key] = row["total"]
+    except Exception:  # noqa: BLE001 - keep the rest of the scrape working.
+        decision_counts = None
+    if decision_counts is not None:
+        lines.extend(
+            [
+                "# HELP aegis_paper_risk_decisions_24h Paper risk-limit decisions in the last 24 hours by stage and outcome.",
+                "# TYPE aegis_paper_risk_decisions_24h gauge",
+            ]
+        )
+        for (stage, outcome), total in sorted(decision_counts.items()):
+            lines.append(
+                f'aegis_paper_risk_decisions_24h{{stage="{_escape(stage)}",'
+                f'outcome="{_escape(outcome)}"}} {total}'
+            )
+
+    # Order lifecycle timing: fills in the last 24 hours and the mean time
+    # from order creation to fill. Latency is computed in Python because
+    # SQLite and PostgreSQL differ in how they subtract timestamps.
+    try:
+        recent_fills = list(
+            PaperOrder.objects.filter(
+                status=PaperOrder.Status.FILLED, filled_at__gte=since
+            ).values_list("created_at", "filled_at")
+        )
+        durations = [
+            max(0.0, (filled - created).total_seconds())
+            for created, filled in recent_fills
+            if created is not None and filled is not None
+        ]
+        fill_count = len(durations)
+        average_latency = sum(durations) / fill_count if fill_count else 0.0
+    except Exception:  # noqa: BLE001 - keep the rest of the scrape working.
+        fill_count = None
+        average_latency = None
+    if fill_count is not None:
+        lines.extend(
+            [
+                "# HELP aegis_paper_order_fills_24h Paper orders filled in the last 24 hours.",
+                "# TYPE aegis_paper_order_fills_24h gauge",
+                f"aegis_paper_order_fills_24h {fill_count}",
+                "# HELP aegis_paper_order_fill_latency_seconds_avg Mean seconds from order creation to fill for orders filled in the last 24 hours (0 when none).",
+                "# TYPE aegis_paper_order_fill_latency_seconds_avg gauge",
+                f"aegis_paper_order_fill_latency_seconds_avg {average_latency:.3f}",
+            ]
+        )
+
+    # Execution anomalies recorded in the last 24 hours.
+    try:
+        anomaly_count = PaperExecutionAnomaly.objects.filter(
+            created_at__gte=since
+        ).count()
+    except Exception:  # noqa: BLE001 - keep the rest of the scrape working.
+        anomaly_count = None
+    if anomaly_count is not None:
+        lines.extend(
+            [
+                "# HELP aegis_paper_execution_anomalies_24h Paper execution anomalies recorded in the last 24 hours.",
+                "# TYPE aegis_paper_execution_anomalies_24h gauge",
+                f"aegis_paper_execution_anomalies_24h {anomaly_count}",
+            ]
+        )
+    return lines
+
+
 def render_metrics() -> str:
     with _LOCK:
         requests_snapshot = defaultdict(int, _REQUESTS)
@@ -395,6 +516,7 @@ def render_metrics() -> str:
     lines.extend(_db_gauges())
     lines.extend(_sandbox_run_gauges())
     lines.extend(_market_gauges())
+    lines.extend(_paper_gauges())
     return "\n".join(lines) + "\n"
 
 

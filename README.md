@@ -220,7 +220,9 @@ process. Aegis separates them:
   per-job status and recent runs. `/metrics/` reports market-data feed lag
   per exchange and timeframe, open quality incidents per reason, service
   heartbeat age and the real-time stream's stream, connection-attempt and
-  late/duplicate/delayed event counters.
+  late/duplicate/delayed event counters. Paper trading exposes order counts
+  by status, risk decisions by stage and outcome over 24 hours, filled orders
+  with their mean time to fill, and execution anomalies over 24 hours.
 - Paper incident timeline: `GET .../paper/incidents/` merges safety-pause,
   data-quality, link-failure, backtest-drift, risk-limit and
   execution-anomaly alerts with paper audit events, newest first. Filtering

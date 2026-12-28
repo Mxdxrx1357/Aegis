@@ -7,6 +7,10 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Paper order lifecycle and risk-decision metrics (M7). `/metrics/` now
+  reports `aegis_paper_orders{status}`, `aegis_paper_risk_decisions_24h{stage,outcome}`,
+  `aegis_paper_order_fills_24h`, `aegis_paper_order_fill_latency_seconds_avg`
+  and `aegis_paper_execution_anomalies_24h`. See ADR 0068.
 - Market-data feed health and latency metrics (M7). `/metrics/` now reports
   `aegis_market_feed_lag_seconds{exchange,timeframe}` (seconds since the
   latest stored bar closed), `aegis_market_quality_incidents_open{reason}`,
