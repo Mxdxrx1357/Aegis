@@ -1,9 +1,16 @@
+import re
+from datetime import timedelta
+from decimal import Decimal
 from unittest import mock
 
 from django.test import Client, TestCase
+from django.utils import timezone
 
+from apps.markets.models import Candle, Instrument, MarketQualityIncident
 from apps.observability import metrics
 from apps.observability.metrics import reset_metrics
+from apps.workspaces.models import ServiceHeartbeat
+from apps.workspaces.services import record_service_heartbeat
 
 
 class _FakePipeline:
@@ -81,6 +88,10 @@ class MetricsEndpointTests(TestCase):
         self.assertIn("aegis_alerts_open", body)
         self.assertIn("aegis_sandbox_runs_running", body)
         self.assertIn('aegis_sandbox_runs_24h{status="succeeded"}', body)
+        self.assertIn("aegis_market_feed_lag_seconds", body)
+        self.assertIn("aegis_market_quality_incidents_open", body)
+        self.assertIn("aegis_service_heartbeat_age_seconds", body)
+        self.assertIn("aegis_realtime_stream_events", body)
 
     def test_metrics_scrape_is_not_counted(self):
         self.client.get("/metrics/")
@@ -124,3 +135,228 @@ class MetricsEndpointTests(TestCase):
             body = self.client.get("/metrics/").content.decode()
         self.assertIn("aegis_metrics_shared_counters 0", body)
         self.assertIn('aegis_http_requests_total{method="GET",status="200"} 1', body)
+
+
+def _metric_value(body: str, name: str, labels: str = "") -> str:
+    """Return the value of one metric sample, or raise if it is absent."""
+    sample = f"{name}{{{labels}}}" if labels else name
+    match = re.search(rf"^{re.escape(sample)} (\S+)$", body, re.MULTILINE)
+    if match is None:
+        raise AssertionError(f"Metric sample not found: {sample}")
+    return match.group(1)
+
+
+class MarketObservabilityMetricsTests(TestCase):
+    def setUp(self):
+        reset_metrics()
+        self.client = Client()
+        self.now = timezone.now()
+        self.instrument = Instrument.objects.create(
+            symbol="BTCUSDT",
+            name="Bitcoin / Tether",
+            market=Instrument.Market.CRYPTO,
+            exchange="binance",
+            base_currency="BTC",
+            quote_currency="USDT",
+        )
+
+    def _candle(self, instrument, timeframe, timestamp):
+        return Candle.objects.create(
+            instrument=instrument,
+            timeframe=timeframe,
+            timestamp=timestamp,
+            open=Decimal("100"),
+            high=Decimal("110"),
+            low=Decimal("90"),
+            close=Decimal("105"),
+            volume=Decimal("1"),
+        )
+
+    def _body(self) -> str:
+        response = self.client.get("/metrics/")
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def test_feed_lag_measures_latest_bar_close_per_exchange_and_timeframe(self):
+        latest = (self.now - timedelta(hours=3)).replace(
+            minute=0, second=0, microsecond=0
+        )
+        self._candle(self.instrument, Candle.Timeframe.H1, latest)
+        self._candle(
+            self.instrument, Candle.Timeframe.H1, latest - timedelta(hours=5)
+        )
+        inactive = Instrument.objects.create(
+            symbol="ETHUSD",
+            name="Ether / Dollar",
+            market=Instrument.Market.CRYPTO,
+            exchange="kraken",
+            base_currency="ETH",
+            quote_currency="USD",
+            is_active=False,
+        )
+        self._candle(inactive, Candle.Timeframe.H1, latest)
+        body = self._body()
+        # closes at latest + 1 hour, so the lag is now - (now - 2h) plus the
+        # part of the hour that is not aligned to a bar start.
+        lag = int(
+            _metric_value(
+                body,
+                "aegis_market_feed_lag_seconds",
+                'exchange="BINANCE",timeframe="1h"',
+            )
+        )
+        self.assertGreaterEqual(lag, 7200)
+        self.assertLess(lag, 10800)
+        self.assertNotIn('exchange="KRAKEN"', body)
+
+    def test_open_quality_incidents_are_counted_by_reason(self):
+        MarketQualityIncident.objects.create(
+            instrument=self.instrument,
+            timeframe=Candle.Timeframe.H1,
+            reason=MarketQualityIncident.Reason.STALE,
+            summary="No bars for two hours.",
+        )
+        MarketQualityIncident.objects.create(
+            instrument=self.instrument,
+            timeframe=Candle.Timeframe.D1,
+            reason=MarketQualityIncident.Reason.STALE,
+            summary="No daily bar.",
+        )
+        MarketQualityIncident.objects.create(
+            instrument=self.instrument,
+            timeframe=Candle.Timeframe.H1,
+            reason=MarketQualityIncident.Reason.OUTLIER,
+            summary="Price spike.",
+        )
+        MarketQualityIncident.objects.create(
+            instrument=self.instrument,
+            timeframe=Candle.Timeframe.M5,
+            reason=MarketQualityIncident.Reason.STALE,
+            summary="Fixed already.",
+            status=MarketQualityIncident.Status.RESOLVED,
+        )
+        body = self._body()
+        self.assertEqual(
+            _metric_value(
+                body, "aegis_market_quality_incidents_open", 'reason="stale"'
+            ),
+            "2",
+        )
+        self.assertEqual(
+            _metric_value(
+                body, "aegis_market_quality_incidents_open", 'reason="outlier"'
+            ),
+            "1",
+        )
+        for reason in MarketQualityIncident.Reason.values:
+            _metric_value(
+                body, "aegis_market_quality_incidents_open", f'reason="{reason}"'
+            )
+
+    def test_heartbeat_age_and_stream_counters(self):
+        body = self._body()
+        self.assertEqual(
+            _metric_value(
+                body,
+                "aegis_service_heartbeat_age_seconds",
+                'service="celery_worker_beat"',
+            ),
+            "NaN",
+        )
+        self.assertEqual(_metric_value(body, "aegis_realtime_stream_streams"), "0")
+        self.assertEqual(
+            _metric_value(
+                body, "aegis_realtime_stream_events", 'kind="delayed"'
+            ),
+            "0",
+        )
+
+        record_service_heartbeat(
+            ServiceHeartbeat.Service.CELERY_WORKER_BEAT,
+            {"worker": "w1"},
+            now=self.now - timedelta(seconds=30),
+        )
+        record_service_heartbeat(
+            ServiceHeartbeat.Service.REALTIME_STREAM,
+            {
+                "streams": 3,
+                "connection_attempts": 2,
+                "late_events": 1,
+                "duplicate_events": 2,
+                "delayed_events": 4,
+            },
+            now=self.now - timedelta(seconds=5),
+        )
+        body = self._body()
+        beat_age = int(
+            _metric_value(
+                body,
+                "aegis_service_heartbeat_age_seconds",
+                'service="celery_worker_beat"',
+            )
+        )
+        self.assertGreaterEqual(beat_age, 30)
+        self.assertLess(beat_age, 60)
+        stream_age = int(
+            _metric_value(
+                body,
+                "aegis_service_heartbeat_age_seconds",
+                'service="realtime_stream"',
+            )
+        )
+        self.assertGreaterEqual(stream_age, 5)
+        self.assertLess(stream_age, 60)
+        self.assertEqual(_metric_value(body, "aegis_realtime_stream_streams"), "3")
+        self.assertEqual(
+            _metric_value(body, "aegis_realtime_stream_connection_attempts"), "2"
+        )
+        for kind, expected in (("late", "1"), ("duplicate", "2"), ("delayed", "4")):
+            self.assertEqual(
+                _metric_value(
+                    body, "aegis_realtime_stream_events", f'kind="{kind}"'
+                ),
+                expected,
+            )
+
+    def test_malformed_stream_detail_never_breaks_the_scrape(self):
+        record_service_heartbeat(
+            ServiceHeartbeat.Service.REALTIME_STREAM,
+            {
+                "streams": "not-a-number",
+                "connection_attempts": None,
+                "late_events": -3,
+                "duplicate_events": True,
+                "delayed_events": "7",
+            },
+            now=self.now,
+        )
+        record_service_heartbeat(
+            ServiceHeartbeat.Service.CELERY_WORKER_BEAT, None, now=self.now
+        )
+        ServiceHeartbeat.objects.filter(
+            service=ServiceHeartbeat.Service.CELERY_WORKER_BEAT
+        ).update(detail=["not", "a", "dict"])
+        body = self._body()
+        self.assertEqual(
+            _metric_value(
+                body,
+                "aegis_service_heartbeat_age_seconds",
+                'service="celery_worker_beat"',
+            ),
+            "0",
+        )
+        self.assertEqual(_metric_value(body, "aegis_realtime_stream_streams"), "0")
+        self.assertEqual(
+            _metric_value(body, "aegis_realtime_stream_connection_attempts"), "0"
+        )
+        self.assertEqual(
+            _metric_value(body, "aegis_realtime_stream_events", 'kind="late"'), "0"
+        )
+        self.assertEqual(
+            _metric_value(body, "aegis_realtime_stream_events", 'kind="duplicate"'),
+            "1",
+        )
+        self.assertEqual(
+            _metric_value(body, "aegis_realtime_stream_events", 'kind="delayed"'),
+            "7",
+        )

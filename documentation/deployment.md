@@ -275,6 +275,27 @@ them. The `aegis_metrics_shared_counters` gauge shows `1` for shared Redis
 counters and `0` for process memory. Use Redis in production if you want stable
 counters across workers.
 
+The same endpoint exposes market-data and worker health gauges read from the
+database at scrape time (see ADR 0067):
+
+- `aegis_market_feed_lag_seconds{exchange,timeframe}`: seconds since the
+  latest stored bar closed (bar start plus timeframe length) for active
+  instruments. A growing value means the feed for that exchange and timeframe
+  has stopped updating.
+- `aegis_market_quality_incidents_open{reason}`: open market-data quality
+  incidents by reason. Every reason is present, including zero counts.
+- `aegis_service_heartbeat_age_seconds{service}`: age of the Celery/Beat and
+  real-time stream heartbeats; `NaN` when a service has never reported.
+- `aegis_realtime_stream_streams`, `aegis_realtime_stream_connection_attempts`
+  and `aegis_realtime_stream_events{kind="late|duplicate|delayed"}`: the
+  stream worker's own counters from its latest heartbeat. The event counters
+  reset when the stream worker restarts.
+
+Set Prometheus alert rules on these series rather than on dashboard panels
+only. Reasonable starting points are a feed lag above a few bar lengths for
+liquid timeframes, any increase in `aegis_market_quality_incidents_open`,
+and a heartbeat age above `SERVICE_HEARTBEAT_STALE_SECONDS`.
+
 All services log plain text to standard output. Use `docker compose -f
 docker-compose.prod.yml logs -f --tail=100` or your host log collector. Do not
 log request bodies, passwords or secret settings.

@@ -217,7 +217,10 @@ process. Aegis separates them:
   crashed workers, raises a service-health alert for dead-lettered jobs and
   resolves it when an owner or admin acknowledges the job via
   `POST .../scheduled-jobs/{job_name}/acknowledge/`. Service health includes
-  per-job status and recent runs.
+  per-job status and recent runs. `/metrics/` reports market-data feed lag
+  per exchange and timeframe, open quality incidents per reason, service
+  heartbeat age and the real-time stream's stream, connection-attempt and
+  late/duplicate/delayed event counters.
 - Paper incident timeline: `GET .../paper/incidents/` merges safety-pause,
   data-quality, link-failure, backtest-drift, risk-limit and
   execution-anomaly alerts with paper audit events, newest first. Filtering

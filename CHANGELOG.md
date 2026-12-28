@@ -7,6 +7,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Market-data feed health and latency metrics (M7). `/metrics/` now reports
+  `aegis_market_feed_lag_seconds{exchange,timeframe}` (seconds since the
+  latest stored bar closed), `aegis_market_quality_incidents_open{reason}`,
+  `aegis_service_heartbeat_age_seconds{service}` (NaN when a service never
+  reported) and the real-time stream worker's streams, connection attempts and
+  late/duplicate/delayed event counters from its heartbeat. See ADR 0067.
 - Exhaustive workspace access-control matrix (M7). A resolver-walking test
   checks every `/api/v1/workspaces/{workspace_id}/` route and method: a
   non-member gets 404 everywhere, a viewer gets 403 on every state-changing

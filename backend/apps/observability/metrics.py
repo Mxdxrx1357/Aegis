@@ -30,6 +30,25 @@ _REQUESTS_KEY = "aegis:metrics:http_requests"
 _LATENCY_KEY = "aegis:metrics:http_latency_seconds"
 _RETRY_SECONDS = 5.0
 
+# Bar length per candle timeframe. Mirrors the durations used by the
+# real-time stream so feed lag has the same meaning on every timeframe.
+_FEED_BAR_SECONDS = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+    "1w": 604800,
+    "1mo": 2592000,
+}
+_STREAM_EVENT_KEYS = {
+    "late": "late_events",
+    "duplicate": "duplicate_events",
+    "delayed": "delayed_events",
+}
+
 _redis_client = None
 _redis_lock = threading.Lock()
 _redis_unavailable_until = 0.0
@@ -213,6 +232,138 @@ def _db_gauges() -> list[str]:
     return lines
 
 
+def _market_gauges() -> list[str]:
+    """Gauges for market data feeds, quality incidents and heartbeats."""
+    lines: list[str] = []
+    try:
+        from datetime import timedelta
+
+        from django.db.models import Count, Max
+        from django.utils import timezone
+
+        from apps.markets.models import Candle, MarketQualityIncident
+        from apps.workspaces.models import ServiceHeartbeat
+    except Exception:  # noqa: BLE001 - migrations may not be applied yet.
+        return lines
+    now = timezone.now()
+
+    # Open quality incidents per reason. Every reason is emitted so the series
+    # stays stable while a count is zero.
+    try:
+        incident_counts = {
+            reason: 0 for reason, _label in MarketQualityIncident.Reason.choices
+        }
+        for row in (
+            MarketQualityIncident.objects.filter(
+                status=MarketQualityIncident.Status.OPEN
+            )
+            .values("reason")
+            .annotate(total=Count("id"))
+        ):
+            if row["reason"] in incident_counts:
+                incident_counts[row["reason"]] = row["total"]
+    except Exception:  # noqa: BLE001 - keep the rest of the scrape working.
+        incident_counts = None
+    if incident_counts is not None:
+        lines.extend(
+            [
+                "# HELP aegis_market_quality_incidents_open Open market data quality incidents by reason.",
+                "# TYPE aegis_market_quality_incidents_open gauge",
+            ]
+        )
+        for reason, total in sorted(incident_counts.items()):
+            lines.append(
+                f'aegis_market_quality_incidents_open{{reason="{_escape(reason)}"}} {total}'
+            )
+
+    # Feed lag: seconds since the latest stored bar closed, per exchange and
+    # timeframe. Uses the bar start plus its duration, so a daily bar does not
+    # look stale merely because the next day is still in progress.
+    try:
+        latest_rows = list(
+            Candle.objects.filter(instrument__is_active=True)
+            .values("instrument__exchange", "timeframe")
+            .annotate(latest=Max("timestamp"))
+        )
+        lag_rows = []
+        for row in latest_rows:
+            timeframe = row["timeframe"]
+            bar_seconds = _FEED_BAR_SECONDS.get(timeframe)
+            latest = row["latest"]
+            if bar_seconds is None or latest is None:
+                continue
+            closed_at = latest + timedelta(seconds=bar_seconds)
+            lag = max(0, int((now - closed_at).total_seconds()))
+            exchange = str(row["instrument__exchange"] or "").upper()
+            lag_rows.append((exchange, timeframe, lag))
+        lag_rows.sort()
+    except Exception:  # noqa: BLE001 - keep the rest of the scrape working.
+        lag_rows = None
+    if lag_rows is not None:
+        lines.extend(
+            [
+                "# HELP aegis_market_feed_lag_seconds Seconds since the latest stored market data bar closed, by exchange and timeframe.",
+                "# TYPE aegis_market_feed_lag_seconds gauge",
+            ]
+        )
+        for exchange, timeframe, lag in lag_rows:
+            lines.append(
+                f'aegis_market_feed_lag_seconds{{exchange="{_escape(exchange)}",'
+                f'timeframe="{_escape(timeframe)}"}} {lag}'
+            )
+
+    # Service heartbeat age (NaN when a service never reported) and the
+    # real-time stream worker's own counters from its latest heartbeat.
+    try:
+        heartbeats = {row.service: row for row in ServiceHeartbeat.objects.all()}
+    except Exception:  # noqa: BLE001 - keep the rest of the scrape working.
+        heartbeats = None
+    if heartbeats is not None:
+        lines.extend(
+            [
+                "# HELP aegis_service_heartbeat_age_seconds Seconds since a background service last reported; NaN when it never has.",
+                "# TYPE aegis_service_heartbeat_age_seconds gauge",
+            ]
+        )
+        for service in ServiceHeartbeat.Service.values:
+            row = heartbeats.get(service)
+            if row is None:
+                value = "NaN"
+            else:
+                value = str(max(0, int((now - row.last_seen).total_seconds())))
+            lines.append(
+                f'aegis_service_heartbeat_age_seconds{{service="{_escape(service)}"}} {value}'
+            )
+        stream = heartbeats.get(ServiceHeartbeat.Service.REALTIME_STREAM)
+        detail = stream.detail if stream is not None else {}
+        if not isinstance(detail, dict):
+            detail = {}
+
+        def _detail_int(key: str) -> int:
+            try:
+                return max(0, int(detail.get(key) or 0))
+            except (TypeError, ValueError):
+                return 0
+
+        lines.extend(
+            [
+                "# HELP aegis_realtime_stream_streams Market data streams the real-time worker currently follows.",
+                "# TYPE aegis_realtime_stream_streams gauge",
+                f"aegis_realtime_stream_streams {_detail_int('streams')}",
+                "# HELP aegis_realtime_stream_connection_attempts Connection attempts made by the real-time stream worker since it started.",
+                "# TYPE aegis_realtime_stream_connection_attempts gauge",
+                f"aegis_realtime_stream_connection_attempts {_detail_int('connection_attempts')}",
+                "# HELP aegis_realtime_stream_events Real-time stream event anomalies since the stream worker started (reset on restart).",
+                "# TYPE aegis_realtime_stream_events gauge",
+            ]
+        )
+        for kind, key in _STREAM_EVENT_KEYS.items():
+            lines.append(
+                f'aegis_realtime_stream_events{{kind="{kind}"}} {_detail_int(key)}'
+            )
+    return lines
+
+
 def render_metrics() -> str:
     with _LOCK:
         requests_snapshot = defaultdict(int, _REQUESTS)
@@ -243,6 +394,7 @@ def render_metrics() -> str:
         lines.append(f"aegis_http_request_duration_seconds_sum{{{labels}}} {total:.6f}")
     lines.extend(_db_gauges())
     lines.extend(_sandbox_run_gauges())
+    lines.extend(_market_gauges())
     return "\n".join(lines) + "\n"
 
 
