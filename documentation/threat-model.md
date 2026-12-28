@@ -250,10 +250,16 @@ killing the task is the recourse.
 **T-15 Audit log tampering or gaps.**
 Important actions append to `AuditLog`, scoped per workspace, visible on
 `/operations` and exportable as JSON or CSV; `prune_audit_logs` removes old
-rows under operator control. *Residual:* rows are append-only by convention,
-not by a database constraint or a hash chain. Someone with direct SQL access
-could alter or delete rows without detection. A hash chain or signed export is
-a candidate follow-up.
+rows under operator control. Entries also form a per-workspace SHA-256 hash
+chain (ADR 0072): each row carries its `sequence`, the previous entry's hash
+and its own `entry_hash`, the chain head and pruned boundary live in
+`AuditChainState`, and `python manage.py verify_audit_chain` reports
+modified entries, broken links, sequence gaps, missing tail or prefix entries
+and anchor mismatches. Model-level immutability and the admin's read-only view
+remain as before. *Residual:* an attacker who can write to both `AuditLog`
+and `AuditChainState` can recompute a consistent chain; the chain detects
+tampering unless the attacker also rebuilds it or holds a copy of the anchor
+outside those tables. Signed exports remain a follow-up.
 
 **T-16 Backup loss, corruption or leakage.**
 `backup_database` dumps application data to JSON, `verify_backup` checks that a
@@ -314,16 +320,16 @@ manual review is the current control.
 Phase 11 tracks the controls that are still thin:
 
 1. Dependency and image vulnerability scanning in CI (T-19).
-2. Tamper evidence for the audit log (T-15), for example a per-row hash chain
-   and a verify command.
-3. Consolidated fault-injection tests: worker crash and lease recovery,
+2. Consolidated fault-injection tests: worker crash and lease recovery,
    network interruption, backup corruption and resource exhaustion.
-4. Shared rate limiting or documented proxy limits for multi-worker
+3. Shared rate limiting or documented proxy limits for multi-worker
    deployments (T-01).
 
 Done: `python manage.py verify_integrity` (ADR 0071) runs
 `reconcile_paper_account` across every paper account after a restore, a crash
-or a data migration.
+or a data migration. Audit-log tamper evidence (T-15) is covered by the
+per-workspace hash chain and `python manage.py verify_audit_chain`
+(ADR 0072).
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed

@@ -15,9 +15,11 @@ import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 from django.utils.text import slugify
+
+from .audit_chain import compute_audit_entry_hash
 
 
 class TimestampedModel(models.Model):
@@ -172,11 +174,38 @@ class WorkspaceInvitation(models.Model):
         return f"{self.email} -> {self.workspace_id} ({self.role})"
 
 
+class AuditChainState(models.Model):
+    """Head of the tamper-evident audit hash chain for one workspace.
+
+    Kept outside the ``AuditLog`` table so truncating the newest audit rows is
+    detectable, and on its own row so a stale ``Workspace.save()`` cannot roll
+    the anchor back. ``sequence`` is the newest entry's sequence,
+    ``entry_hash`` is that entry's hash and ``pruned_through`` is the highest
+    sequence removed by retention pruning.
+    """
+
+    workspace = models.OneToOneField(
+        Workspace,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="audit_chain_state",
+    )
+    sequence = models.BigIntegerField(default=0)
+    entry_hash = models.CharField(max_length=64, blank=True, default="")
+    pruned_through = models.BigIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Audit chain for {self.workspace_id} at {self.sequence}"
+
+
 class AuditLog(models.Model):
     """An append-only record of an important workspace event.
 
     Do not update or delete rows for normal operation. Rows change only when the
-    workspace is deleted.
+    workspace is deleted. New rows are chained: ``sequence``, ``previous_hash``
+    and ``entry_hash`` place the entry in its workspace's hash chain (ADR
+    0072) and are assigned by ``save()``.
     """
 
     id = models.BigAutoField(primary_key=True)
@@ -201,11 +230,44 @@ class AuditLog(models.Model):
     target_id = models.CharField(max_length=64, blank=True)
     metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    sequence = models.BigIntegerField(default=0)
+    previous_hash = models.CharField(max_length=64, blank=True, default="")
+    entry_hash = models.CharField(max_length=64, blank=True, default="")
 
     def save(self, *args, **kwargs):
         if self.pk is not None and AuditLog.objects.filter(pk=self.pk).exists():
             raise ValueError("Audit log entries are immutable.")
-        super().save(*args, **kwargs)
+        self._append_with_chain(*args, **kwargs)
+
+    def _append_with_chain(self, *args, **kwargs):
+        # The workspace row lock serializes appends (and retention pruning) per
+        # workspace so sequence numbers stay unique and links stay linear.
+        with transaction.atomic():
+            Workspace.objects.select_for_update().filter(pk=self.workspace_id).first()
+            state, _ = AuditChainState.objects.get_or_create(
+                workspace_id=self.workspace_id
+            )
+            self.sequence = state.sequence + 1
+            self.previous_hash = state.entry_hash or ""
+            super().save(*args, **kwargs)
+            self.entry_hash = compute_audit_entry_hash(
+                workspace_id=self.workspace_id,
+                sequence=self.sequence,
+                created_at=self.created_at,
+                actor_id=self.actor_id,
+                action=self.action,
+                target_type=self.target_type,
+                target_id=self.target_id,
+                metadata=self.metadata,
+                previous_hash=self.previous_hash,
+            )
+            # The row is already inserted; a queryset update records the hash
+            # without going through the immutable save() path.
+            AuditLog.objects.filter(pk=self.pk).update(entry_hash=self.entry_hash)
+            AuditChainState.objects.filter(pk=state.pk).update(
+                sequence=self.sequence,
+                entry_hash=self.entry_hash,
+            )
 
     def delete(self, *args, **kwargs):
         raise ValueError("Audit log entries are immutable.")
@@ -216,6 +278,10 @@ class AuditLog(models.Model):
             models.CheckConstraint(
                 condition=~Q(action=""),
                 name="audit_log_action_not_empty",
+            ),
+            models.UniqueConstraint(
+                fields=["workspace", "sequence"],
+                name="audit_log_workspace_sequence_unique",
             ),
         ]
 

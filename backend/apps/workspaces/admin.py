@@ -41,7 +41,12 @@ class AuditLogAdmin(admin.ModelAdmin):
     list_filter = ("action",)
     search_fields = ("action", "target_id", "actor__email")
     list_select_related = ("workspace", "actor")
-    readonly_fields = ("created_at",)
+    readonly_fields = (
+        "created_at",
+        "sequence",
+        "previous_hash",
+        "entry_hash",
+    )
 
     def has_change_permission(self, request, obj=None):
         # Audit rows are append-only.

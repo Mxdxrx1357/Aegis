@@ -64,7 +64,10 @@ process. Aegis separates them:
   with exponential backoff from a Celery Beat task.
 - Every workspace resource is filtered by the caller's workspace.
 - Append-only audit log for important events, such as `backtest.completed`
-  and `paper_order.filled`, shown on the `/operations` page.
+  and `paper_order.filled`, shown on the `/operations` page. Entries form a
+  per-workspace SHA-256 hash chain anchored outside the log table;
+  `python manage.py verify_audit_chain` reports modified, missing or
+  truncated entries and exits non-zero on any issue.
 - Workspace alerts for strategy link failures and risk limit blocks, with a
   resolve action and automatic resolution after the next successful link run.
 - Alert email delivery to workspace owners and admins and optional webhook

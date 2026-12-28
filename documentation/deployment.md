@@ -578,6 +578,22 @@ check; it never repairs data automatically. `backup_database`, `verify_backup`
 and `restore_drill` remain available for the JSON dump backup and restore
 exercise.
 
+Also check the audit log's tamper-evident hash chain after a restore or an
+incident:
+
+```bash
+python manage.py verify_audit_chain
+python manage.py verify_audit_chain --workspace <workspace-uuid> --json
+```
+
+Every audit entry is linked to the previous one with SHA-256 and the chain
+head is kept in `AuditChainState`. The command reports modified entries
+(`hash_mismatch`), broken links, sequence gaps, missing tail or prefix
+entries and anchor mismatches, and exits with status 1 when any issue is found.
+`prune_audit_logs` / `AUDIT_LOG_RETENTION_DAYS` pruning removes the oldest
+entries and records the pruned boundary, so normal retention stays clean.
+The check is read-only.
+
 ## 10. Password reset and transactional email
 
 Set the SMTP variables in `.env` before users need password reset or workspace

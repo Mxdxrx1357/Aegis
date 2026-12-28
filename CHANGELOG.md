@@ -7,6 +7,13 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Tamper-evident audit log hash chain (Phase 11). New audit entries are
+  chained per workspace with a sequence, previous hash and SHA-256 entry hash,
+  and the chain head is kept in ``AuditChainState``. Existing rows are
+  backfilled by migration ``0030_audit_log_hash_chain``.
+  ``python manage.py verify_audit_chain`` checks every chain, reports
+  modified, missing, unlinked or truncated entries and exits with status 1 on
+  any issue; retention pruning records the pruned boundary. See ADR 0072.
 - Global paper-trading data integrity check (Phase 11).
   `python manage.py verify_integrity` reconciles every paper account with
   `reconcile_paper_account` and reports accounts whose stored cash, orders,

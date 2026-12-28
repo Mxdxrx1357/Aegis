@@ -32,6 +32,7 @@ from .models import (
     Alert,
     AlertDelivery,
     ApiToken,
+    AuditChainState,
     AuditLog,
     Membership,
     ServiceHeartbeat,
@@ -1242,11 +1243,43 @@ def increment_workspace_usage(
 
 
 def cleanup_old_audit_logs(*, retention_days: int | None = None, now=None) -> int:
-    """Delete audit logs older than the retention window. Return count."""
+    """Delete audit logs older than the retention window. Return count.
+
+    Retention pruning removes the oldest entries of each workspace's audit hash
+    chain. The highest sequence removed per workspace is recorded in
+    ``AuditChainState.pruned_through`` so ``verify_audit_chain`` accepts this
+    authorized prefix removal and still reports any other gap. Each workspace
+    is locked while its stale entries are counted and deleted, matching the
+    lock taken by ``AuditLog.save()``.
+    """
     now = now or timezone.now()
     days = int(retention_days if retention_days is not None else getattr(settings, "AUDIT_LOG_RETENTION_DAYS", 365))
     cutoff = now - timedelta(days=days)
-    deleted, _ = AuditLog.objects.filter(created_at__lt=cutoff).delete()
+    deleted = 0
+    with transaction.atomic():
+        workspace_ids = list(
+            AuditLog.objects.filter(created_at__lt=cutoff)
+            .values_list("workspace_id", flat=True)
+            .distinct()
+        )
+        locked = Workspace.objects.select_for_update().filter(pk__in=workspace_ids)
+        for workspace in locked:
+            stale = AuditLog.objects.filter(
+                workspace_id=workspace.pk, created_at__lt=cutoff
+            )
+            highest = (
+                stale.order_by("-sequence").values_list("sequence", flat=True).first()
+            )
+            if highest is not None:
+                state, _ = AuditChainState.objects.get_or_create(
+                    workspace_id=workspace.pk
+                )
+                if highest > state.pruned_through:
+                    AuditChainState.objects.filter(pk=state.pk).update(
+                        pruned_through=highest
+                    )
+            count, _ = stale.delete()
+            deleted += count
     return deleted
 
 
