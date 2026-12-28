@@ -284,9 +284,16 @@ passwords or settings, and no per-workspace label is put on metrics.
 `/metrics/` and `/healthz/` are unauthenticated by design for scraping: they
 expose aggregated operational numbers and liveness, not workspace data. Keep
 `/metrics/` behind the proxy or an allowlist so outsiders cannot learn internal
-topology, error counts and feed lag. *Residual:* a misconfigured proxy or
-world-readable `.env` file defeats these checks; the preflight is a guard, not
-a seal.
+topology, error counts and feed lag. Encryption keys for broker and workspace
+secrets are rotated by prepending a new key and running
+`rotate_broker_credentials` and `rotate_secrets`, daily Beat tasks alert on
+credentials older than 90 days or still encrypted with an old key, and the
+deployment guide's secrets management section describes keeping key material
+separate from backups. *Residual:* a misconfigured proxy or world-readable
+`.env` file defeats these checks; the preflight is a guard, not a seal. The
+rotation commands rewrite every decryptable value on each run, and a leaked
+`.env` together with a database backup still exposes stored broker
+credentials until they are rotated at the provider.
 
 **T-18 Denial of service through the web tier.**
 `/healthz/` and readiness checks are cheap; throttles and timeouts bound slow
@@ -342,7 +349,10 @@ Done: `python manage.py verify_integrity` (ADR 0071) runs
 `reconcile_paper_account` across every paper account after a restore, a crash
 or a data migration. Audit-log tamper evidence (T-15) is covered by the
 per-workspace hash chain and `python manage.py verify_audit_chain`
-(ADR 0072). Long-duration endurance checking is covered by `scripts/soak.py`.
+(ADR 0072). Long-duration endurance checking is covered by `scripts/soak.py`,
+and key rotation commands and stale-secret alerts are covered by
+`backend/tests/test_secret_rotation.py` and the deployment guide's secrets
+management section.
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed

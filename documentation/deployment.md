@@ -654,3 +654,83 @@ docker compose -f docker-compose.prod.yml run --rm backend python manage.py seed
 
 Do not run the demo seed command on a public production site with known
 passwords.
+
+## 13. Secrets management
+
+Secrets are read from the environment: the host environment or the Compose
+`.env` file. Only the `*.example` templates are committed; the real `.env` is
+ignored by git. Keep it readable only by the deploy user, and in production
+prefer injecting values from the host's secret store or orchestrator rather
+than leaving a file on disk. `python manage.py production_preflight` refuses
+the example secret key and placeholder values, but it cannot tell whether a
+secret has leaked. Restrict access to the server and to the file.
+
+### What each key protects
+
+| Variable | Protects | Effect of rotating |
+| --- | --- | --- |
+| `DJANGO_SECRET_KEY` | Session cookies, password-reset and verification tokens, and any encrypted value without a dedicated key | Signs every user out and invalidates outstanding password-reset and verification links. API tokens, invitations and share links are stored as SHA-256 hashes, so they keep working. |
+| `AEGIS_BROKER_ENCRYPTION_KEY` / `AEGIS_BROKER_ENCRYPTION_KEYS` | Broker API credentials encrypted at rest. The first key in `AEGIS_BROKER_ENCRYPTION_KEYS` encrypts new data; the remaining keys only decrypt older values. | Prepend the new key, restart, run `rotate_broker_credentials`, then drop the old key. |
+| `AEGIS_SECRET_ENCRYPTION_KEYS` | Workspace secrets such as SSO client secrets. When empty, the broker keys and then `DJANGO_SECRET_KEY` are used. | Prepend the new key, restart, run `rotate_secrets`, then drop the old key. |
+| Stripe keys and webhook secret, SMTP password, SSO client secrets, broker API keys | Third-party integrations | Rotate at the provider, update the environment or workspace settings, then revoke the old credential. |
+
+Do not rotate `DJANGO_SECRET_KEY` while broker or workspace secrets still rely
+on it as their fallback key. Set dedicated `AEGIS_BROKER_ENCRYPTION_KEYS` and
+`AEGIS_SECRET_ENCRYPTION_KEYS` first, run both rotation commands, and only then
+replace `DJANGO_SECRET_KEY`.
+
+### Rotating an encryption key
+
+1. Generate a new key and keep it secret, for example:
+   `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. Put the new key first and keep the old keys after it in the comma-separated
+   list, for example `AEGIS_BROKER_ENCRYPTION_KEYS=<new>,<old>` and
+   `AEGIS_SECRET_ENCRYPTION_KEYS=<new>,<old>`.
+3. Restart the web, worker and Beat services so every process reads the new
+   environment. New writes use the new key; old values still decrypt with the
+   old keys.
+4. Re-encrypt stored data:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml exec backend python manage.py rotate_broker_credentials
+   docker compose -f docker-compose.prod.yml exec backend python manage.py rotate_secrets
+   ```
+
+   `rotate_broker_credentials` re-encrypts every broker connection and reports
+   `Rotated N connection credential(s). M failed.` `rotate_secrets` re-encrypts
+   workspace SSO client secrets and broker credentials and reports
+   `Rotated N secret(s). M failed.`; each workspace rotation is recorded in the
+   audit log as `workspace.secrets_rotated`. Both commands rewrite every value
+   they can decrypt, so the rotated count is the number of stored values, not a
+   count of values that still used an old key. A non-zero failed count means
+   some values could not be decrypted (for example a corrupt or mismatched
+   token); keep the old keys and inspect the reported connection names.
+5. Check that the commands report zero failures. A second run still reports
+   the stored values as rotated because the ciphertext is fresh each time.
+6. Remove the old keys from the environment, restart the services again, and
+   confirm sign-in and a broker connection check still work.
+
+Never remove an old key until every value has been re-encrypted. Losing a key
+makes the values encrypted with it unreadable, and the affected broker
+connections and SSO logins fail until the credentials are re-entered.
+
+### Ongoing checks
+
+Celery Beat runs `evaluate_broker_credential_rotation_task` and
+`evaluate_secret_rotation_task` daily. They raise workspace alerts for broker
+connections older than 90 days and for broker credentials or SSO client
+secrets that are older than 90 days or still encrypted with a non-active key.
+Treat those alerts as the reminder to rotate the credential at the provider
+and re-enter it, not only to re-encrypt it.
+
+### Backups and key separation
+
+Database backups contain encrypted broker and workspace secrets, but not the
+encryption keys or `DJANGO_SECRET_KEY`. Store backups and key material in
+separate places with separate access, so a leaked backup alone does not reveal
+usable credentials. A restore needs the matching encryption keys (or the old
+keys kept in the rotation list) to decrypt stored credentials. If a backup and
+its `.env` leak together, rotate the broker keys, SSO client secrets and
+`DJANGO_SECRET_KEY`, run both rotation commands, and treat the stored broker
+credentials as compromised.
+

@@ -7,6 +7,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Secrets management runbook and rotation tests (Phase 11). The deployment
+  guide now has a "Secrets management" section covering what each key
+  protects, the step-by-step encryption-key rotation procedure, the daily
+  rotation alerts and keeping backups separate from key material. Tests cover
+  `rotate_secrets`, `rotate_broker_credentials`, legacy plaintext SSO
+  secrets and the stale-credential alert evaluators.
 - Long-duration soak script (Phase 11). `scripts/soak.py` polls
   `/healthz/`, `/readyz/` and `/metrics/` for a configurable duration,
   reports failed checks and memory, thread and CPU drift from the process
