@@ -20,6 +20,7 @@ from apps.markets.quality import (
     cross_check_provider,
     monitor_market_quality,
 )
+from apps.workspaces.jobs import scheduled_job
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +173,7 @@ def sync_tracked_equities_candles(
 
 
 @shared_task(ignore_result=True)
+@scheduled_job
 def sync_equities_candles() -> dict:
     """Scheduled task: sync recent equities candles from Stooq."""
     summary = sync_tracked_equities_candles(
@@ -189,6 +191,7 @@ def sync_equities_candles() -> dict:
 
 
 @shared_task(ignore_result=True)
+@scheduled_job
 def sync_binance_candles() -> dict:
     """Scheduled task: sync recent Binance candles with a fallback provider."""
     fallback = (
@@ -212,6 +215,7 @@ def sync_binance_candles() -> dict:
 
 
 @shared_task(ignore_result=True)
+@scheduled_job
 def monitor_and_repair_market_data() -> dict:
     """Scheduled task: check quality, repair gaps and update incident history."""
     now = timezone.now()
@@ -221,6 +225,7 @@ def monitor_and_repair_market_data() -> dict:
 
 
 @shared_task(ignore_result=True)
+@scheduled_job
 def cross_check_market_data() -> dict:
     """Scheduled task: compare stored candles with the second provider."""
     if not getattr(settings, "MARKET_DATA_CROSS_CHECK_ENABLED", True):

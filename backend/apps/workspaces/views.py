@@ -26,6 +26,7 @@ from .access import (
     MANAGE_TOKENS,
     ROLE_CAPABILITIES,
     get_membership_or_404,
+    require_admin_role,
     require_capability,
     require_write_role,
     role_capabilities,
@@ -785,13 +786,37 @@ class WorkspaceNotificationTestView(APIView):
 
 
 class WorkspaceSystemHealthView(APIView):
-    """Return background service heartbeats and queue backlog health."""
+    """Return background service heartbeats, job ledger and queue backlog health."""
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request, workspace_id):
         get_membership_or_404(request.user, workspace_id)
         return Response(service_health())
+
+
+class WorkspaceScheduledJobAcknowledgeView(APIView):
+    """Clear dead-letter state for a scheduled job so it can run again."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, job_name):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_admin_role(membership)
+        from .jobs import acknowledge_scheduled_job_dead_letter
+        from .models import ScheduledJobRun
+
+        if not ScheduledJobRun.objects.filter(name=job_name).exists():
+            raise NotFound("Scheduled job not found.")
+        cleared = acknowledge_scheduled_job_dead_letter(
+            job_name,
+            actor=request.user,
+            workspace=membership.workspace,
+        )
+        return Response(
+            {"job": job_name, "cleared": cleared},
+            status=status.HTTP_200_OK,
+        )
 
 
 class WorkspaceAnomaliesView(APIView):

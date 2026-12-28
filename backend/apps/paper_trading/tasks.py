@@ -6,6 +6,7 @@ from celery import shared_task
 from django.utils.dateparse import parse_datetime
 
 from apps.markets.models import Instrument
+from apps.workspaces.jobs import scheduled_job
 
 from .models import PaperAccount
 from .services import (
@@ -22,6 +23,7 @@ from .services import (
 
 
 @shared_task
+@scheduled_job
 def process_paper_pending_orders() -> int:
     """Fill or reject pending limit orders for every active paper account."""
     changed = 0
@@ -31,42 +33,49 @@ def process_paper_pending_orders() -> int:
 
 
 @shared_task
+@scheduled_job
 def catch_up_paper_strategy_links() -> int:
     """Catch up missed candles and retry failed bars for active links."""
     return catch_up_strategy_links()
 
 
 @shared_task
+@scheduled_job
 def evaluate_paper_safety_pauses() -> int:
     """Scheduled task: auto-pause accounts and links on safety breaches."""
     return evaluate_paper_safety_pauses_service()
 
 
 @shared_task
+@scheduled_job
 def evaluate_paper_drift() -> int:
     """Scheduled task: alert when paper results drift from matching backtests."""
     return evaluate_paper_drift_service()
 
 
 @shared_task
+@scheduled_job
 def evaluate_paper_link_lag() -> int:
     """Scheduled task: alert when a strategy link falls behind real time."""
     return evaluate_paper_link_lag_service()
 
 
 @shared_task
+@scheduled_job
 def evaluate_paper_risk_alerts() -> int:
     """Scheduled task: raise alerts for material paper risk."""
     return evaluate_paper_risk_alerts_service()
 
 
 @shared_task
+@scheduled_job
 def evaluate_paper_execution_anomalies() -> int:
     """Scheduled task: scan recent paper fills for execution anomalies."""
     return evaluate_paper_execution_anomalies_service()
 
 
 @shared_task
+@scheduled_job
 def record_paper_equity_snapshots() -> int:
     """Record one daily equity row for every active paper account."""
     return record_all_equity_snapshots()

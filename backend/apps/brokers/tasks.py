@@ -6,6 +6,7 @@ from celery import shared_task
 from django.utils.dateparse import parse_datetime
 
 from apps.markets.models import Instrument
+from apps.workspaces.jobs import scheduled_job
 
 from .broker_ops import (
     monitor_broker_connections,
@@ -16,16 +17,19 @@ from .services import catch_up_broker_strategy_links, process_broker_strategy_li
 
 
 @shared_task
+@scheduled_job
 def catch_up_broker_strategy_links_task() -> int:
     return catch_up_broker_strategy_links()
 
 
 @shared_task
+@scheduled_job
 def monitor_broker_connections_task() -> dict:
     return monitor_broker_connections()
 
 
 @shared_task
+@scheduled_job
 def evaluate_broker_credential_rotation_task() -> int:
     from .broker_ops import evaluate_broker_credential_rotation
 
@@ -33,11 +37,13 @@ def evaluate_broker_credential_rotation_task() -> int:
 
 
 @shared_task
+@scheduled_job
 def reconcile_broker_connections_task() -> dict:
     return reconcile_broker_connections()
 
 
 @shared_task
+@scheduled_job
 def sync_broker_orders_task() -> dict:
     return sync_broker_connections()
 

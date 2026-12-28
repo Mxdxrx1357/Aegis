@@ -200,6 +200,14 @@ process. Aegis separates them:
   are recorded in an append-only log, raise a critical `execution_anomaly`
   alert and pause the offending strategy link until manually resumed;
   `GET .../paper/execution-anomalies/` lists them with filters.
+- Scheduled job ledger: every periodic Celery task runs under a lease
+  recorded in `ScheduledJobRun`, with one running attempt per job, worker
+  host, heartbeat, exponential retry backoff and a dead-letter state after
+  repeated failures. A per-minute maintenance task abandons leases left by
+  crashed workers, raises a service-health alert for dead-lettered jobs and
+  resolves it when an owner or admin acknowledges the job via
+  `POST .../scheduled-jobs/{job_name}/acknowledge/`. Service health includes
+  per-job status and recent runs.
 - Paper incident timeline: `GET .../paper/incidents/` merges safety-pause,
   data-quality, link-failure, backtest-drift, risk-limit and
   execution-anomaly alerts with paper audit events, newest first. Filtering
@@ -609,7 +617,11 @@ development only.
 | `BINANCE_API_BASE_URL` | `https://api.binance.com` | Binance public REST host. If Binance answers HTTP 451 from your region, set `https://data-api.binance.vision` for public market data. |
 | `SERVICE_HEARTBEAT_STALE_SECONDS` | `600` | Heartbeat age before a service is stale. |
 | `SERVICE_QUEUE_BACKLOG_MINUTES` | `30` | Age before queue work counts as backlog. |
-| `HOSTNAME_FOR_HEARTBEATS` | empty | Host label stored with service heartbeats. |
+| `HOSTNAME_FOR_HEARTBEATS` | empty | Host label stored with service heartbeats and scheduled job runs. |
+| `SCHEDULED_JOB_LEASE_SECONDS` | `300` | Lease lifetime for a running scheduled job; raise it for long-running tasks. |
+| `SCHEDULED_JOB_MAX_ATTEMPTS` | `3` | Consecutive failures before a scheduled job is dead-lettered. |
+| `SCHEDULED_JOB_RETRY_BASE_SECONDS` | `60` | First retry delay; doubles per attempt. |
+| `SCHEDULED_JOB_RETRY_MAX_SECONDS` | `3600` | Cap for the scheduled job retry delay. |
 | `PAPER_DRIFT_MAX_RETURN_GAP` | `0.10` | Return gap that records backtest drift. |
 | `PAPER_DRIFT_MAX_DRAWDOWN_GAP` | `0.10` | Drawdown gap that records backtest drift. |
 | `PAPER_DRIFT_MIN_TRADES` | `5` | Minimum paper trades before drift checks run. |
@@ -825,7 +837,8 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/acknowledge/` | Acknowledge one alert and stop escalation |
 | POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/snooze/` | Snooze one alert (`snoozed_until`) |
 | POST | `/api/v1/workspaces/{workspace_id}/alerts/{alert_id}/assign/` | Assign an alert (`assigned_to`) or clear it |
-| GET | `/api/v1/workspaces/{workspace_id}/system-health/` | Service heartbeats and queue backlog health |
+| GET | `/api/v1/workspaces/{workspace_id}/system-health/` | Service heartbeats, scheduled job ledger and queue backlog health |
+| POST | `/api/v1/workspaces/{workspace_id}/scheduled-jobs/{job_name}/acknowledge/` | Clear a dead-lettered scheduled job so it runs again (owner or admin) |
 | GET | `/api/v1/workspaces/{workspace_id}/api-tokens/` | List workspace API tokens |
 | POST | `/api/v1/workspaces/{workspace_id}/api-tokens/` | Create an API token with `read` and optional `write` scopes and expiry. The raw token shows once |
 | PATCH | `/api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/` | Set or clear the token expiry (`expires_at`) |

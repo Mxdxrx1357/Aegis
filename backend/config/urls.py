@@ -28,6 +28,7 @@ from apps.workspaces.views import (
     WorkspaceAuditListView,
     WorkspaceNotificationSettingsView,
     WorkspaceNotificationTestView,
+    WorkspaceScheduledJobAcknowledgeView,
     WorkspaceSystemHealthView,
 )
 
@@ -121,6 +122,11 @@ urlpatterns = [
         "api/v1/workspaces/<uuid:workspace_id>/system-health/",
         WorkspaceSystemHealthView.as_view(),
         name="workspace-system-health",
+    ),
+    path(
+        "api/v1/workspaces/<uuid:workspace_id>/scheduled-jobs/<str:job_name>/acknowledge/",
+        WorkspaceScheduledJobAcknowledgeView.as_view(),
+        name="workspace-scheduled-job-acknowledge",
     ),
     path(
         "api/v1/workspaces/<uuid:workspace_id>/api-tokens/",

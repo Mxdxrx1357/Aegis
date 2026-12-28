@@ -329,6 +329,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.workspaces.tasks.check_service_heartbeats",
         "schedule": 60.0,
     },
+    "maintain-scheduled-jobs": {
+        "task": "apps.workspaces.tasks.maintain_scheduled_jobs",
+        "schedule": 60.0,
+    },
     "escalate-unacknowledged-alerts": {
         "task": "apps.workspaces.tasks.escalate_unacknowledged_alerts",
         "schedule": 60.0,
@@ -487,6 +491,16 @@ SERVICE_QUEUE_BACKLOG_MINUTES = int(
     os.environ.get("SERVICE_QUEUE_BACKLOG_MINUTES", "30")
 )
 HOSTNAME_FOR_HEARTBEATS = os.environ.get("HOSTNAME_FOR_HEARTBEATS", "")
+
+# Scheduled job ledger: lease timeout, retry backoff and dead-letter threshold.
+SCHEDULED_JOB_LEASE_SECONDS = int(os.environ.get("SCHEDULED_JOB_LEASE_SECONDS", "300"))
+SCHEDULED_JOB_MAX_ATTEMPTS = int(os.environ.get("SCHEDULED_JOB_MAX_ATTEMPTS", "3"))
+SCHEDULED_JOB_RETRY_BASE_SECONDS = int(
+    os.environ.get("SCHEDULED_JOB_RETRY_BASE_SECONDS", "60")
+)
+SCHEDULED_JOB_RETRY_MAX_SECONDS = int(
+    os.environ.get("SCHEDULED_JOB_RETRY_MAX_SECONDS", "3600")
+)
 PAPER_DRIFT_MAX_RETURN_GAP = float(
     os.environ.get("PAPER_DRIFT_MAX_RETURN_GAP", "0.10")
 )

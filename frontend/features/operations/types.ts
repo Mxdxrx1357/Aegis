@@ -52,6 +52,29 @@ export type SystemHealth = {
     pending_backtests_old: number;
     due_alert_deliveries_old: number;
   };
+  jobs_status?: string;
+  dead_letter_jobs?: number;
+  jobs?: {
+    name: string;
+    status: string;
+    attempt: number;
+    started_at: string;
+    heartbeat_at: string;
+    lease_expires_at: string;
+    finished_at: string | null;
+    next_retry_at: string | null;
+    error: string;
+    result: Record<string, unknown>;
+    stale: boolean;
+    recent_runs: {
+      id: string;
+      status: string;
+      attempt: number;
+      started_at: string;
+      finished_at: string | null;
+      error: string;
+    }[];
+  }[];
   event_transport?: {
     configured: boolean;
     mode: string;

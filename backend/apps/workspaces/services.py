@@ -878,7 +878,20 @@ def service_health(*, now=None) -> dict:
         next_attempt_at__lt=backlog_cutoff,
     ).count()
     queue_status = "error" if (pending_backtests or due_deliveries) else "ok"
-    status_value = "error" if any(item["status"] != "ok" for item in services) or queue_status != "ok" else "ok"
+    from .jobs import scheduled_job_health
+
+    jobs = scheduled_job_health(now=now)
+    dead_letter_jobs = sum(
+        1 for job in jobs if job["status"] == "dead_letter"
+    )
+    jobs_status = "error" if dead_letter_jobs else "ok"
+    status_value = (
+        "error"
+        if any(item["status"] != "ok" for item in services)
+        or queue_status != "ok"
+        or jobs_status != "ok"
+        else "ok"
+    )
     return {
         "checked_at": now.isoformat(),
         "status": status_value,
@@ -888,6 +901,9 @@ def service_health(*, now=None) -> dict:
             "pending_backtests_old": pending_backtests,
             "due_alert_deliveries_old": due_deliveries,
         },
+        "jobs": jobs,
+        "jobs_status": jobs_status,
+        "dead_letter_jobs": dead_letter_jobs,
         "event_transport": events.transport_status(),
     }
 

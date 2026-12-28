@@ -7,6 +7,19 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Scheduled job ledger with leases, retries and dead letters (M6).
+  `ScheduledJobRun` records every attempt of the periodic Celery tasks
+  (paper scans and order processing, broker sync, market data sync and
+  repair, alert delivery, reports and maintenance) with status, attempt,
+  worker, lease expiry, error and result. A partial unique constraint allows
+  one running attempt per job. Ticks skip while a lease is live, retry with
+  exponential backoff after failures, and dead-letter the job after
+  `SCHEDULED_JOB_MAX_ATTEMPTS` consecutive failures. A per-minute
+  `maintain_scheduled_jobs` task abandons leases left by crashed workers and
+  raises service-health alerts for dead-lettered jobs; owners and admins can
+  clear a dead letter with `POST
+  .../scheduled-jobs/{job_name}/acknowledge/`. `GET .../system-health/`
+  now includes per-job status and recent runs. See ADR 0063.
 - Paper incident timeline covers risk and execution alerts (M5).
   `GET .../paper/incidents/` now merges `risk_limit` alerts raised for
   rejected orders, stress-loss alerts and the new `execution_anomaly`

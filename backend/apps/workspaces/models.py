@@ -700,6 +700,89 @@ class ServiceHeartbeat(models.Model):
         return f"{self.service} at {self.last_seen}"
 
 
+class ScheduledJobRun(models.Model):
+    """One attempt of a periodic background job (lease ledger).
+
+    Only one row per job name may be ``running`` at a time, enforced by a
+    partial unique constraint. The lease expires after a timeout so a crashed
+    worker cannot block the job forever: the maintenance sweep marks the
+    attempt ``abandoned`` and the next tick retries with backoff. After
+    ``SCHEDULED_JOB_MAX_ATTEMPTS`` consecutive failures the attempt is
+    ``dead_letter`` and further ticks skip the job until an operator
+    acknowledges it.
+    """
+
+    class Status(models.TextChoices):
+        RUNNING = "running", "Running"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+        ABANDONED = "abandoned", "Abandoned (lease expired)"
+        DEAD_LETTER = "dead_letter", "Dead letter"
+        ACKNOWLEDGED = "acknowledged", "Acknowledged"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=160, db_index=True)
+    status = models.CharField(max_length=16, choices=Status.choices)
+    attempt = models.PositiveSmallIntegerField(default=1)
+    worker = models.CharField(max_length=200, blank=True, default="")
+    started_at = models.DateTimeField()
+    heartbeat_at = models.DateTimeField()
+    lease_expires_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True, blank=True)
+    next_retry_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="acknowledged_scheduled_job_runs",
+    )
+    error = models.TextField(blank=True, default="")
+    result = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-started_at", "-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(
+                    status__in=[
+                        "running",
+                        "succeeded",
+                        "failed",
+                        "abandoned",
+                        "dead_letter",
+                        "acknowledged",
+                    ]
+                ),
+                name="scheduled_job_run_valid_status",
+            ),
+            models.CheckConstraint(
+                condition=Q(attempt__gte=1),
+                name="scheduled_job_run_positive_attempt",
+            ),
+            models.UniqueConstraint(
+                fields=["name"],
+                condition=Q(status="running"),
+                name="scheduled_job_run_one_running",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["name", "-started_at"],
+                name="sched_job_name_started_idx",
+            ),
+            models.Index(
+                fields=["status", "lease_expires_at"],
+                name="sched_job_lease_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.status}, attempt {self.attempt})"
+
+
 def default_api_token_scopes():
     return ["read"]
 

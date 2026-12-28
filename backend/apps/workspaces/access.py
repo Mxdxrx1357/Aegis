@@ -110,3 +110,12 @@ def require_write_role(membership: Membership) -> None:
     """Raise 403 when ``membership`` has the read-only viewer role."""
     if membership.role not in WRITE_ROLES:
         raise PermissionDenied("Your role in this workspace is read-only.")
+
+
+ADMIN_ROLES = {Membership.Role.OWNER, Membership.Role.ADMIN}
+
+
+def require_admin_role(membership: Membership) -> None:
+    """Raise 403 unless ``membership`` is an owner or admin."""
+    if membership.role not in ADMIN_ROLES:
+        raise PermissionDenied("Only workspace owners and admins can perform this action.")

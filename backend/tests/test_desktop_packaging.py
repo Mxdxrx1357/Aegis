@@ -138,7 +138,7 @@ EXPECTED_DESKTOP_MIGRATIONS = {
     "paper_trading": "0017_paperexecutionanomaly.py",
     "reporting": "0001_initial.py",
     "strategies": "0006_strategystate.py",
-    "workspaces": "0028_remove_alert_alert_valid_kind_alter_alert_kind_and_more.py",
+    "workspaces": "0029_scheduledjobrun.py",
 }
 
 
