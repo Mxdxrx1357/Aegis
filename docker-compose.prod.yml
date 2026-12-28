@@ -107,6 +107,9 @@ services:
       - /tmp:rw,size=64m,noexec,nosuid
     expose:
       - "8081"
+    # Give an accepted sandbox run (SANDBOX_RUNNER_TIMEOUT_SECONDS=30) time to
+    # finish after SIGTERM before Docker sends SIGKILL.
+    stop_grace_period: 45s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -128,6 +131,8 @@ services:
     env_file: .env
     environment: *backend-environment
     command: celery -A config worker -l info -Q default
+    # Celery warm shutdown finishes the running task on SIGTERM; allow time.
+    stop_grace_period: 60s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -142,6 +147,7 @@ services:
     env_file: .env
     environment: *backend-environment
     command: celery -A config worker -l info -Q backtests
+    stop_grace_period: 60s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -156,6 +162,7 @@ services:
     env_file: .env
     environment: *backend-environment
     command: celery -A config worker -l info -Q maintenance --concurrency=2
+    stop_grace_period: 60s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -180,6 +187,8 @@ services:
     env_file: .env
     environment: *backend-environment
     command: python manage.py run_realtime_paper_stream
+    # SIGTERM cancels the stream task so the websocket closes cleanly.
+    stop_grace_period: 20s
     depends_on:
       migrate:
         condition: service_completed_successfully

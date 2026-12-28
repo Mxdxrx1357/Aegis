@@ -20,6 +20,7 @@ from apps.paper_trading.realtime import (
     handle_paper_kline_message,
     record_paper_stream_heartbeat_async,
 )
+from config.lifecycle import run_until_stopped
 
 
 class Command(BaseCommand):
@@ -28,17 +29,21 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         self.stdout.write("Starting real-time paper trading stream...")
         try:
-            asyncio.run(
-                run_stream_supervisor(
-                    discover_streams=discover_paper_kline_streams_async,
-                    on_message=handle_paper_kline_message,
-                    base_url=settings.BINANCE_KLINE_STREAM_URL,
-                    refresh_seconds=settings.REALTIME_STREAM_REFRESH_SECONDS,
-                    discovery_seconds=settings.REALTIME_STREAM_DISCOVERY_SECONDS,
-                    reconnect_seconds=settings.REALTIME_STREAM_RECONNECT_SECONDS,
-                    on_heartbeat=record_paper_stream_heartbeat_async,
-                    heartbeat_seconds=settings.REALTIME_STREAM_HEARTBEAT_SECONDS,
+            connections = asyncio.run(
+                run_until_stopped(
+                    run_stream_supervisor(
+                        discover_streams=discover_paper_kline_streams_async,
+                        on_message=handle_paper_kline_message,
+                        base_url=settings.BINANCE_KLINE_STREAM_URL,
+                        refresh_seconds=settings.REALTIME_STREAM_REFRESH_SECONDS,
+                        discovery_seconds=settings.REALTIME_STREAM_DISCOVERY_SECONDS,
+                        reconnect_seconds=settings.REALTIME_STREAM_RECONNECT_SECONDS,
+                        on_heartbeat=record_paper_stream_heartbeat_async,
+                        heartbeat_seconds=settings.REALTIME_STREAM_HEARTBEAT_SECONDS,
+                    )
                 )
             )
         except KeyboardInterrupt:
+            connections = None
+        if connections is None:
             self.stdout.write("Stopped real-time paper trading stream.")

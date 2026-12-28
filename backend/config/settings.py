@@ -207,6 +207,12 @@ CELERY_TASK_ALWAYS_EAGER = os.environ.get(
 ).strip().lower() in {"1", "true", "yes", "on"}
 CELERY_TASK_EAGER_PROPAGATES = False
 CELERY_TIMEZONE = "UTC"
+# Each worker process reserves one task at a time. A stopping worker (warm
+# shutdown finishes the running task on SIGTERM) then leaves queued work for
+# other workers instead of holding a prefetched backlog.
+CELERY_WORKER_PREFETCH_MULTIPLIER = int(
+    os.environ.get("CELERY_WORKER_PREFETCH_MULTIPLIER", "1")
+)
 
 # Workload isolation: the trading loop, user backtests and periodic
 # maintenance run on separate queues so heavy jobs cannot starve order

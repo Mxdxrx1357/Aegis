@@ -29,6 +29,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.workspaces.models import Workspace
+from config.lifecycle import install_stop_handlers, restore_stop_handlers
 
 from .lifecycle import audit_sandbox_run, expire_stale_runs, stale_run_cutoff
 from .models import SandboxRunRecord, StrategyVersion
@@ -503,15 +504,42 @@ def make_handler(*, token: str, runner_factory=None, max_request_bytes: int):
     return BoundHandler
 
 
-def serve(*, token: str, host: str, port: int, runner_factory=None, max_request_bytes: int):
+class GracefulThreadingHTTPServer(ThreadingHTTPServer):
+    """Threading server whose request threads are joined on close.
+
+    The standard ``ThreadingHTTPServer`` marks request threads as daemons, so
+    an in-flight sandbox run is killed when the process exits. Non-daemon
+    threads let ``server_close()`` wait for accepted runs to finish.
+    """
+
+    daemon_threads = False
+
+
+def create_server(*, token: str, host: str, port: int, runner_factory=None, max_request_bytes: int):
     handler = make_handler(
         token=token,
         runner_factory=runner_factory,
         max_request_bytes=max_request_bytes,
     )
-    server = ThreadingHTTPServer((host, port), handler)
+    return GracefulThreadingHTTPServer((host, port), handler)
+
+
+def serve(*, token: str, host: str, port: int, runner_factory=None, max_request_bytes: int):
+    server = create_server(
+        token=token,
+        host=host,
+        port=port,
+        runner_factory=runner_factory,
+        max_request_bytes=max_request_bytes,
+    )
     logger.info("Sandbox runner service listening on %s:%s", host, port)
+    previous_handlers = install_stop_handlers(server.shutdown)
     try:
         server.serve_forever()
+    except KeyboardInterrupt:
+        pass
     finally:
+        restore_stop_handlers(previous_handlers)
+        # Stop accepting connections immediately, then wait for in-flight runs.
         server.server_close()
+        logger.info("Sandbox runner service stopped.")

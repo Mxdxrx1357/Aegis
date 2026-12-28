@@ -206,6 +206,10 @@ process. Aegis separates them:
   Compose runs a worker per queue so heavy jobs cannot delay order
   processing; a single development worker uses
   `-Q default,backtests,maintenance`.
+- Graceful shutdown: the real-time stream closes its websocket cleanly on
+  SIGTERM/SIGINT, the sandbox runner stops accepting requests and waits for
+  in-flight runs, and Celery workers finish the task they are running while
+  `CELERY_WORKER_PREFETCH_MULTIPLIER=1` keeps them from hoarding queued work.
 - Scheduled job ledger: every periodic Celery task runs under a lease
   recorded in `ScheduledJobRun`, with one running attempt per job, worker
   host, heartbeat, exponential retry backoff and a dead-letter state after

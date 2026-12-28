@@ -7,6 +7,15 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Graceful shutdown and restart safety (M6). The real-time paper stream
+  cancels its supervisor and closes the websocket on SIGTERM/SIGINT; the
+  sandbox runner stops accepting requests and waits for in-flight runs to
+  finish before exiting; Celery workers use warm shutdown with
+  `CELERY_WORKER_PREFETCH_MULTIPLIER=1` so a stopping worker leaves queued
+  work for others. Production Compose grants 45s to the runner, 20s to the
+  real-time stream and 60s to each worker before SIGKILL. Existing idempotent
+  ingestion, per-bar link claims and unique per-candle orders keep replays
+  and restarts duplicate-free. See ADR 0065.
 - Task queue isolation and prioritisation (M6). Celery tasks are routed to
   three queues: `default` for the paper trading loop, order sync, alert
   delivery and safety scans; `backtests` for single, batch and portfolio

@@ -241,6 +241,28 @@ delay order processing. If you run a single worker outside Compose, pass
 `realtime` service stops, Beat catch-up and the scheduled sync still recover
 stored candles.
 
+### Graceful shutdown
+
+`docker compose -f docker-compose.prod.yml stop` (or `down` without
+`--volumes`) sends SIGTERM and waits for each service's
+`stop_grace_period` before SIGKILL:
+
+- `realtime` cancels the stream supervisor, closes the websocket and exits 0.
+- `runner` stops accepting connections and waits for accepted sandbox runs
+  to finish and return their responses (45s grace; default sandbox timeout is
+  30s).
+- The three Celery workers perform Celery's warm shutdown: they finish the
+  task currently running and exit (60s grace). Each worker process prefetches
+  only one task (`CELERY_WORKER_PREFETCH_MULTIPLIER=1`), so queued work stays
+  available to other workers during a rolling restart.
+
+A task that runs longer than the grace period is still killed by Docker. The
+scheduled job ledger marks a killed periodic run `abandoned` and retries it on
+the next tick, and the paper link catch-up task retries a bar whose worker
+stopped before it finished. Duplicate candle deliveries and replays never
+place a second order because ingestion is idempotent and orders are unique
+per strategy link and candle.
+
 ## 8. Logging and monitoring
 
 The `GET /metrics/` endpoint serves Prometheus text metrics. Request counters
