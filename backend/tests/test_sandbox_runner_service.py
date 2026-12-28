@@ -4,6 +4,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+import uuid
 from datetime import timedelta
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
@@ -14,6 +15,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
+from apps.observability.metrics import render_metrics
 from apps.strategies.models import SandboxRunRecord
 from apps.strategies.runner import (
     FakeStrategyRunner,
@@ -28,8 +30,9 @@ from apps.strategies.runner_service import (
     execute_sandbox_run,
     make_handler,
 )
-from apps.workspaces.models import AuditLog
-from apps.workspaces.services import create_workspace
+from apps.strategies.services import add_strategy_version, create_strategy
+from apps.workspaces.models import AuditLog, Membership
+from apps.workspaces.services import add_member, create_workspace
 
 
 @override_settings(
@@ -195,6 +198,98 @@ class SandboxRunnerServiceTests(TestCase):
         )
         self.assertIn("bad input", record.error)
 
+    def _version(self, workspace, name="Momentum"):
+        strategy = create_strategy(workspace=workspace, name=name)
+        return add_strategy_version(strategy=strategy, code="return [0] * len(prices)")
+
+    def test_run_record_keeps_version_trigger_and_audit_metadata(self):
+        version = self._version(self.workspace)
+        request = build_request(
+            code="x = 1\n",
+            prices=[100, 101],
+            parameters={},
+            workspace_id=str(self.workspace.id),
+            strategy_version_id=str(version.pk),
+            trigger="paper",
+        )
+
+        result = execute_sandbox_run(
+            workspace_id=self.workspace.id,
+            request=request,
+            runner=FakeStrategyRunner(signals=[1, 0]),
+        )
+
+        self.assertEqual(result.signals, [1, 0])
+        record = SandboxRunRecord.objects.get(workspace=self.workspace)
+        self.assertEqual(record.strategy_version_id, version.pk)
+        self.assertEqual(record.trigger, "paper")
+        started = AuditLog.objects.get(
+            workspace=self.workspace, action="sandbox_run.started"
+        )
+        self.assertEqual(started.metadata["strategy_version_id"], str(version.pk))
+        self.assertEqual(started.metadata["trigger"], "paper")
+        completed = AuditLog.objects.get(
+            workspace=self.workspace, action="sandbox_run.completed"
+        )
+        self.assertEqual(completed.metadata["trigger"], "paper")
+
+    def test_denied_run_keeps_version_and_trigger(self):
+        version = self._version(self.workspace)
+        SandboxRunRecord.objects.create(
+            workspace=self.workspace,
+            status=SandboxRunRecord.Status.RUNNING,
+            started_at=timezone.now(),
+        )
+        with override_settings(SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE=1):
+            with self.assertRaises(StrategyConcurrencyError):
+                execute_sandbox_run(
+                    workspace_id=self.workspace.id,
+                    request=self.request,
+                    runner=FakeStrategyRunner(),
+                    strategy_version_id=str(version.pk),
+                    trigger="broker",
+                )
+
+        denied = SandboxRunRecord.objects.get(
+            workspace=self.workspace, status=SandboxRunRecord.Status.DENIED
+        )
+        self.assertEqual(denied.strategy_version_id, version.pk)
+        self.assertEqual(denied.trigger, "broker")
+
+    def test_foreign_version_and_bad_attribution_are_input_errors(self):
+        other_user = User.objects.create_user(email="other@example.com")
+        other = create_workspace(name="Other", owner=other_user)
+        foreign_version = self._version(other)
+        runner = FakeStrategyRunner()
+
+        for version_id in (
+            str(foreign_version.pk),
+            "not-a-uuid",
+            "00000000-0000-0000-0000-000000000000",
+            5,
+        ):
+            with self.assertRaises(StrategyInputError, msg=repr(version_id)):
+                execute_sandbox_run(
+                    workspace_id=self.workspace.id,
+                    request=self.request,
+                    runner=runner,
+                    strategy_version_id=version_id,
+                )
+        with self.assertRaises(StrategyInputError):
+            execute_sandbox_run(
+                workspace_id=self.workspace.id,
+                request=self.request,
+                runner=runner,
+                trigger="bogus",
+            )
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(SandboxRunRecord.objects.count(), 0)
+        self.assertFalse(
+            AuditLog.objects.filter(
+                workspace=self.workspace, action__startswith="sandbox_run."
+            ).exists()
+        )
+
 
 class RunnerServiceHttpTests(SimpleTestCase):
     def setUp(self):
@@ -315,6 +410,57 @@ class RunnerServiceHttpTests(SimpleTestCase):
             bad_client.run(request)
         self.assertIn("authentication failed", str(ctx.exception))
 
+    def test_attribution_travels_beside_payload_and_is_forwarded(self):
+        self.start_server()
+        version_id = "6f8a1d2e-3c4b-4a59-9e0f-1a2b3c4d5e6f"
+        request = build_request(
+            code="x = 1\n",
+            prices=[100, 101],
+            parameters={},
+            workspace_id="workspace-1",
+            strategy_version_id=version_id,
+            trigger="paper",
+        )
+        client = RunnerServiceSandboxRunner(
+            url=f"http://127.0.0.1:{self.port}",
+            token=self.token,
+            timeout=5,
+        )
+
+        with patch(
+            "apps.strategies.runner_service.execute_sandbox_run",
+            return_value=StrategyRunResult(signals=[0, 1]),
+        ) as execute:
+            result = client.run(request)
+
+        self.assertEqual(result.signals, [0, 1])
+        kwargs = execute.call_args.kwargs
+        self.assertEqual(kwargs["strategy_version_id"], version_id)
+        self.assertEqual(kwargs["trigger"], "paper")
+        forwarded = kwargs["request"]
+        self.assertEqual(forwarded.strategy_version_id, version_id)
+        self.assertEqual(forwarded.trigger, "paper")
+        self.assertEqual(
+            set(forwarded.to_payload()), {"code", "prices", "parameters"}
+        )
+
+    def test_handler_rejects_malformed_attribution(self):
+        self.start_server()
+        payload = {
+            "workspace_id": "workspace-1",
+            "request": {"code": "x = 1\n", "prices": [100, 101], "parameters": {}},
+            "strategy_version_id": "not-a-uuid",
+            "trigger": "paper",
+        }
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.http(
+                "POST",
+                "/v1/runs",
+                body=payload,
+                headers={"Authorization": f"Bearer {self.token}"},
+            )
+        self.assertEqual(ctx.exception.code, 400)
+
 
 class FakeHealthResponse:
     def __init__(self, status=200):
@@ -388,3 +534,192 @@ class RunnerHealthTests(TestCase):
             down = self.client.get(self.url)
         self.assertEqual(down.data["status"], "error")
         self.assertFalse(down.data["service_reachable"])
+
+    @override_settings(SANDBOX_RUNNER_URL="")
+    def test_recent_runs_include_attribution(self):
+        strategy = create_strategy(workspace=self.workspace, name="Momentum")
+        version = add_strategy_version(strategy=strategy, code="return [0]")
+        SandboxRunRecord.objects.create(
+            workspace=self.workspace,
+            strategy_version=version,
+            trigger="paper",
+            status=SandboxRunRecord.Status.SUCCEEDED,
+            finished_at=timezone.now(),
+        )
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        recent = response.data["recent_runs"][0]
+        self.assertEqual(recent["strategy_version_id"], str(version.pk))
+        self.assertEqual(recent["trigger"], "paper")
+
+
+class StrategyRunHistoryApiTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(email="owner@example.com")
+        self.viewer = User.objects.create_user(email="viewer@example.com")
+        self.outsider = User.objects.create_user(email="outsider@example.com")
+        self.workspace = create_workspace(name="Desk", owner=self.owner)
+        add_member(
+            workspace=self.workspace,
+            user=self.viewer,
+            role=Membership.Role.VIEWER,
+        )
+        self.strategy = create_strategy(workspace=self.workspace, name="Momentum")
+        self.version = add_strategy_version(strategy=self.strategy, code="return [0]")
+        self.other_version = add_strategy_version(
+            strategy=self.strategy, code="return [1]"
+        )
+        self.client = APIClient()
+        self.now = timezone.now()
+
+    def runs_url(self, version=None, workspace=None, strategy=None):
+        version = version or self.version
+        return reverse(
+            "strategies:version-runs",
+            kwargs={
+                "workspace_id": (workspace or self.workspace).id,
+                "strategy_id": (strategy or self.strategy).id,
+                "version_id": getattr(version, "id", version),
+            },
+        )
+
+    def record(self, *, version, started_at, status, trigger="", error=""):
+        finished = None if status == SandboxRunRecord.Status.RUNNING else started_at + timedelta(seconds=1.5)
+        return SandboxRunRecord.objects.create(
+            workspace=self.workspace,
+            strategy_version=version,
+            trigger=trigger,
+            status=status,
+            error=error,
+            started_at=started_at,
+            finished_at=finished,
+        )
+
+    def test_history_requires_authentication(self):
+        self.assertEqual(self.client.get(self.runs_url()).status_code, 403)
+
+    def test_viewer_sees_only_this_versions_runs_newest_first(self):
+        older = self.record(
+            version=self.version,
+            started_at=self.now - timedelta(hours=2),
+            status=SandboxRunRecord.Status.SUCCEEDED,
+            trigger="paper",
+        )
+        newer = self.record(
+            version=self.version,
+            started_at=self.now - timedelta(minutes=5),
+            status=SandboxRunRecord.Status.FAILED,
+            trigger="api",
+            error="The strategy sandbox failed.",
+        )
+        self.record(
+            version=self.other_version,
+            started_at=self.now,
+            status=SandboxRunRecord.Status.SUCCEEDED,
+        )
+        self.record(
+            version=None,
+            started_at=self.now,
+            status=SandboxRunRecord.Status.SUCCEEDED,
+        )
+        self.client.force_authenticate(user=self.viewer)
+
+        response = self.client.get(self.runs_url())
+
+        self.assertEqual(response.status_code, 200)
+        runs = response.data
+        self.assertEqual([run["id"] for run in runs], [str(newer.id), str(older.id)])
+        self.assertEqual(runs[0]["status"], "failed")
+        self.assertEqual(runs[0]["trigger"], "api")
+        self.assertEqual(runs[0]["strategy_version_id"], str(self.version.pk))
+        self.assertEqual(runs[0]["duration_ms"], 1500)
+        self.assertEqual(runs[1]["trigger"], "paper")
+        self.assertEqual(
+            set(runs[0]),
+            {
+                "id",
+                "strategy_version_id",
+                "trigger",
+                "status",
+                "error",
+                "started_at",
+                "finished_at",
+                "duration_ms",
+            },
+        )
+
+    def test_running_run_has_no_duration_and_limit_applies(self):
+        running = self.record(
+            version=self.version,
+            started_at=self.now,
+            status=SandboxRunRecord.Status.RUNNING,
+        )
+        for minutes in (10, 20):
+            self.record(
+                version=self.version,
+                started_at=self.now - timedelta(minutes=minutes),
+                status=SandboxRunRecord.Status.SUCCEEDED,
+            )
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(self.runs_url(), {"limit": "1"})
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], str(running.id))
+        self.assertIsNone(response.data[0]["duration_ms"])
+
+        bad = self.client.get(self.runs_url(), {"limit": "abc"})
+        self.assertEqual(len(bad.data), 3)
+
+    def test_outsider_and_foreign_version_get_404(self):
+        self.client.force_authenticate(user=self.outsider)
+        self.assertEqual(self.client.get(self.runs_url()).status_code, 404)
+
+        self.client.force_authenticate(user=self.owner)
+        self.assertEqual(
+            self.client.get(
+                self.runs_url(
+                    version=uuid.UUID("00000000-0000-0000-0000-000000000000")
+                )
+            ).status_code,
+            404,
+        )
+
+
+class SandboxRunMetricsTests(TestCase):
+    def test_metrics_report_running_and_last_day_runs_by_status(self):
+        owner = User.objects.create_user(email="owner@example.com")
+        workspace = create_workspace(name="Desk", owner=owner)
+        now = timezone.now()
+        SandboxRunRecord.objects.create(
+            workspace=workspace,
+            status=SandboxRunRecord.Status.RUNNING,
+            started_at=now,
+        )
+        SandboxRunRecord.objects.create(
+            workspace=workspace,
+            status=SandboxRunRecord.Status.SUCCEEDED,
+            started_at=now - timedelta(hours=1),
+            finished_at=now - timedelta(hours=1) + timedelta(seconds=2),
+        )
+        SandboxRunRecord.objects.create(
+            workspace=workspace,
+            status=SandboxRunRecord.Status.FAILED,
+            started_at=now - timedelta(hours=30),
+            finished_at=now - timedelta(hours=30) + timedelta(seconds=2),
+        )
+        SandboxRunRecord.objects.create(
+            workspace=workspace,
+            status=SandboxRunRecord.Status.DENIED,
+            started_at=now,
+            finished_at=now,
+        )
+
+        text = render_metrics()
+
+        self.assertIn("aegis_sandbox_runs_running 1", text)
+        self.assertIn('aegis_sandbox_runs_24h{status="succeeded"} 1', text)
+        self.assertIn('aegis_sandbox_runs_24h{status="failed"} 0', text)
+        self.assertIn('aegis_sandbox_runs_24h{status="denied"} 1', text)

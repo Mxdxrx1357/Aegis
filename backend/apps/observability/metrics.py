@@ -143,6 +143,43 @@ def _redis_snapshots():
     return requests, latency, True
 
 
+def _sandbox_run_gauges() -> list[str]:
+    """Gauges for strategy sandbox runs: active now and the last 24 hours."""
+    try:
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from apps.strategies.models import SandboxRunRecord
+
+        now = timezone.now()
+        since = now - timedelta(hours=24)
+        running = SandboxRunRecord.objects.filter(
+            status=SandboxRunRecord.Status.RUNNING
+        ).count()
+        recent = SandboxRunRecord.objects.filter(started_at__gte=since)
+        counts = {
+            status_value: recent.filter(status=status_value).count()
+            for status_value in (
+                SandboxRunRecord.Status.SUCCEEDED,
+                SandboxRunRecord.Status.FAILED,
+                SandboxRunRecord.Status.DENIED,
+            )
+        }
+    except Exception:  # noqa: BLE001 - migrations may not be applied yet.
+        return []
+    lines = [
+        "# HELP aegis_sandbox_runs_running Sandbox strategy runs active right now.",
+        "# TYPE aegis_sandbox_runs_running gauge",
+        f"aegis_sandbox_runs_running {running}",
+        "# HELP aegis_sandbox_runs_24h Sandbox strategy runs started in the last 24 hours by final status.",
+        "# TYPE aegis_sandbox_runs_24h gauge",
+    ]
+    for status_value, count in counts.items():
+        lines.append(f'aegis_sandbox_runs_24h{{status="{status_value}"}} {count}')
+    return lines
+
+
 def _db_gauges() -> list[str]:
     lines: list[str] = []
     try:
@@ -205,6 +242,7 @@ def render_metrics() -> str:
         labels = f'method="{_escape(method)}",status="{_escape(status_code)}"'
         lines.append(f"aegis_http_request_duration_seconds_sum{{{labels}}} {total:.6f}")
     lines.extend(_db_gauges())
+    lines.extend(_sandbox_run_gauges())
     return "\n".join(lines) + "\n"
 
 

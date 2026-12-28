@@ -8,13 +8,16 @@ executes strategy code. See ADR 0007 and ADR 0010.
 
 import json
 import math
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from .models import StrategyVersion
+from .models import SandboxRunRecord, StrategyVersion
 
 SIGNAL_VALUES = (-1, 0, 1)
+# What started a run. An empty trigger means the caller did not say.
+RUN_TRIGGERS = tuple(SandboxRunRecord.Trigger.values)
 
 
 class StrategyRunnerError(RuntimeError):
@@ -42,12 +45,20 @@ class StrategyConcurrencyError(StrategyRunnerError):
 
 @dataclass(frozen=True)
 class StrategyRunRequest:
-    """Validated input for one strategy run."""
+    """Validated input for one strategy run.
+
+    ``to_payload`` is what the sandbox sees (code, prices, parameters only).
+    ``workspace_id``, ``strategy_version_id`` and ``trigger`` are routing and
+    attribution metadata: the runner service records them on the run record
+    and never passes them to strategy code.
+    """
 
     code: str
     prices: list[float]
     parameters: dict
     workspace_id: str | None = None
+    strategy_version_id: str | None = None
+    trigger: str = ""
 
     def to_payload(self) -> dict:
         return {"code": self.code, "prices": self.prices, "parameters": self.parameters}
@@ -103,18 +114,48 @@ def validate_parameters(parameters) -> dict:
     return parameters
 
 
-def build_request(*, code, prices, parameters=None, workspace_id=None) -> StrategyRunRequest:
+def build_request(
+    *,
+    code,
+    prices,
+    parameters=None,
+    workspace_id=None,
+    strategy_version_id=None,
+    trigger="",
+) -> StrategyRunRequest:
     """Validate and normalise one strategy run request."""
     if not isinstance(code, str) or not code.strip():
         raise StrategyInputError("code must be a non-empty string.")
     if workspace_id is not None and not isinstance(workspace_id, str):
         raise StrategyInputError("workspace_id must be a string.")
+    if strategy_version_id is not None:
+        if not isinstance(strategy_version_id, str):
+            raise StrategyInputError("strategy_version_id must be a string.")
+        try:
+            strategy_version_id = str(uuid.UUID(strategy_version_id))
+        except ValueError:
+            raise StrategyInputError(
+                "strategy_version_id must be a valid UUID."
+            ) from None
     return StrategyRunRequest(
         code=code,
         prices=validate_prices(prices),
         parameters=validate_parameters({} if parameters is None else parameters),
         workspace_id=workspace_id,
+        strategy_version_id=strategy_version_id,
+        trigger=validate_trigger(trigger),
     )
+
+
+def validate_trigger(trigger) -> str:
+    """Return a run trigger, allowing empty for an unspecified caller."""
+    if trigger is None:
+        return ""
+    if not isinstance(trigger, str) or trigger not in ("", *RUN_TRIGGERS):
+        raise StrategyInputError(
+            "trigger must be one of: " + ", ".join(RUN_TRIGGERS) + "."
+        )
+    return trigger
 
 
 def validate_request(request: StrategyRunRequest) -> StrategyRunRequest:
@@ -126,6 +167,8 @@ def validate_request(request: StrategyRunRequest) -> StrategyRunRequest:
         prices=request.prices,
         parameters=request.parameters,
         workspace_id=request.workspace_id,
+        strategy_version_id=request.strategy_version_id,
+        trigger=request.trigger,
     )
 
 
@@ -185,11 +228,14 @@ def run_strategy_version(
     prices,
     runner: StrategyRunner,
     parameters: Mapping | None = None,
+    trigger: str = "api",
 ) -> StrategyRunResult:
     """Validate inputs for ``version`` and run it through ``runner``.
 
     ``parameters`` overrides the version's default parameters key by key.
-    Input errors are raised before the runner is called.
+    ``trigger`` names what started the run (see ``RUN_TRIGGERS``) and is
+    recorded on the run record. Input errors are raised before the runner is
+    called.
     """
     merged = dict(version.parameters or {})
     if parameters is not None:
@@ -201,6 +247,8 @@ def run_strategy_version(
         prices=prices,
         parameters=merged,
         workspace_id=str(version.strategy.workspace_id),
+        strategy_version_id=str(version.pk),
+        trigger=trigger,
     )
     from .concurrency import sandbox_run_slot
 

@@ -181,7 +181,10 @@ service through `SANDBOX_RUNNER_URL`. Do not mount the Docker socket into the
   endpoint all use the runner service.
 - The runner validates each request, enforces quotas and writes audit events
   (`sandbox_run.started`, `sandbox_run.completed`, `sandbox_run.failed` and
-  `sandbox_run.denied`) to the workspace audit log.
+  `sandbox_run.denied`) to the workspace audit log. Each run record stores the
+  strategy version and trigger when the caller sends them; members can read
+  them at `GET .../strategies/{id}/versions/{id}/runs/`, and `/metrics/`
+  exposes `aegis_sandbox_runs_running` and `aegis_sandbox_runs_24h`.
 - Quotas cover active runs per workspace, accepted runs per workspace per
   minute and active runs across all workspaces. A denied run returns HTTP 429
   and does not start a container.

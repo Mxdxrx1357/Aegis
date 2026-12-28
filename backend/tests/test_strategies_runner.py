@@ -11,7 +11,9 @@ from unittest.mock import patch
 from django.test import SimpleTestCase, TestCase
 
 from apps.accounts.models import User
+from apps.strategies.models import SandboxRunRecord
 from apps.strategies.runner import (
+    RUN_TRIGGERS,
     FakeStrategyRunner,
     StrategyInputError,
     StrategyOutputError,
@@ -22,6 +24,7 @@ from apps.strategies.runner import (
     validate_output,
     validate_parameters,
     validate_prices,
+    validate_trigger,
 )
 from apps.strategies.sandbox import (
     DEFAULT_SECCOMP_PROFILE,
@@ -57,6 +60,40 @@ class BuildRequestTests(SimpleTestCase):
 
         self.assertEqual(request.prices, [1.0, 2.0])
         self.assertEqual(request.parameters, {})
+
+    def test_attribution_defaults_validate_and_stay_out_of_sandbox_payload(self):
+        request = build_request(code="return []", prices=[1])
+        self.assertIsNone(request.strategy_version_id)
+        self.assertEqual(request.trigger, "")
+        self.assertEqual(set(request.to_payload()), {"code", "prices", "parameters"})
+
+        version_id = "6f8a1d2e-3c4b-4a59-9e0f-1a2b3c4d5e6f"
+        attributed = build_request(
+            code="return []",
+            prices=[1],
+            strategy_version_id=version_id.upper(),
+            trigger="paper",
+        )
+        self.assertEqual(attributed.strategy_version_id, version_id)
+        self.assertEqual(attributed.trigger, "paper")
+        self.assertEqual(
+            set(attributed.to_payload()), {"code", "prices", "parameters"}
+        )
+
+        for bad in ("", "not-a-uuid", 123, True):
+            with self.assertRaises(StrategyInputError, msg=repr(bad)):
+                build_request(
+                    code="return []", prices=[1], strategy_version_id=bad
+                )
+        for bad in ("manual", "other", 5, True):
+            with self.assertRaises(StrategyInputError, msg=repr(bad)):
+                build_request(code="return []", prices=[1], trigger=bad)
+
+    def test_run_triggers_match_run_record_choices(self):
+        self.assertEqual(RUN_TRIGGERS, tuple(SandboxRunRecord.Trigger.values))
+        self.assertEqual(validate_trigger(None), "")
+        self.assertEqual(validate_trigger(""), "")
+        self.assertEqual(validate_trigger("schedule"), "schedule")
 
     def test_rejects_bad_code(self):
         for code in ("", "   ", None, 123):
@@ -178,6 +215,28 @@ class RunStrategyVersionTests(TestCase):
         self.assertEqual(request.code, self.version.code)
         self.assertEqual(request.prices, [100.0, 101.0])
         self.assertEqual(request.parameters, {"window": 5, "threshold": 0.01})
+
+    def test_run_names_the_version_and_trigger_for_attribution(self):
+        runner = FakeStrategyRunner()
+
+        run_strategy_version(version=self.version, prices=[100], runner=runner)
+        request = runner.calls[0]
+        self.assertEqual(request.strategy_version_id, str(self.version.pk))
+        self.assertEqual(request.trigger, "api")
+        self.assertEqual(
+            request.workspace_id, str(self.version.strategy.workspace_id)
+        )
+
+        run_strategy_version(
+            version=self.version, prices=[100], runner=runner, trigger="paper"
+        )
+        self.assertEqual(runner.calls[1].trigger, "paper")
+
+        with self.assertRaises(StrategyInputError):
+            run_strategy_version(
+                version=self.version, prices=[100], runner=runner, trigger="bogus"
+            )
+        self.assertEqual(len(runner.calls), 2)
 
     def test_caller_parameters_override_version_defaults(self):
         runner = FakeStrategyRunner()

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Strategy, StrategyVersion, StrategyVersionApproval
+from .models import SandboxRunRecord, Strategy, StrategyVersion, StrategyVersionApproval
 from .services import version_content_hash, version_live_approval_status
 
 
@@ -119,3 +119,29 @@ class StrategyVersionCreateSerializer(serializers.Serializer):
 class StrategyRunSerializer(serializers.Serializer):
     prices = serializers.ListField(child=serializers.FloatField(), allow_empty=False)
     parameters = serializers.DictField(required=False)
+
+
+class StrategyRunRecordSerializer(serializers.ModelSerializer):
+    """One recorded sandbox run of a strategy version."""
+
+    strategy_version_id = serializers.UUIDField(read_only=True, allow_null=True)
+    duration_ms = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SandboxRunRecord
+        fields = [
+            "id",
+            "strategy_version_id",
+            "trigger",
+            "status",
+            "error",
+            "started_at",
+            "finished_at",
+            "duration_ms",
+        ]
+        read_only_fields = fields
+
+    def get_duration_ms(self, obj):
+        if obj.finished_at is None:
+            return None
+        return max(0, int((obj.finished_at - obj.started_at).total_seconds() * 1000))

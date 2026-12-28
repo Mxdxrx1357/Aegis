@@ -112,6 +112,10 @@ process. Aegis separates them:
 - Dedicated sandbox runner service in the Compose stack. Only this service
   mounts the Docker socket. It exposes a narrow token-protected HTTP API,
   enforces workspace, rate and global quotas and audits every run.
+- Every recorded run is attributed to its strategy version and trigger
+  (`api`, `paper`, `broker`, `backtest`). `GET .../versions/{id}/runs/`
+  lists a version's recent runs, and `/metrics/` reports
+  `aegis_sandbox_runs_running` and `aegis_sandbox_runs_24h{status=...}`.
 
 ### Backtesting
 

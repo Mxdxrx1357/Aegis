@@ -46,8 +46,16 @@ class StrategyVersionAdmin(admin.ModelAdmin):
 
 @admin.register(SandboxRunRecord)
 class SandboxRunRecordAdmin(admin.ModelAdmin):
-    list_display = ("started_at", "workspace", "status", "finished_at", "error")
-    list_filter = ("status",)
+    list_display = (
+        "started_at",
+        "workspace",
+        "strategy_version",
+        "trigger",
+        "status",
+        "finished_at",
+        "error",
+    )
+    list_filter = ("status", "trigger")
     search_fields = ("error", "workspace__name")
-    list_select_related = ("workspace",)
+    list_select_related = ("workspace", "strategy_version__strategy")
     readonly_fields = ("id", "started_at", "finished_at", "created_at")

@@ -16,7 +16,7 @@ from rest_framework.views import APIView
 
 from apps.workspaces.access import get_membership_or_404, require_write_role
 
-from .models import Strategy, StrategyVersion
+from .models import SandboxRunRecord, Strategy, StrategyVersion
 from .templates import list_templates
 from .runner import (
     StrategyConcurrencyError,
@@ -32,6 +32,7 @@ from .serializers import (
     StrategyFromTemplateSerializer,
     StrategySerializer,
     StrategyTemplateSerializer,
+    StrategyRunRecordSerializer,
     StrategyRunSerializer,
     StrategySerializer,
     StrategyVersionCreateSerializer,
@@ -224,6 +225,7 @@ class StrategyVersionRunView(APIView):
                 prices=data["prices"],
                 parameters=data.get("parameters"),
                 runner=get_runner(),
+                trigger="api",
             )
         except StrategyInputError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -238,6 +240,32 @@ class StrategyVersionRunView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
         return Response({"signals": result.signals})
+
+
+class StrategyVersionRunListView(APIView):
+    """List recent sandbox runs recorded for one strategy version.
+
+    Any member of the workspace, viewers included, can read run history.
+    The list is newest first and holds at most 100 runs.
+    """
+
+    permission_classes = [IsAuthenticated]
+    default_limit = 25
+    max_limit = 100
+
+    def get(self, request, workspace_id, strategy_id, version_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        version = _get_version_or_404(workspace_id, strategy_id, version_id)
+        try:
+            limit = int(request.query_params.get("limit", self.default_limit))
+        except (TypeError, ValueError):
+            limit = self.default_limit
+        limit = max(1, min(limit, self.max_limit))
+        records = SandboxRunRecord.objects.filter(
+            workspace_id=membership.workspace_id,
+            strategy_version_id=version.id,
+        ).order_by("-started_at", "-id")[:limit]
+        return Response(StrategyRunRecordSerializer(records, many=True).data)
 
 
 class StrategyVersionDiffView(APIView):

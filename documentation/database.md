@@ -25,7 +25,7 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
 | Strategy | Strategy metadata | workspace | Implemented (milestone 5) |
 | StrategyVersion | Versioned algorithm definitions | workspace | Implemented (milestone 5) |
 | SandboxSlot | Active sandbox run slot per workspace | workspace | Implemented |
-| SandboxRunRecord | Runner service quota and audit record | workspace | Implemented |
+| SandboxRunRecord | Runner service quota, audit and run history record | workspace | Implemented |
 | BacktestRun | Simulation results | workspace | Implemented (milestone 6) |
 | PaperAccount | Virtual trading accounts | workspace | Implemented (milestone 7) |
 | PaperOrder | Simulated orders | workspace | Implemented (milestone 7) |
@@ -225,10 +225,13 @@ The following items still need work in provider adapters and scheduled jobs:
 ### `SandboxRunRecord` (`strategies`)
 
 - Primary key UUID. `workspace` FK (`CASCADE`, related name `sandbox_runs`),
+  nullable `strategy_version` FK (`SET_NULL`, related name `sandbox_runs`),
+  `trigger` (blank, `api`, `paper`, `broker`, `backtest` or `schedule`),
   `status` (`running`, `succeeded`, `failed`, `denied`), `error`,
   `started_at`, `finished_at`, `created_at`.
 - The runner service uses these rows for concurrency and rate quotas. Every
-  run also creates workspace audit events `sandbox_run.*`. See ADR 0032.
+  run also creates workspace audit events `sandbox_run.*` whose metadata
+  carries the version id and trigger when set. See ADR 0032 and ADR 0050.
 
 ### Rules in code
 

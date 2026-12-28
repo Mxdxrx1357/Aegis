@@ -2303,6 +2303,7 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
             prices=prices,
             parameters=locked.parameters or None,
             runner=runner,
+            trigger="paper",
         )
     except StrategyInputError as exc:
         _release_link_error(locked.pk, candle_timestamp, str(exc), "skip")

@@ -819,6 +819,7 @@ def _process_broker_link_candle(
             prices=prices,
             parameters=locked.parameters or None,
             runner=runner,
+            trigger="broker",
         )
     except (StrategyInputError, StrategyConcurrencyError) as exc:
         _finish_broker_link(

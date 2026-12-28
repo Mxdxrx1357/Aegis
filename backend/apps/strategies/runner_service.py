@@ -18,6 +18,7 @@ import json
 import logging
 import urllib.error
 import urllib.request
+import uuid
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -30,7 +31,7 @@ from django.utils import timezone
 from apps.workspaces.models import Workspace
 from apps.workspaces.services import record_audit_event
 
-from .models import SandboxRunRecord
+from .models import SandboxRunRecord, StrategyVersion
 from .runner import (
     SANDBOX_CONCURRENCY_MESSAGE,
     StrategyConcurrencyError,
@@ -42,6 +43,7 @@ from .runner import (
     build_request,
     validate_output,
     validate_request,
+    validate_trigger,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,13 +93,16 @@ class RunnerServiceSandboxRunner:
         request = validate_request(request)
         if not request.workspace_id:
             raise StrategySandboxError("Runner service requests need a workspace id.")
-        body = json.dumps(
-            {
-                "workspace_id": request.workspace_id,
-                "request": request.to_payload(),
-            },
-            allow_nan=False,
-        ).encode("utf-8")
+        body_payload = {
+            "workspace_id": request.workspace_id,
+            "request": request.to_payload(),
+        }
+        # Attribution travels beside the sandbox payload, never inside it.
+        if request.strategy_version_id is not None:
+            body_payload["strategy_version_id"] = request.strategy_version_id
+        if request.trigger:
+            body_payload["trigger"] = request.trigger
+        body = json.dumps(body_payload, allow_nan=False).encode("utf-8")
         http_request = urllib.request.Request(
             f"{self.url}/v1/runs",
             data=body,
@@ -150,6 +155,10 @@ def _audit_run(workspace, record, *, action: str, extra: dict | None = None) -> 
             0, int((record.finished_at - record.started_at).total_seconds() * 1000)
         )
     metadata = {"status": record.status, "workspace_id": str(workspace.id)}
+    if record.strategy_version_id:
+        metadata["strategy_version_id"] = str(record.strategy_version_id)
+    if record.trigger:
+        metadata["trigger"] = record.trigger
     if duration_ms is not None:
         metadata["duration_ms"] = duration_ms
     if record.error:
@@ -166,18 +175,54 @@ def _audit_run(workspace, record, *, action: str, extra: dict | None = None) -> 
     )
 
 
+def _resolve_version(workspace, strategy_version_id):
+    """Return the version named by ``strategy_version_id`` in ``workspace``."""
+    if strategy_version_id is None:
+        return None
+    if not isinstance(strategy_version_id, str):
+        raise StrategyInputError("strategy_version_id must be a string.")
+    try:
+        version_uuid = uuid.UUID(strategy_version_id)
+    except ValueError:
+        raise StrategyInputError(
+            "strategy_version_id must be a valid UUID."
+        ) from None
+    version = StrategyVersion.objects.filter(
+        pk=version_uuid, strategy__workspace_id=workspace.pk
+    ).first()
+    if version is None:
+        raise StrategyInputError(
+            "strategy_version_id is not valid for this workspace."
+        )
+    return version
+
+
 def execute_sandbox_run(
     *,
     workspace_id,
     request,
     runner: StrategyRunner | None = None,
+    strategy_version_id=None,
+    trigger="",
 ) -> StrategyRunResult:
-    """Run one validated request with quotas, auditing and container isolation."""
+    """Run one validated request with quotas, auditing and container isolation.
+
+    ``strategy_version_id`` and ``trigger`` attribute the run record to a
+    strategy version that belongs to the same workspace. When omitted they
+    fall back to the values carried by ``request``.
+    """
     request = validate_request(request)
     try:
         workspace = Workspace.objects.get(pk=workspace_id)
     except (Workspace.DoesNotExist, DjangoValidationError, ValueError, TypeError):
         raise StrategyInputError("workspace_id is not valid.") from None
+
+    if strategy_version_id is None:
+        strategy_version_id = request.strategy_version_id
+    version = _resolve_version(workspace, strategy_version_id)
+    if not trigger:
+        trigger = request.trigger
+    trigger = validate_trigger(trigger)
 
     now = timezone.now()
     stale_cutoff = now - timedelta(seconds=settings.SANDBOX_RUNNER_STALE_AFTER_SECONDS)
@@ -228,6 +273,8 @@ def execute_sandbox_run(
         if reason is not None:
             denied = SandboxRunRecord.objects.create(
                 workspace=locked_workspace,
+                strategy_version=version,
+                trigger=trigger,
                 status=SandboxRunRecord.Status.DENIED,
                 error=reason[:500],
                 started_at=now,
@@ -244,6 +291,8 @@ def execute_sandbox_run(
         else:
             run_record = SandboxRunRecord.objects.create(
                 workspace=locked_workspace,
+                strategy_version=version,
+                trigger=trigger,
                 status=SandboxRunRecord.Status.RUNNING,
                 started_at=now,
             )
@@ -362,12 +411,16 @@ class SandboxRunnerRequestHandler(BaseHTTPRequestHandler):
             return
         workspace_id = payload.get("workspace_id")
         request_payload = payload["request"]
+        strategy_version_id = payload.get("strategy_version_id")
+        trigger = payload.get("trigger", "")
         try:
             request = build_request(
                 code=request_payload.get("code"),
                 prices=request_payload.get("prices"),
                 parameters=request_payload.get("parameters", {}),
                 workspace_id=workspace_id if isinstance(workspace_id, str) else None,
+                strategy_version_id=strategy_version_id,
+                trigger=trigger,
             )
             if not isinstance(workspace_id, str):
                 raise StrategyInputError("workspace_id must be a string.")
@@ -376,6 +429,8 @@ class SandboxRunnerRequestHandler(BaseHTTPRequestHandler):
                 workspace_id=workspace_id,
                 request=request,
                 runner=runner,
+                strategy_version_id=strategy_version_id,
+                trigger=trigger,
             )
         except StrategyInputError as exc:
             self._send_json(400, {"error": "invalid_request", "detail": str(exc)})
@@ -430,6 +485,10 @@ def runner_health(workspace, *, now=None) -> dict:
         {
             "id": str(record.id),
             "status": record.status,
+            "trigger": record.trigger,
+            "strategy_version_id": (
+                str(record.strategy_version_id) if record.strategy_version_id else None
+            ),
             "error": record.error,
             "started_at": record.started_at.isoformat(),
             "finished_at": record.finished_at.isoformat() if record.finished_at else None,

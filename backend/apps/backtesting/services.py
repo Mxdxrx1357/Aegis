@@ -450,6 +450,7 @@ def _compute_run(run: BacktestRun, *, runner: StrategyRunner):
             prices=prices,
             parameters=strategy_parameters,
             runner=runner,
+            trigger="backtest",
         )
     except StrategyInputError as exc:
         _fail_run(run, str(exc))

@@ -16,6 +16,7 @@ from .views import (
     StrategyVersionLiveApprovalStreamView,
     StrategyVersionLiveApprovalRequestView,
     StrategyVersionRunView,
+    StrategyVersionRunListView,
 )
 
 app_name = "strategies"
@@ -48,6 +49,11 @@ urlpatterns = [
         "<uuid:strategy_id>/versions/<uuid:version_id>/run/",
         StrategyVersionRunView.as_view(),
         name="version-run",
+    ),
+    path(
+        "<uuid:strategy_id>/versions/<uuid:version_id>/runs/",
+        StrategyVersionRunListView.as_view(),
+        name="version-runs",
     ),
     path(
         "<uuid:strategy_id>/versions/<uuid:version_id>/parameters/",

@@ -159,7 +159,7 @@ class SandboxSlot(models.Model):
 
 
 class SandboxRunRecord(models.Model):
-    """One sandbox runner request, used for quotas and auditing."""
+    """One sandbox runner request, used for quotas, auditing and run history."""
 
     class Status(models.TextChoices):
         RUNNING = "running", "Running"
@@ -167,11 +167,32 @@ class SandboxRunRecord(models.Model):
         FAILED = "failed", "Failed"
         DENIED = "denied", "Denied"
 
+    class Trigger(models.TextChoices):
+        API = "api", "API"
+        PAPER = "paper", "Paper trading"
+        BROKER = "broker", "Broker link"
+        BACKTEST = "backtest", "Backtest"
+        SCHEDULE = "schedule", "Schedule"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(
         Workspace,
         on_delete=models.CASCADE,
         related_name="sandbox_runs",
+    )
+    strategy_version = models.ForeignKey(
+        StrategyVersion,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sandbox_runs",
+        help_text="The version that ran, when the caller named one.",
+    )
+    trigger = models.CharField(
+        max_length=16,
+        choices=Trigger.choices,
+        blank=True,
+        help_text="What started the run. Empty when the caller did not say.",
     )
     status = models.CharField(
         max_length=10, choices=Status.choices, default=Status.RUNNING, db_index=True
@@ -188,11 +209,21 @@ class SandboxRunRecord(models.Model):
                 condition=Q(status__in=["running", "succeeded", "failed", "denied"]),
                 name="sandbox_run_valid_status",
             ),
+            models.CheckConstraint(
+                condition=Q(
+                    trigger__in=["", "api", "paper", "broker", "backtest", "schedule"]
+                ),
+                name="sandbox_run_valid_trigger",
+            ),
         ]
         indexes = [
             models.Index(
                 fields=["workspace", "started_at"],
                 name="sandbox_run_ws_started_idx",
+            ),
+            models.Index(
+                fields=["strategy_version", "started_at"],
+                name="sandbox_run_ver_started_idx",
             ),
         ]
 

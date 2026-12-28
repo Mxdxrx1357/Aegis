@@ -476,6 +476,8 @@ class StrategyVersionRunApiTests(StrategyApiTestCase):
             self.assertEqual(request.code, self.version.code)
             self.assertEqual(request.prices, [100.0, 101.0])
             self.assertEqual(request.parameters, {"window": 5})
+            self.assertEqual(request.strategy_version_id, str(self.version.pk))
+            self.assertEqual(request.trigger, "api")
 
     def test_run_parameters_override_version_defaults(self):
         fake = FakeStrategyRunner()

@@ -7,6 +7,14 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Strategy run attribution, history and execution metrics. `SandboxRunRecord`
+  now records the `strategy_version` that ran and a `trigger` (`api`,
+  `paper`, `broker`, `backtest`, `schedule`); the run endpoint, paper links,
+  broker links and backtests pass them through `run_strategy_version` and the
+  runner service. The sandbox payload is unchanged. New
+  `GET .../strategies/{id}/versions/{id}/runs/` lists a version's recent runs
+  for any workspace member, and `/metrics/` adds `aegis_sandbox_runs_running`
+  and `aegis_sandbox_runs_24h{status=...}`. See ADR 0050.
 - Market-data provenance and revision history. `Candle` now stores the
   writing `source` (for example `binance`, `kraken`, `stooq`, `csv` or
   `binance:stream`) and a `revision` number. When a later delivery changes

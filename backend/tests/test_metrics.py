@@ -79,6 +79,8 @@ class MetricsEndpointTests(TestCase):
         self.assertIn("aegis_http_request_duration_seconds_sum", body)
         self.assertIn("aegis_backtests_pending", body)
         self.assertIn("aegis_alerts_open", body)
+        self.assertIn("aegis_sandbox_runs_running", body)
+        self.assertIn('aegis_sandbox_runs_24h{status="succeeded"}', body)
 
     def test_metrics_scrape_is_not_counted(self):
         self.client.get("/metrics/")
