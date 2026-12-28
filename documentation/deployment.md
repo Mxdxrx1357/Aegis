@@ -561,7 +561,12 @@ docker compose -f docker-compose.prod.yml exec -T postgres \
 
 Keep Redis only as a queue; do not rely on it for history. Stored market data,
 orders, audit events and alerts live in PostgreSQL. Test a restore on a copy
-before you need it.
+before you need it. `python manage.py backup_database --output <path>` writes
+the JSON dump to a temporary `.partial` file in the same directory and renames
+it into place only after it is flushed, so a failed or interrupted write never
+leaves a truncated backup under the final name and keeps a previous backup at
+that path. `python manage.py verify_backup <path>` rejects missing, truncated,
+non-list or too-small files with exit status 1.
 
 After a restore, a crash or a data migration, verify the paper-trading data
 with the read-only integrity check:

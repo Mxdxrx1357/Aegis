@@ -264,7 +264,11 @@ outside those tables. Signed exports remain a follow-up.
 **T-16 Backup loss, corruption or leakage.**
 `backup_database` dumps application data to JSON, `verify_backup` checks that a
 file is readable and contains at least the requested number of objects, and
-`restore_drill` runs a restore exercise. *Residual:* the JSON dump contains
+`restore_drill` runs a restore exercise. `backup_database` writes to a sibling
+temporary file and renames it into place only after the dump is flushed
+(ADR 0073), so a failed write raises a command error, removes the temporary
+file and leaves a previous backup intact instead of producing a truncated one.
+*Residual:* the JSON dump contains
 password hashes, encrypted broker credentials, audit rows and personal data and
 is not encrypted by the command itself; store backups encrypted and access
 controlled, and encrypt or delete them according to retention policy. Backups
@@ -293,12 +297,16 @@ provide them. Long-running requests (exports, large candle reads) are bounded
 by throttles.
 
 **T-19 Dependency, image or CI supply chain compromise.**
-The sandbox base image is pinned by digest, dependencies are pinned in lock
-files and installed from those lock files in CI, and workflows use pinned major
-versions of official actions. *Residual:* there is no automated dependency or
-container vulnerability scan in CI yet; reviewing and adding a scan gate (for
-example `pip-audit` and `bun audit`) is a Phase 11 follow-up. Dependabot or
-manual review is the current control.
+The sandbox base image is pinned by digest, frontend dependencies are pinned in
+`bun.lock`, Python dependencies use version ranges in `requirements.txt`
+installed in CI, and workflows use pinned major versions of official actions.
+CI has an advisory `security` job (`continue-on-error: true`) that runs
+`pip-audit -r ../requirements.txt` and `bun audit --audit-level=high`; a local
+pip-audit run against the current requirements reported no known
+vulnerabilities. *Residual:* the scan is advisory, so a known advisory does not
+block a merge, and there is no container or base image scanner in CI. Treat the
+scan output as a release check and bump affected dependencies; making the gate
+blocking and adding image scanning is a Phase 11 follow-up.
 
 ## 7. Accepted limitations
 
@@ -319,7 +327,8 @@ manual review is the current control.
 
 Phase 11 tracks the controls that are still thin:
 
-1. Dependency and image vulnerability scanning in CI (T-19).
+1. Make the advisory dependency scan blocking once its baseline is clean and
+   add container/base-image scanning in CI (T-19).
 2. Consolidated fault-injection tests: worker crash and lease recovery,
    network interruption, backup corruption and resource exhaustion.
 3. Shared rate limiting or documented proxy limits for multi-worker

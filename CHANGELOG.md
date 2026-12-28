@@ -478,6 +478,11 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Changed
 
+- `backup_database` now writes to a temporary `.partial` file beside the
+  destination and atomically renames it into place after the dump is flushed
+  to disk. A failed write (for example a full disk or an unwritable path) raises
+  a clear `CommandError`, removes the temporary file and leaves any previous
+  backup at the destination intact (Phase 11, ADR 0073).
 - Event notifier no longer bumps a topic version twice for one `notify`.
   Redis wake payloads now carry a per-process origin (`{"origin": ..., "topic": ...}`),
   and the listener skips the echo of its own publish because `notify` already
