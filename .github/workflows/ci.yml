@@ -318,8 +318,20 @@ jobs:
       DJANGO_DEBUG: "true"
       AEGIS_FAST_PASSWORD_HASHER: "1"
       CELERY_BROKER_URL: "memory://"
+      # /readyz/ pings Redis; point it at the service below.
+      EVENTS_REDIS_URL: redis://127.0.0.1:6379/0
       AUTH_LOGIN_IP_RATE: "100/min"
       AUTH_LOGIN_EMAIL_RATE: "100/min"
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
