@@ -44,6 +44,7 @@ from .engine import (
     periods_per_year_for,
     simulate,
 )
+from .event_engine import ENGINE_VERSION as EVENT_ENGINE_VERSION, simulate_events
 from .models import BacktestBatch, BacktestRun, PortfolioBacktest
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,40 @@ def _quantity(value: Decimal) -> str:
 
 def _serialise_timestamp(value) -> str:
     return value.isoformat().replace("+00:00", "Z")
+
+
+def engine_version_for(engine: str | None) -> str:
+    """Return the engine version string recorded for a run's engine."""
+    if engine == BacktestRun.Engine.EVENT:
+        return EVENT_ENGINE_VERSION
+    return ENGINE_VERSION
+
+
+def _serialise_order_event(event) -> dict:
+    return {
+        "sequence": event.sequence,
+        "timestamp": _serialise_timestamp(event.timestamp),
+        "order_id": event.order_id,
+        "status": event.status,
+        "side": event.side,
+        "order_type": event.order_type,
+        "order_quantity": _quantity(event.order_quantity),
+        "filled_quantity": _quantity(event.filled_quantity),
+        "fill_quantity": _quantity(event.fill_quantity),
+        "price": _money(event.price) if event.price is not None else None,
+        "fee": _money(event.fee),
+        "reason": event.reason,
+    }
+
+
+def _serialise_portfolio_snapshot(snapshot) -> dict:
+    return {
+        "timestamp": _serialise_timestamp(snapshot.timestamp),
+        "cash": _money(snapshot.cash),
+        "position": _quantity(snapshot.position),
+        "equity": _money(snapshot.equity),
+        "realized_pnl": _money(snapshot.realized_pnl),
+    }
 
 
 class BacktestExecutionError(RuntimeError):
@@ -98,6 +133,8 @@ def _validate_inputs(
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal = Decimal("0"),
     limit_offset_bps: Decimal | None = None,
+    engine: str = BacktestRun.Engine.BAR,
+    order_time_to_live_bars: int | None = None,
     signal_timeframe: str = "",
     parameters,
 ) -> dict:
@@ -127,6 +164,34 @@ def _validate_inputs(
         raise ValidationError({"market_impact_bps": "Market impact cannot be negative."})
     if limit_offset_bps is not None and limit_offset_bps < 0:
         raise ValidationError({"limit_offset_bps": "Limit offset cannot be negative."})
+    if engine not in BacktestRun.Engine.values:
+        raise ValidationError({"engine": "Unknown engine."})
+    if order_time_to_live_bars is not None:
+        if engine != BacktestRun.Engine.EVENT:
+            raise ValidationError(
+                {
+                    "order_time_to_live_bars": (
+                        "Order time-to-live is only supported by the event engine."
+                    )
+                }
+            )
+        if order_time_to_live_bars < 1:
+            raise ValidationError(
+                {"order_time_to_live_bars": "Order time-to-live must be at least 1 bar."}
+            )
+    if engine == BacktestRun.Engine.EVENT:
+        if max_participation_rate is not None and max_participation_rate <= 0:
+            raise ValidationError(
+                {
+                    "max_participation_rate": (
+                        "The event engine requires a participation rate above zero."
+                    )
+                }
+            )
+        if limit_offset_bps is not None and limit_offset_bps >= Decimal("10000"):
+            raise ValidationError(
+                {"limit_offset_bps": "Limit offset must be less than 10000 bps."}
+            )
     if instrument.market in {Instrument.Market.EQUITY, Instrument.Market.ETF, Instrument.Market.INDEX}:
         market = "equity"
     elif instrument.market == Instrument.Market.FOREX:
@@ -233,6 +298,8 @@ def create_backtest_run(
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal = Decimal("0"),
     limit_offset_bps: Decimal | None = None,
+    engine: str = BacktestRun.Engine.BAR,
+    order_time_to_live_bars: int | None = None,
     signal_timeframe: str = "",
     parameters: dict | None = None,
     created_by=None,
@@ -257,6 +324,8 @@ def create_backtest_run(
         max_participation_rate=max_participation_rate,
         market_impact_bps=market_impact_bps,
         limit_offset_bps=limit_offset_bps,
+        engine=engine,
+        order_time_to_live_bars=order_time_to_live_bars,
         signal_timeframe=signal_timeframe,
         parameters=parameters,
     )
@@ -274,6 +343,8 @@ def create_backtest_run(
         max_participation_rate=max_participation_rate,
         market_impact_bps=market_impact_bps,
         limit_offset_bps=limit_offset_bps,
+        engine=engine,
+        order_time_to_live_bars=order_time_to_live_bars,
         signal_timeframe=signal_timeframe,
         parameters=parameters,
         batch_id=batch_id,
@@ -308,12 +379,14 @@ def create_backtest_run(
         max_participation_rate=max_participation_rate,
         market_impact_bps=market_impact_bps,
         limit_offset_bps=limit_offset_bps,
+        engine=engine,
+        order_time_to_live_bars=order_time_to_live_bars,
         parameters=parameters,
         status=status,
         created_by=created_by,
         batch_id=batch_id,
         cache_key=cache_key,
-        engine_version=ENGINE_VERSION,
+        engine_version=engine_version_for(engine),
         data_hash=data_hash,
     )
 
@@ -342,6 +415,8 @@ def _backtest_cache_key(
     max_participation_rate: Decimal | None,
     market_impact_bps: Decimal,
     limit_offset_bps: Decimal | None = None,
+    engine: str = BacktestRun.Engine.BAR,
+    order_time_to_live_bars: int | None = None,
     signal_timeframe: str = "",
     parameters: dict | None = None,
     batch_id=None,
@@ -369,10 +444,12 @@ def _backtest_cache_key(
             if limit_offset_bps is not None
             else None
         ),
+        "engine": engine,
+        "order_time_to_live_bars": order_time_to_live_bars,
         "parameters": _normalise_parameter(parameters or {}),
         "batch_id": str(batch_id) if batch_id else "",
         "candles": candle_fingerprint,
-        "engine_version": ENGINE_VERSION,
+        "engine_version": engine_version_for(engine),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -478,6 +555,43 @@ def _compute_run(run: BacktestRun, *, runner: StrategyRunner):
                 run_result.signals,
                 signal_timeframe=run.signal_timeframe,
             )
+        if (run.engine or BacktestRun.Engine.BAR) == BacktestRun.Engine.EVENT:
+            event_result = simulate_events(
+                candles=candles,
+                signals=signals,
+                initial_capital=run.initial_capital,
+                fee_rate=run.fee_rate,
+                slippage_bps=run.slippage_bps,
+                timeframe=run.timeframe,
+                market=market,
+                max_participation_rate=run.max_participation_rate,
+                market_impact_bps=run.market_impact_bps,
+                limit_offset_bps=run.limit_offset_bps,
+                order_time_to_live_bars=run.order_time_to_live_bars,
+            )
+            equity_curve = [
+                {"timestamp": _serialise_timestamp(timestamp), "equity": _money(equity)}
+                for timestamp, equity in event_result.equity_curve
+            ]
+            trades = [
+                {
+                    "timestamp": _serialise_timestamp(fill.timestamp),
+                    "order_id": fill.order_id,
+                    "side": fill.side,
+                    "quantity": _quantity(fill.quantity),
+                    "price": _money(fill.price),
+                    "fee": _money(fill.fee),
+                }
+                for fill in event_result.fills
+            ]
+            order_events = [
+                _serialise_order_event(event) for event in event_result.order_events
+            ]
+            portfolio = [
+                _serialise_portfolio_snapshot(snapshot)
+                for snapshot in event_result.portfolio
+            ]
+            return event_result.metrics, equity_curve, trades, order_events, portfolio
         result = simulate(
             candles=candles,
             signals=signals,
@@ -508,18 +622,22 @@ def _compute_run(run: BacktestRun, *, runner: StrategyRunner):
         }
         for trade in result.trades
     ]
-    return result.metrics, equity_curve, trades
+    return result.metrics, equity_curve, trades, [], []
 
 
 def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
     """Execute one running run and store its result."""
-    metrics, equity_curve, trades = _compute_run(run, runner=runner)
+    metrics, equity_curve, trades, order_events, portfolio = _compute_run(
+        run, runner=runner
+    )
     run.status = BacktestRun.Status.COMPLETED
     run.metrics = metrics
     run.equity_curve = equity_curve
     run.trades = trades
+    run.order_events = order_events
+    run.portfolio = portfolio
     run.error_message = ""
-    run.engine_version = ENGINE_VERSION
+    run.engine_version = engine_version_for(run.engine)
     run.data_hash = _candle_fingerprint(
         run.instrument, run.timeframe, run.start, run.end
     )
@@ -529,6 +647,8 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
             "metrics",
             "equity_curve",
             "trades",
+            "order_events",
+            "portfolio",
             "error_message",
             "engine_version",
             "data_hash",
@@ -568,7 +688,9 @@ def verify_backtest_run(run: BacktestRun, *, runner: StrategyRunner) -> dict:
         raise ValidationError({"detail": "Only a completed backtest can be verified."})
     rerun = copy.copy(run)
     rerun.candle_snapshot = list(run.candle_snapshot or [])
-    metrics, equity_curve, trades = _compute_run(rerun, runner=runner)
+    metrics, equity_curve, trades, order_events, portfolio = _compute_run(
+        rerun, runner=runner
+    )
     changed_fields = []
     if _normalize_metrics(metrics) != _normalize_metrics(run.metrics):
         changed_fields.append("metrics")
@@ -576,11 +698,18 @@ def verify_backtest_run(run: BacktestRun, *, runner: StrategyRunner) -> dict:
         changed_fields.append("equity_curve")
     if trades != run.trades:
         changed_fields.append("trades")
+    if order_events != (run.order_events or []):
+        changed_fields.append("order_events")
+    if portfolio != (run.portfolio or []):
+        changed_fields.append("portfolio")
     current_data_hash = _candle_fingerprint(
         run.instrument, run.timeframe, run.start, run.end
     )
     data_changed = bool(run.data_hash) and current_data_hash != run.data_hash
-    engine_changed = bool(run.engine_version) and run.engine_version != ENGINE_VERSION
+    current_engine_version = engine_version_for(run.engine)
+    engine_changed = (
+        bool(run.engine_version) and run.engine_version != current_engine_version
+    )
     matched = not changed_fields
     record_audit_event(
         workspace=run.workspace,
@@ -602,7 +731,7 @@ def verify_backtest_run(run: BacktestRun, *, runner: StrategyRunner) -> dict:
         "data_changed": data_changed,
         "engine_changed": engine_changed,
         "stored_engine_version": run.engine_version,
-        "current_engine_version": ENGINE_VERSION,
+        "current_engine_version": current_engine_version,
         "stored_data_hash": run.data_hash,
         "current_data_hash": current_data_hash,
         "stored_metrics": run.metrics,
@@ -625,6 +754,8 @@ def execute_backtest(
     max_participation_rate: Decimal | None = None,
     market_impact_bps: Decimal = Decimal("0"),
     limit_offset_bps: Decimal | None = None,
+    engine: str = BacktestRun.Engine.BAR,
+    order_time_to_live_bars: int | None = None,
     signal_timeframe: str = "",
     parameters: dict | None = None,
     created_by=None,
@@ -651,6 +782,8 @@ def execute_backtest(
             max_participation_rate=max_participation_rate,
             market_impact_bps=market_impact_bps,
             limit_offset_bps=limit_offset_bps,
+            engine=engine,
+            order_time_to_live_bars=order_time_to_live_bars,
             signal_timeframe=signal_timeframe,
             parameters=parameters,
             created_by=created_by,

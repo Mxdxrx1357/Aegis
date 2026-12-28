@@ -43,6 +43,8 @@ class BacktestRunListSerializer(serializers.ModelSerializer):
             "max_participation_rate",
             "market_impact_bps",
             "limit_offset_bps",
+            "engine",
+            "order_time_to_live_bars",
             "parameters",
             "engine_version",
             "data_hash",
@@ -61,7 +63,13 @@ class BacktestRunDetailSerializer(BacktestRunListSerializer):
     """Full backtest run with equity curve and trades."""
 
     class Meta(BacktestRunListSerializer.Meta):
-        fields = [*BacktestRunListSerializer.Meta.fields, "equity_curve", "trades"]
+        fields = [
+            *BacktestRunListSerializer.Meta.fields,
+            "equity_curve",
+            "trades",
+            "order_events",
+            "portfolio",
+        ]
         read_only_fields = fields
 
 
@@ -90,6 +98,14 @@ class BacktestCreateSerializer(serializers.Serializer):
     )
     limit_offset_bps = serializers.DecimalField(
         max_digits=10, decimal_places=4, required=False, allow_null=True, default=None
+    )
+    engine = serializers.ChoiceField(
+        choices=BacktestRun.Engine.choices,
+        required=False,
+        default=BacktestRun.Engine.BAR,
+    )
+    order_time_to_live_bars = serializers.IntegerField(
+        min_value=1, required=False, allow_null=True, default=None
     )
     parameters = serializers.DictField(required=False)
 
@@ -136,6 +152,34 @@ class BacktestCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"limit_offset_bps": "Limit offset cannot be negative."}
             )
+        engine = attrs.get("engine", BacktestRun.Engine.BAR)
+        if attrs.get("order_time_to_live_bars") is not None and engine != BacktestRun.Engine.EVENT:
+            raise serializers.ValidationError(
+                {
+                    "order_time_to_live_bars": (
+                        "Order time-to-live is only supported by the event engine."
+                    )
+                }
+            )
+        if engine == BacktestRun.Engine.EVENT:
+            if (
+                attrs.get("max_participation_rate") is not None
+                and attrs["max_participation_rate"] <= 0
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "max_participation_rate": (
+                            "The event engine requires a participation rate above zero."
+                        )
+                    }
+                )
+            if (
+                attrs.get("limit_offset_bps") is not None
+                and attrs["limit_offset_bps"] >= Decimal("10000")
+            ):
+                raise serializers.ValidationError(
+                    {"limit_offset_bps": "Limit offset must be less than 10000 bps."}
+                )
         return attrs
 
 

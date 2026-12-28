@@ -37,6 +37,10 @@ class BacktestRun(models.Model):
         COMPLETED = "completed", "Completed"
         FAILED = "failed", "Failed"
 
+    class Engine(models.TextChoices):
+        BAR = "bar", "Bar-by-bar"
+        EVENT = "event", "Event-driven"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(
         Workspace,
@@ -96,6 +100,17 @@ class BacktestRun(models.Model):
         blank=True,
         help_text="Limit order offset in basis points from the execution bar open. Null means market orders.",
     )
+    engine = models.CharField(
+        max_length=8,
+        choices=Engine.choices,
+        default=Engine.BAR,
+        help_text="Simulation engine: bar-by-bar Decimal model or event-driven order lifecycle.",
+    )
+    order_time_to_live_bars = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Expire working orders after this many bars (event engine only).",
+    )
     parameters = models.JSONField(
         default=dict,
         blank=True,
@@ -120,6 +135,16 @@ class BacktestRun(models.Model):
     metrics = models.JSONField(default=dict, blank=True)
     equity_curve = models.JSONField(default=list, blank=True)
     trades = models.JSONField(default=list, blank=True)
+    order_events = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Sequence-numbered order lifecycle events (event engine).",
+    )
+    portfolio = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Per-bar portfolio snapshots (event engine).",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -157,6 +182,19 @@ class BacktestRun(models.Model):
                 condition=Q(status__in=["pending", "running", "completed", "failed"]),
                 name="backtest_valid_status",
             ),
+            models.CheckConstraint(
+                condition=Q(engine__in=["bar", "event"]),
+                name="backtest_valid_engine",
+            ),
+            models.CheckConstraint(
+                condition=Q(order_time_to_live_bars__isnull=True)
+                | Q(order_time_to_live_bars__gte=1),
+                name="backtest_positive_order_ttl",
+            ),
+            models.CheckConstraint(
+                condition=Q(engine="event") | Q(order_time_to_live_bars__isnull=True),
+                name="backtest_order_ttl_requires_event_engine",
+            ),
         ]
         indexes = [
             models.Index(
@@ -176,6 +214,17 @@ class BacktestRun(models.Model):
             errors["fee_rate"] = "Fee rate must be at least 0 and less than 1."
         if self.slippage_bps is not None and self.slippage_bps < 0:
             errors["slippage_bps"] = "Slippage cannot be negative."
+        if self.engine and self.engine not in self.Engine.values:
+            errors["engine"] = "Unknown engine."
+        if self.order_time_to_live_bars is not None:
+            if self.engine != self.Engine.EVENT:
+                errors["order_time_to_live_bars"] = (
+                    "Order time-to-live is only supported by the event engine."
+                )
+            elif self.order_time_to_live_bars < 1:
+                errors["order_time_to_live_bars"] = (
+                    "Order time-to-live must be at least 1 bar."
+                )
         if self.strategy_version_id and self.workspace_id:
             if self.strategy_version.strategy.workspace_id != self.workspace_id:
                 errors["strategy_version"] = "Strategy version must belong to this workspace."

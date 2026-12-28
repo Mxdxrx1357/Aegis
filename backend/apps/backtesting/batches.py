@@ -66,6 +66,8 @@ def create_parameter_sweep(
     initial_capital: Decimal = Decimal("10000"),
     fee_rate: Decimal = Decimal("0.001"),
     slippage_bps: Decimal = Decimal("0"),
+    engine: str = BacktestRun.Engine.BAR,
+    order_time_to_live_bars: int | None = None,
     created_by=None,
 ) -> BacktestBatch:
     combinations = _grid_combinations(parameter_grid)
@@ -98,6 +100,8 @@ def create_parameter_sweep(
                 initial_capital=initial_capital,
                 fee_rate=fee_rate,
                 slippage_bps=slippage_bps,
+                engine=engine,
+                order_time_to_live_bars=order_time_to_live_bars,
                 parameters=combo,
                 created_by=created_by,
                 batch_id=batch.id,
@@ -127,6 +131,8 @@ def create_walk_forward(
     initial_capital: Decimal = Decimal("10000"),
     fee_rate: Decimal = Decimal("0.001"),
     slippage_bps: Decimal = Decimal("0"),
+    engine: str = BacktestRun.Engine.BAR,
+    order_time_to_live_bars: int | None = None,
     created_by=None,
 ) -> BacktestBatch:
     if train_bars < 2 or test_bars < 2:
@@ -199,6 +205,8 @@ def create_walk_forward(
                         initial_capital=initial_capital,
                         fee_rate=fee_rate,
                         slippage_bps=slippage_bps,
+                        engine=engine,
+                        order_time_to_live_bars=order_time_to_live_bars,
                         parameters=params,
                         created_by=created_by,
                         batch_id=batch.id,

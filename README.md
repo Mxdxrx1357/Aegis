@@ -145,6 +145,11 @@ process. Aegis separates them:
 - Metrics: total and annualised return, volatility, max drawdown, Sharpe,
   Sortino, Calmar, buy-and-hold return, win rate, exposure and turnover.
   Stores the equity curve and trades.
+- Selectable engine per run: `engine: "bar"` (default) or `"event"`.
+  Event runs persist the order lifecycle log (`order_events`), fills with
+  order ids and per-bar portfolio snapshots (`portfolio`), support
+  `order_time_to_live_bars`, and are re-verified with the same engine.
+  Sweeps and walk-forward studies accept the same options.
 - Trade list download as CSV.
 - Background execution through Celery. `POST .../backtests/` validates the
   request, stores a `pending` run and returns `202`; the worker stores the

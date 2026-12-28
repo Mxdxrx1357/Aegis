@@ -7,6 +7,14 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Engine selection for stored backtest runs (M3). `BacktestRun` now has an
+  `engine` field (`bar`, the default, or `event`) and
+  `order_time_to_live_bars`; the backtest API and parameter sweeps /
+  walk-forward studies accept both. Event runs persist fills with order ids,
+  the sequence-numbered `order_events` log and per-bar `portfolio`
+  snapshots, record `aegis-event-v1` as their engine version and are
+  replayed on verification with the same engine; cache keys separate engines
+  and TTL settings. See ADR 0055.
 - Event-driven simulation engine for the quantitative engine (M3).
   `apps.backtesting.event_engine.simulate_events` runs signals as explicit
   orders through a `created -> validated -> submitted -> acknowledged ->

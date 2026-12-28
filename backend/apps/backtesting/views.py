@@ -114,6 +114,8 @@ class BacktestListCreateView(APIView):
                 max_participation_rate=data.get("max_participation_rate"),
                 market_impact_bps=data.get("market_impact_bps", Decimal("0")),
                 limit_offset_bps=data.get("limit_offset_bps"),
+                engine=data.get("engine", BacktestRun.Engine.BAR),
+                order_time_to_live_bars=data.get("order_time_to_live_bars"),
                 signal_timeframe=data.get("signal_timeframe", ""),
                 parameters=data.get("parameters") or {},
                 created_by=request.user,
@@ -333,6 +335,8 @@ class BacktestSweepListCreateView(APIView):
                     initial_capital=data["initial_capital"],
                     fee_rate=data["fee_rate"],
                     slippage_bps=data["slippage_bps"],
+                    engine=data.get("engine", BacktestRun.Engine.BAR),
+                    order_time_to_live_bars=data.get("order_time_to_live_bars"),
                     created_by=request.user,
                 )
             else:
@@ -347,6 +351,8 @@ class BacktestSweepListCreateView(APIView):
                     initial_capital=data["initial_capital"],
                     fee_rate=data["fee_rate"],
                     slippage_bps=data["slippage_bps"],
+                    engine=data.get("engine", BacktestRun.Engine.BAR),
+                    order_time_to_live_bars=data.get("order_time_to_live_bars"),
                     created_by=request.user,
                 )
         except DjangoValidationError as exc:
