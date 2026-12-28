@@ -222,6 +222,7 @@ Class | Method | HTTP request | Description
 *V1Api* | [**v1_workspaces_paper_accounts_orders_cancel_create**](docs/V1Api.md#v1_workspaces_paper_accounts_orders_cancel_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_orders_create**](docs/V1Api.md#v1_workspaces_paper_accounts_orders_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_orders_retrieve**](docs/V1Api.md#v1_workspaces_paper_accounts_orders_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/ | 
+*V1Api* | [**v1_workspaces_paper_accounts_orders_retrieve2**](docs/V1Api.md#v1_workspaces_paper_accounts_orders_retrieve2) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_partial_update**](docs/V1Api.md#v1_workspaces_paper_accounts_partial_update) | **PATCH** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_reconciliation_retrieve**](docs/V1Api.md#v1_workspaces_paper_accounts_reconciliation_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/reconciliation/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_reset_create**](docs/V1Api.md#v1_workspaces_paper_accounts_reset_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/reset/ | 
