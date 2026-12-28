@@ -261,6 +261,7 @@ Class | Method | HTTP request | Description
 *V1Api* | [**v1_workspaces_retrieve**](docs/V1Api.md#v1_workspaces_retrieve) | **GET** /api/v1/workspaces/ | 
 *V1Api* | [**v1_workspaces_roles_retrieve**](docs/V1Api.md#v1_workspaces_roles_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/roles/ | 
 *V1Api* | [**v1_workspaces_runner_health_retrieve**](docs/V1Api.md#v1_workspaces_runner_health_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/runner-health/ | 
+*V1Api* | [**v1_workspaces_scheduled_jobs_acknowledge_create**](docs/V1Api.md#v1_workspaces_scheduled_jobs_acknowledge_create) | **POST** /api/v1/workspaces/{workspace_id}/scheduled-jobs/{job_name}/acknowledge/ | 
 *V1Api* | [**v1_workspaces_secrets_rotate_create**](docs/V1Api.md#v1_workspaces_secrets_rotate_create) | **POST** /api/v1/workspaces/{workspace_id}/secrets/rotate/ | 
 *V1Api* | [**v1_workspaces_secrets_rotate_retrieve**](docs/V1Api.md#v1_workspaces_secrets_rotate_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/secrets/rotate/ | 
 *V1Api* | [**v1_workspaces_share_links_create**](docs/V1Api.md#v1_workspaces_share_links_create) | **POST** /api/v1/workspaces/{workspace_id}/share-links/ | 
