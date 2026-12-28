@@ -9,7 +9,11 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.markets.models import Candle, Instrument, MarketQualityIncident
 from apps.observability import metrics
-from apps.observability.metrics import reset_metrics
+from apps.observability.metrics import (
+    process_cpu_seconds,
+    process_memory_bytes,
+    reset_metrics,
+)
 from apps.paper_trading.models import (
     PaperExecutionAnomaly,
     PaperOrder,
@@ -104,6 +108,8 @@ class MetricsEndpointTests(TestCase):
         self.assertIn("aegis_paper_risk_decisions_24h", body)
         self.assertIn("aegis_paper_order_fill_latency_seconds_avg", body)
         self.assertIn("aegis_paper_execution_anomalies_24h", body)
+        self.assertIn("aegis_process_cpu_seconds_total", body)
+        self.assertIn("aegis_process_threads", body)
 
     def test_metrics_scrape_is_not_counted(self):
         self.client.get("/metrics/")
@@ -522,3 +528,37 @@ class PaperObservabilityMetricsTests(TestCase):
         self.assertEqual(
             _metric_value(body, "aegis_paper_execution_anomalies_24h"), "2"
         )
+
+
+class ProcessMetricsTests(TestCase):
+    def setUp(self):
+        reset_metrics()
+        self.client = Client()
+
+    def _body(self) -> str:
+        response = self.client.get("/metrics/")
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def test_cpu_and_thread_gauges_are_numeric_and_cpu_does_not_go_backwards(self):
+        first = float(_metric_value(self._body(), "aegis_process_cpu_seconds_total"))
+        threads = int(_metric_value(self._body(), "aegis_process_threads"))
+        second = float(
+            _metric_value(self._body(), "aegis_process_cpu_seconds_total")
+        )
+        self.assertGreaterEqual(first, 0.0)
+        self.assertGreaterEqual(second, first)
+        self.assertGreaterEqual(threads, 1)
+        self.assertGreaterEqual(process_cpu_seconds(), 0.0)
+
+    def test_memory_gauge_is_exposed_when_the_platform_reports_it(self):
+        memory = process_memory_bytes()
+        if memory is None:
+            self.skipTest("no portable resident memory counter on this platform")
+        self.assertGreater(memory, 0)
+        body = self._body()
+        self.assertIn("aegis_process_resident_memory_bytes", body)
+        value = int(
+            _metric_value(body, "aegis_process_resident_memory_bytes")
+        )
+        self.assertGreater(value, 0)

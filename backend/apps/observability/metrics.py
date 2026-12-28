@@ -15,6 +15,8 @@ prometheus_client.
 
 from __future__ import annotations
 
+import os
+import sys
 import threading
 import time
 from collections import defaultdict
@@ -485,6 +487,101 @@ def _paper_gauges() -> list[str]:
     return lines
 
 
+def process_cpu_seconds() -> float:
+    """Return total user and system CPU seconds used by this process."""
+    try:
+        times = os.times()
+        return max(0.0, float(times.user) + float(times.system))
+    except Exception:  # noqa: BLE001 - a missing OS counter must not break scraping.
+        return 0.0
+
+
+def process_memory_bytes() -> int | None:
+    """Return this process's resident memory in bytes, or None if unknown.
+
+    Linux reads ``/proc/self/statm``; Windows asks ``GetProcessMemoryInfo``
+    for the working set; other POSIX systems fall back to the peak RSS from
+    ``getrusage``.
+    """
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class _ProcessMemoryCounters(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            kernel32 = ctypes.windll.kernel32
+            psapi = ctypes.windll.psapi
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(_ProcessMemoryCounters),
+                wintypes.DWORD,
+            ]
+            psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+            counters = _ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(counters)
+            handle = kernel32.GetCurrentProcess()
+            if not psapi.GetProcessMemoryInfo(
+                handle, ctypes.byref(counters), counters.cb
+            ):
+                return None
+            return max(0, int(counters.WorkingSetSize))
+        except Exception:  # noqa: BLE001 - fall through to the POSIX paths.
+            return None
+    try:
+        with open("/proc/self/statm", encoding="ascii") as handle:
+            resident_pages = int(handle.read().split()[1])
+        page_size = int(os.sysconf("SC_PAGE_SIZE"))
+        return max(0, resident_pages * page_size)
+    except Exception:  # noqa: BLE001 - not Linux or procfs is unavailable.
+        pass
+    try:
+        import resource
+
+        value = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        # Linux reports kilobytes, macOS reports bytes.
+        if not sys.platform.startswith("darwin"):
+            value *= 1024
+        return max(0, value)
+    except Exception:  # noqa: BLE001 - no portable memory counter available.
+        return None
+
+
+def _process_gauges() -> list[str]:
+    """Gauges for the resources used by the web process answering the scrape."""
+    lines = [
+        "# HELP aegis_process_cpu_seconds_total User and system CPU seconds used by this process.",
+        "# TYPE aegis_process_cpu_seconds_total counter",
+        f"aegis_process_cpu_seconds_total {process_cpu_seconds():.3f}",
+        "# HELP aegis_process_threads Live Python threads in this process.",
+        "# TYPE aegis_process_threads gauge",
+        f"aegis_process_threads {threading.active_count()}",
+    ]
+    memory = process_memory_bytes()
+    if memory is not None:
+        lines.extend(
+            [
+                "# HELP aegis_process_resident_memory_bytes Resident memory of this process in bytes.",
+                "# TYPE aegis_process_resident_memory_bytes gauge",
+                f"aegis_process_resident_memory_bytes {memory}",
+            ]
+        )
+    return lines
+
+
 def render_metrics() -> str:
     with _LOCK:
         requests_snapshot = defaultdict(int, _REQUESTS)
@@ -517,6 +614,7 @@ def render_metrics() -> str:
     lines.extend(_sandbox_run_gauges())
     lines.extend(_market_gauges())
     lines.extend(_paper_gauges())
+    lines.extend(_process_gauges())
     return "\n".join(lines) + "\n"
 
 

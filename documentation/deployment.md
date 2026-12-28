@@ -302,6 +302,10 @@ database at scrape time (see ADR 0067):
   limit orders.
 - `aegis_paper_execution_anomalies_24h`: paper execution anomalies recorded
   in the last 24 hours.
+- `aegis_process_cpu_seconds_total`, `aegis_process_threads` and (where the
+  platform exposes one) `aegis_process_resident_memory_bytes`: resources of
+  the web process that answered the scrape. Each web worker reports its own
+  values; use `sum()` or `max()` across instances in alert rules.
 
 Set Prometheus alert rules on these series rather than on dashboard panels
 only. Reasonable starting points are a feed lag above a few bar lengths for

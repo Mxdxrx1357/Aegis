@@ -7,6 +7,10 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Process resource gauges (M7). `/metrics/` reports
+  `aegis_process_cpu_seconds_total`, `aegis_process_threads` and, when the
+  platform provides one, `aegis_process_resident_memory_bytes` for the web
+  process answering the scrape. See ADR 0070.
 - Structured JSON logging option (M7). Set `AEGIS_LOG_FORMAT=json` to emit
   one JSON object per log line with `timestamp`, `level`, `logger`,
   `message`, `request_id`, plus `exception` and `stack_info` when present;

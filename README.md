@@ -222,7 +222,9 @@ process. Aegis separates them:
   heartbeat age and the real-time stream's stream, connection-attempt and
   late/duplicate/delayed event counters. Paper trading exposes order counts
   by status, risk decisions by stage and outcome over 24 hours, filled orders
-  with their mean time to fill, and execution anomalies over 24 hours.
+  with their mean time to fill, and execution anomalies over 24 hours. The
+  web process reports its own CPU seconds, live thread count and resident
+  memory.
 - Paper incident timeline: `GET .../paper/incidents/` merges safety-pause,
   data-quality, link-failure, backtest-drift, risk-limit and
   execution-anomaly alerts with paper audit events, newest first. Filtering
