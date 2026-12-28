@@ -7,6 +7,11 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Global paper-trading data integrity check (Phase 11).
+  `python manage.py verify_integrity` reconciles every paper account with
+  `reconcile_paper_account` and reports accounts whose stored cash, orders,
+  fills or ledger disagree. It exits with status 1 on any issue and accepts
+  `--workspace`, `--account` and `--json`. See ADR 0071.
 - Threat model document (Phase 11). `documentation/threat-model.md` lists
   assets, actors, trust boundaries and a STRIDE-style threat register with the
   existing controls and residual risks, linked from the architecture doc and

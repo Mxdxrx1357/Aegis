@@ -563,6 +563,21 @@ Keep Redis only as a queue; do not rely on it for history. Stored market data,
 orders, audit events and alerts live in PostgreSQL. Test a restore on a copy
 before you need it.
 
+After a restore, a crash or a data migration, verify the paper-trading data
+with the read-only integrity check:
+
+```bash
+python manage.py verify_integrity
+python manage.py verify_integrity --workspace <workspace-uuid> --json
+```
+
+It reconciles every paper account's stored cash, orders, fills and cash ledger
+and exits with status 1 when any account has issues, so a restore drill or a
+deployment script can gate on it. `--workspace` and `--account` limit the
+check; it never repairs data automatically. `backup_database`, `verify_backup`
+and `restore_drill` remain available for the JSON dump backup and restore
+exercise.
+
 ## 10. Password reset and transactional email
 
 Set the SMTP variables in `.env` before users need password reset or workspace

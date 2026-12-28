@@ -176,7 +176,10 @@ process. Aegis separates them:
   stored cash and checks each order's fills, status and event log. Healthy
   open and terminal orders are counted, not flagged, and defects are returned
   per order in `order_issues` and per ledger entry in `ledger_issues` with
-  categories in `issues`.
+  categories in `issues`. `python manage.py verify_integrity` runs the same
+  reconciliation over every paper account (optionally filtered by
+  `--workspace` or `--account`, with `--json` output) and exits non-zero when
+  any account has issues.
 - Daily equity snapshots, shown as a chart on `/paper` and served by a history
   endpoint.
 - Optional per-account risk limits: maximum order value, maximum

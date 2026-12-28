@@ -231,7 +231,9 @@ Data quality checks raise incidents for gaps, stale feeds, price jumps and
 similar anomalies; open incidents and their reasons are exported as
 `aegis_market_quality_incidents_open`. A quality gate blocks paper fills on bad
 or stale data. Paper accounts have risk limits, drawdown monitoring and
-reconciliation (`reconcile_paper_account`). *Residual:* quality rules are
+reconciliation (`reconcile_paper_account`), and `python manage.py
+verify_integrity` reconciles every account in one read-only pass. *Residual:*
+quality rules are
 heuristics; a plausible but wrong price series is not detected. Live trading
 relies on the broker's prices for execution.
 
@@ -314,12 +316,14 @@ Phase 11 tracks the controls that are still thin:
 1. Dependency and image vulnerability scanning in CI (T-19).
 2. Tamper evidence for the audit log (T-15), for example a per-row hash chain
    and a verify command.
-3. A global paper-account reconciliation / integrity command built on
-   `reconcile_paper_account` to run after restores or crashes.
-4. Consolidated fault-injection tests: worker crash and lease recovery,
+3. Consolidated fault-injection tests: worker crash and lease recovery,
    network interruption, backup corruption and resource exhaustion.
-5. Shared rate limiting or documented proxy limits for multi-worker
+4. Shared rate limiting or documented proxy limits for multi-worker
    deployments (T-01).
+
+Done: `python manage.py verify_integrity` (ADR 0071) runs
+`reconcile_paper_account` across every paper account after a restore, a crash
+or a data migration.
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed
