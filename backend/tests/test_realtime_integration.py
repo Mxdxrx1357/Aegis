@@ -22,7 +22,12 @@ from django.test import TransactionTestCase
 
 from apps.accounts.models import User
 from apps.markets.models import Candle, Instrument
-from apps.markets.realtime import parse_kline_message, run_stream_supervisor
+from apps.markets.realtime import (
+    default_connect,
+    is_region_blocked_error,
+    parse_kline_message,
+    run_stream_supervisor,
+)
 from apps.paper_trading.models import PaperOrder
 from apps.paper_trading.realtime import handle_paper_kline_message
 from apps.paper_trading.services import create_account, create_strategy_link
@@ -68,14 +73,28 @@ class RealtimeBinanceIntegrationTests(
             created_by=user,
         )
         runner = FakeStrategyRunner(signals=[1])
-        found = asyncio.Event()
+        done = asyncio.Event()
+        refused = asyncio.Event()
 
         async def on_message(raw):
             event = parse_kline_message(raw)
             if event is None or not event.closed:
                 return
             await handle_paper_kline_message(raw)
-            found.set()
+            done.set()
+
+        @contextlib.asynccontextmanager
+        async def connect(url, **kwargs):
+            try:
+                async with default_connect(url, **kwargs) as websocket:
+                    yield websocket
+            except Exception as exc:
+                # Binance answers HTTP 451 in regions it does not serve. Report
+                # that instead of waiting for the 90-second timeout.
+                if is_region_blocked_error(exc):
+                    refused.set()
+                    done.set()
+                raise
 
         async def scenario():
             task = asyncio.create_task(
@@ -86,10 +105,11 @@ class RealtimeBinanceIntegrationTests(
                     refresh_seconds=120.0,
                     discovery_seconds=1.0,
                     reconnect_seconds=1.0,
+                    connect=connect,
                 )
             )
             try:
-                await asyncio.wait_for(found.wait(), timeout=90.0)
+                await asyncio.wait_for(done.wait(), timeout=90.0)
             finally:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -106,6 +126,13 @@ class RealtimeBinanceIntegrationTests(
             ),
         ):
             asyncio.run(scenario())
+
+        if refused.is_set():
+            self.skipTest(
+                "Binance refused the live stream with HTTP 451 from this "
+                "location. Set BINANCE_KLINE_STREAM_URL to a permitted "
+                "endpoint, such as wss://data-stream.binance.vision."
+            )
 
         link.refresh_from_db()
         candle = Candle.objects.get(instrument=instrument, timeframe="1m")
