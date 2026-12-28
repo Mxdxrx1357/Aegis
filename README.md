@@ -1090,6 +1090,7 @@ prints the output and then exits with an error when missing bars are found.
 ## Documentation
 
 - [Architecture](documentation/architecture.md)
+- [Threat model](documentation/threat-model.md)
 - [Database design](documentation/database.md)
 - [Development conventions](documentation/conventions.md)
 - [Deployment guide](documentation/deployment.md)

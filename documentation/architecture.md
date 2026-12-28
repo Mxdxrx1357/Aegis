@@ -145,6 +145,10 @@ Non-negotiable:
 - Database backups.
 - Resource limits and isolation for strategy execution.
 
+The assets, actors, trust boundaries and the current mitigations and residual
+risks for each threat are tracked in
+[the threat model](threat-model.md).
+
 ## 6. Roadmap
 
 | # | Milestone | State |

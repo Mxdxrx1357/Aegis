@@ -1,0 +1,326 @@
+# Project Aegis - Threat model
+
+## 1. Purpose and scope
+
+This document describes what Aegis protects, who might attack it, where the
+trust boundaries are, and which controls already exist. It is the starting
+point for Phase 11 (reliability, security and disaster recovery) and is meant
+to be updated whenever a trust boundary or a control changes.
+
+In scope:
+
+- The Django API and web process, the Next.js dashboard, the Celery workers,
+  Celery Beat and the sandbox runner service.
+- PostgreSQL, Redis (Celery broker and pub/sub) and the outbound integrations
+  Aegis talks to: market-data providers, SMTP, broker APIs and Stripe.
+- Operators running the production Compose stack, backups and the host.
+
+Out of scope (owned by the deployment, not by this repository): the cloud or
+host provider, network firewalls, TLS termination, the physical security of
+the machines, the broker's and exchange's own security, and the truth of data
+those providers return. Deployers must cover those layers separately; see
+`documentation/deployment.md`.
+
+## 2. System overview
+
+```
+            untrusted internet
+   +---------------------------------+
+   | browser | API token clients | SSO |
+   +----------------+----------------+
+                    | HTTPS (TLS terminated by the proxy in Compose)
+                    v
+   +-------------------------------+      +-------------------------+
+   |  web process (Django + DRF)   |<---->| PostgreSQL              |
+   |  sessions, CSRF, throttles    |      | workspaces, orders,     |
+   |  serves the built dashboard   |      | encrypted broker creds  |
+   +-------+---------------+-------+      +-------------------------+
+           |               |
+           | Celery tasks  | HTTP to the runner service (Bearer token)
+           v               v
+   +---------------+  +-----------------------------+
+   | Redis broker  |  | runner service              |
+   | + pub/sub     |  | mounts the Docker socket    |
+   +-------+-------+  +--------------+--------------+
+           |                         | docker run --network none,
+           v                         | read-only, nobody, limits
+   +---------------+                 v
+   | Celery worker |        +-------------------+
+   | + Beat        |        | strategy sandbox  |
+   +-------+-------+        | (untrusted code)  |
+           |                +-------------------+
+           v
+   outbound: broker APIs, market data, SMTP, Stripe, alert webhooks
+```
+
+## 3. Assets
+
+| Asset | Why it matters | Where it lives |
+| --- | --- | --- |
+| User accounts, sessions and passwords | Account takeover leads to workspace and trading access | `accounts` tables, session cookie |
+| Workspace data (strategies, backtests, paper accounts, orders, ledger, alerts) | Private trading research and simulated money state | PostgreSQL |
+| Broker credentials (API keys and secrets) | Could move real money if stolen | PostgreSQL, encrypted with MultiFernet |
+| Live-trading capability | Real orders at a real broker | `AEGIS_ALLOW_LIVE_TRADING`, live approval rows |
+| API tokens, invitations and public share links | Bearer access to workspace data or public reports | Hashed in PostgreSQL |
+| Audit log | Who did what, needed for investigation and compliance | `AuditLog` table, export API |
+| Backups | Full copy of the database, including encrypted credentials and password hashes | Operator-controlled files |
+| Runner token and Docker socket | The runner can start containers on its host | Environment, runner container |
+| Service secrets (`DJANGO_SECRET_KEY`, database and SMTP passwords, Stripe keys) | Forge sessions, read the database, send mail as the domain | Environment / Compose secrets |
+| Hosted strategy code | Untrusted Python supplied by users | Strategies table, sandbox at run time |
+
+## 4. Actors
+
+| Actor | Trust | Goal / capability |
+| --- | --- | --- |
+| Anonymous internet user | None | Break in, scrape public share links, abuse signup or password reset |
+| Registered user, not a member of a workspace | None for that workspace | Read or change another tenant's data |
+| Workspace viewer / member | Limited | Escalate to owner, change data they may only read |
+| Workspace owner or admin | Trusted inside the tenant | Misuse live trading, exfiltrate data, remove other owners |
+| Malicious strategy author | None | Escape the sandbox, reach the network, database, filesystem or other runs |
+| Holder of a stolen API token, invitation, share link or session cookie | Partial | Replay access until expiry or revocation |
+| Compromised broker, data provider or webhook target | Untrusted input | Feed malicious data or responses back into Aegis |
+| Operator / deployer | Trusted | Misconfigure the stack, leak backups or secrets, skip preflight |
+| Supply-chain attacker | Untrusted | Inject a malicious dependency, base image or GitHub Action |
+
+## 5. Trust boundaries
+
+| Boundary | Crossing | Controls |
+| --- | --- | --- |
+| Internet -> web process | HTTP requests | HTTPS redirect and secure cookies when `DJANGO_DEBUG=false`; `DJANGO_ALLOWED_HOSTS` without wildcard; CSRF cookies and trusted origins; session idle timeout and user-agent binding; DRF throttles |
+| Web process -> runner service | Sandbox run request | Shared `SANDBOX_RUNNER_TOKEN` sent as a Bearer token; only the runner container mounts the Docker socket; other services have no socket access |
+| Runner -> sandbox container | User strategy code and data | Docker flags in `DockerStrategySandbox.build_command()` (see T-08) |
+| Web process -> PostgreSQL / Redis | Application traffic | Compose private network; credentials from environment; Redis is not published in production Compose |
+| Aegis -> external services | Broker, market data, SMTP, Stripe, alert webhooks | Operator-configured endpoints and credentials; Stripe webhook signature check; credentials encrypted at rest |
+| Operator -> production stack | Deploy, backup, restore, rotate | `production_preflight`, `backup_database`, `verify_backup`, `restore_drill`, `rotate_secrets` |
+| Browser -> dashboard | Static assets and API calls | Same-origin by default; session or API token authentication |
+
+## 6. Threat register
+
+Each entry lists the threat, the controls that exist today (with references)
+and the residual risk that remains. Numbering is stable so later changes can
+refer to a specific threat.
+
+### 6.1 Identity, sessions and access (spoofing, elevation)
+
+**T-01 Credential stuffing and password guessing.**
+Throttles cap login attempts per IP (`AUTH_LOGIN_IP_RATE`, default 10/min) and
+per email (`AUTH_LOGIN_EMAIL_RATE`, default 5/min); signup allows 10/hour and
+password reset 5/hour. Passwords use Django's default hasher. Password reset
+tokens are single-use and expire. *Residual:* throttles are per-process cache
+counters, so several web workers multiply the effective limit; put a shared
+rate limit at the proxy for internet-facing deployments. Optional TOTP
+two-factor (`TwoFactorChallenge`, setup/enable/disable/login views) and
+workspace SSO (Google, Microsoft, generic OIDC) reduce the chance a stolen
+password is enough.
+
+**T-02 Session theft or replay.**
+Session and CSRF cookies are `Secure` when `DJANGO_DEBUG=false`, idle sessions
+end after `AEGIS_SESSION_IDLE_TIMEOUT_MINUTES` (default 30) and the session is
+bound to the browser user-agent by default (`AEGIS_SESSION_BIND_USER_AGENT`).
+IP binding exists (`AEGIS_SESSION_BIND_IP`) but is off by default because
+mobile networks change addresses. *Residual:* a stolen cookie replayed from the
+same user-agent before idle expiry is accepted; HTTPS everywhere and short idle
+timeouts are the main defence.
+
+**T-03 Cross-site request forgery.**
+Django CSRF middleware protects cookie-authenticated unsafe requests; trusted
+origins come from `DJANGO_CSRF_TRUSTED_ORIGINS` and preflight requires HTTPS
+origins. API token and runner token authentication are not cookie based and are
+not exposed to CSRF.
+
+**T-04 Cross-tenant access (broken object-level authorization).**
+Every workspace resource is filtered by the caller's workspace; roles are
+owner, admin, member and viewer. `backend/tests/test_workspace_access_matrix.py`
+walks the URL resolver and checks every workspace route and method: an outsider
+gets 404 on all of them and a viewer gets 403 on every state-changing route
+except the explicit read-only allowlist (`portfolio-simulate`,
+`portfolio-optimize`, `check-code`, alert read/mark-read, and deleting one's
+own comment). *Residual:* the matrix covers routes registered under
+`/api/v1/workspaces/<id>/`; any future route outside that prefix needs its own
+test. The matrix fails when a new route is added without classification, which
+keeps this list honest.
+
+**T-05 Privilege escalation inside a workspace.**
+Owners and admins manage members; the API refuses to remove or demote the last
+owner. Live trading needs a second owner or admin to approve (T-11). *Residual:*
+an owner can still remove other members; that is intended tenant authority and
+is recorded in the audit log.
+
+**T-06 API token, invitation and share-link abuse.**
+API tokens, invitations and share links are random secrets stored only as
+SHA-256 hashes, so a database read does not yield usable tokens. API tokens
+have an expiry, reminders, revocation and a per-minute rate limit
+(`API_TOKEN_RATE_LIMIT_PER_MINUTE`, default 60). Public share links are
+read-only, anonymous, become 410 when expired and 404 when revoked
+(`backend/apps/workspaces/public_views.py`). *Residual:* a leaked raw token or
+share link works until it expires or is revoked; there is no per-token IP
+allowlist. Shared reports are visible to anyone with the URL by design.
+
+**T-07 SSO and OIDC account confusion.**
+Workspace SSO discovery maps an email domain to that workspace's provider and
+the OIDC callback verifies the provider's response before signing the user in.
+*Residual:* security depends on the identity provider's own configuration
+(verified email claim, MFA there, tenant restrictions); the deployment guide
+should only enable SSO for domains the workspace controls.
+
+### 6.2 Strategy execution (tampering, information disclosure, DoS)
+
+**T-08 Sandbox escape or resource abuse by strategy code.**
+User Python runs only through `DockerStrategySandbox.build_command()`
+(`backend/apps/strategies/sandbox.py`): `--rm`, `--network none`,
+`--read-only`, tmpfs `/tmp` of 16 MB with `noexec,nosuid`, `--cap-drop ALL`,
+`no-new-privileges`, a seccomp profile, `--user 65534:65534`, 256 MB memory,
+1 CPU, 64 pids, `--log-driver none` and a wall-clock timeout, plus stdout and
+stderr byte caps. The sandbox image (`infrastructure/docker/sandbox/Dockerfile`)
+is pinned by digest, runs as nobody, and has no network tools, database driver
+or project code; only `harness.py` is copied in. Without Docker or a configured
+runner, run and backtest requests fail with a clear error instead of running
+code in-process. *Residual:* a container escape or kernel bug in Docker or the
+host kernel would cross this boundary; keep Docker and the host patched. The
+runner container itself is privileged (it holds the Docker socket), so
+compromise of the runner service is equivalent to host Docker access. Keep the
+runner isolated from the web process and protect `SANDBOX_RUNNER_TOKEN`.
+
+**T-09 Data exfiltration through run outputs.**
+Run inputs are passed explicitly and outputs are size-capped and stored per
+workspace. *Residual:* a strategy can return data it legitimately received as
+input; do not pass secrets into the sandbox.
+
+### 6.3 Live trading and broker credentials (tampering, repudiation)
+
+**T-10 Broker credential theft.**
+Credentials are encrypted at rest with MultiFernet
+(`backend/apps/brokers/crypto.py`), using `BROKER_ENCRYPTION_KEY` (or
+`SECRET_KEY`) with `BROKER_ENCRYPTION_KEYS` for rotation, and are never
+returned by the API. Withdrawal or transfer permissions on submitted keys are
+rejected. `rotate_broker_credentials` and `rotate_secrets` re-encrypt or
+rotate keys. *Residual:* a database dump plus the key environment (for example
+a backup and `.env` stored together) still decrypts credentials. Keep backups
+encrypted and separate from the key material, and rotate keys after any
+suspected exposure. The API exposes no endpoint that returns a decrypted secret.
+
+**T-11 Unauthorized or accidental live orders.**
+`AEGIS_ALLOW_LIVE_TRADING` defaults to false and is checked in the settings
+value and again when creating live connections, placing live orders, evaluating
+links and during approval; paper mode is the default. Live connections need a
+request and an approval by a *different* workspace owner or admin
+(`request_live_approval` / `approve_live_approval`), with the requester
+blocked from approving their own request. A workspace-level live broker kill
+switch blocks new orders and cancels open ones, and paper links keep working.
+Broker orders use client order ids and deterministic keys so retries do not
+send duplicates. *Residual:* anyone holding an owner/admin session in a
+workspace with an approved live connection can still submit orders; the
+two-person rule protects the transition to live, not every order afterwards.
+The kill switch is the emergency stop.
+
+**T-12 Broker or webhook spoofing.**
+Stripe webhooks are verified with the signing secret before changing
+subscription or billing state. Broker responses are validated before they
+update orders and positions; reconciliation detects mismatches between local
+state and the broker. *Residual:* alert webhook URLs are operator-configured
+per workspace and Aegis makes outbound requests to them, so a compromised
+owner or admin could point one at an internal address reachable from the web
+or worker container (SSRF). Restrict egress from those containers at the
+network layer where possible, and treat webhook configuration as trusted-tenant
+input.
+
+### 6.4 Market data and analytics (tampering, DoS)
+
+**T-13 Poisoned or stale market data causing wrong decisions.**
+Data quality checks raise incidents for gaps, stale feeds, price jumps and
+similar anomalies; open incidents and their reasons are exported as
+`aegis_market_quality_incidents_open`. A quality gate blocks paper fills on bad
+or stale data. Paper accounts have risk limits, drawdown monitoring and
+reconciliation (`reconcile_paper_account`). *Residual:* quality rules are
+heuristics; a plausible but wrong price series is not detected. Live trading
+relies on the broker's prices for execution.
+
+**T-14 Ingestion and backtest resource exhaustion.**
+Candle reads are throttled (60/min), backtest submission 60/hour, Celery
+queues are isolated per workload (default, backtests, maintenance), and
+workers run with `CELERY_WORKER_PREFETCH_MULTIPLIER=1`. Sandbox runs have their
+own CPU, memory and time limits. *Residual:* a single workspace can still
+occupy worker capacity for a long backtest; operator-level queue pause or
+killing the task is the recourse.
+
+### 6.5 Operations, data at rest and recovery (repudiation, destruction)
+
+**T-15 Audit log tampering or gaps.**
+Important actions append to `AuditLog`, scoped per workspace, visible on
+`/operations` and exportable as JSON or CSV; `prune_audit_logs` removes old
+rows under operator control. *Residual:* rows are append-only by convention,
+not by a database constraint or a hash chain. Someone with direct SQL access
+could alter or delete rows without detection. A hash chain or signed export is
+a candidate follow-up.
+
+**T-16 Backup loss, corruption or leakage.**
+`backup_database` dumps application data to JSON, `verify_backup` checks that a
+file is readable and contains at least the requested number of objects, and
+`restore_drill` runs a restore exercise. *Residual:* the JSON dump contains
+password hashes, encrypted broker credentials, audit rows and personal data and
+is not encrypted by the command itself; store backups encrypted and access
+controlled, and encrypt or delete them according to retention policy. Backups
+are not automatically taken off-host.
+
+**T-17 Secret leakage or weak production configuration.**
+Secrets come from environment variables and example files contain only
+placeholders. `production_preflight` refuses `DJANGO_DEBUG=true`, a missing or
+short `DJANGO_SECRET_KEY`, a wildcard host, non-HTTPS CSRF origins, SQLite,
+memory or localhost brokers, console email backends, an unset runner token and
+example `change-me` values. Structured logs never add request bodies, headers,
+passwords or settings, and no per-workspace label is put on metrics.
+`/metrics/` and `/healthz/` are unauthenticated by design for scraping: they
+expose aggregated operational numbers and liveness, not workspace data. Keep
+`/metrics/` behind the proxy or an allowlist so outsiders cannot learn internal
+topology, error counts and feed lag. *Residual:* a misconfigured proxy or
+world-readable `.env` file defeats these checks; the preflight is a guard, not
+a seal.
+
+**T-18 Denial of service through the web tier.**
+`/healthz/` and readiness checks are cheap; throttles and timeouts bound slow
+login, signup and read paths; Gunicorn and workers have graceful shutdown and
+bounded connection handling. *Residual:* there is no global WAF, request-body
+cap or per-IP connection limit in this repository; the proxy or ingress must
+provide them. Long-running requests (exports, large candle reads) are bounded
+by throttles.
+
+**T-19 Dependency, image or CI supply chain compromise.**
+The sandbox base image is pinned by digest, dependencies are pinned in lock
+files and installed from those lock files in CI, and workflows use pinned major
+versions of official actions. *Residual:* there is no automated dependency or
+container vulnerability scan in CI yet; reviewing and adding a scan gate (for
+example `pip-audit` and `bun audit`) is a Phase 11 follow-up. Dependabot or
+manual review is the current control.
+
+## 7. Accepted limitations
+
+- Paper trading is simulated only; no real orders are placed in paper mode.
+  Live trading is opt-in and requires two-person approval.
+- Throttles use per-process counters. Shared throttling needs the proxy or a
+  shared cache.
+- The sandbox runner holds the Docker socket; isolating the runner is a host
+  deployment responsibility.
+- `/metrics/` and health endpoints are unauthenticated for scraping.
+- The audit log is append-only by convention and pruned by an operator command.
+- Backups are plain JSON and are only as safe as the storage the operator
+  chooses.
+- The desktop packaging and local Docker defaults are for development, not for
+  internet-facing production.
+
+## 8. Review and follow-ups
+
+Phase 11 tracks the controls that are still thin:
+
+1. Dependency and image vulnerability scanning in CI (T-19).
+2. Tamper evidence for the audit log (T-15), for example a per-row hash chain
+   and a verify command.
+3. A global paper-account reconciliation / integrity command built on
+   `reconcile_paper_account` to run after restores or crashes.
+4. Consolidated fault-injection tests: worker crash and lease recovery,
+   network interruption, backup corruption and resource exhaustion.
+5. Shared rate limiting or documented proxy limits for multi-worker
+   deployments (T-01).
+
+Review this document when adding a trust boundary (a new external service, a
+new execution path, a new unauthenticated endpoint) or when a control listed
+here changes.

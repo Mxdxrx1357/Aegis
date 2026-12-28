@@ -7,6 +7,10 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Threat model document (Phase 11). `documentation/threat-model.md` lists
+  assets, actors, trust boundaries and a STRIDE-style threat register with the
+  existing controls and residual risks, linked from the architecture doc and
+  README.
 - Process resource gauges (M7). `/metrics/` reports
   `aegis_process_cpu_seconds_total`, `aegis_process_threads` and, when the
   platform provides one, `aegis_process_resident_memory_bytes` for the web
