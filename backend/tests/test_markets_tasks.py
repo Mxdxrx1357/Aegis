@@ -9,7 +9,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.conf import settings
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.markets.adapters import MarketDataProviderError
 from apps.markets.ingestion import CandleRecord
@@ -174,6 +174,62 @@ class SyncTrackedBinanceCandlesTests(TestCase):
         self.assertEqual(Candle.objects.filter(instrument__symbol="BTCUSDT").count(), 1)
         self.assertEqual(Candle.objects.filter(instrument__symbol="ETHUSDT").count(), 0)
 
+    def test_primary_provider_error_uses_fallback_adapter(self):
+        primary = FakeAdapter(
+            errors={"BTCUSDT": MarketDataProviderError("Binance unavailable.")}
+        )
+        fallback = FakeAdapter(
+            records_by_timeframe={
+                "1h": [make_record(utc(2025, 3, 10, 12))],
+                "1d": [make_record(utc(2025, 3, 10))],
+            }
+        )
+        fallback.provider_name = "kraken"
+
+        summary = self.sync(primary, fallback_adapter=fallback)
+
+        self.assertEqual(summary["failed"], [])
+        self.assertEqual(summary["fallback_used"], 2)
+        self.assertEqual(summary["inserted"], 2)
+        self.assertEqual(len(primary.calls), 2)
+        self.assertEqual(len(fallback.calls), 2)
+        self.assertEqual([call[1] for call in fallback.calls], ["1h", "1d"])
+        # The fallback is asked for the same instrument and window.
+        self.assertEqual(fallback.calls[0][2:], primary.calls[0][2:])
+        self.assertEqual(
+            set(Candle.objects.values_list("source", flat=True)), {"kraken"}
+        )
+
+    def test_fallback_error_reports_both_providers(self):
+        primary = FakeAdapter(
+            errors={"BTCUSDT": MarketDataProviderError("Binance unavailable.")}
+        )
+        fallback = FakeAdapter(
+            errors={"BTCUSDT": MarketDataProviderError("Kraken unavailable.")}
+        )
+
+        summary = self.sync(primary, fallback_adapter=fallback)
+
+        self.assertEqual(summary["fallback_used"], 0)
+        self.assertEqual(summary["inserted"], 0)
+        self.assertEqual(len(summary["failed"]), 2)
+        for entry in summary["failed"]:
+            self.assertIn("Binance unavailable.", entry["error"])
+            self.assertIn("fallback failed: Kraken unavailable.", entry["error"])
+        self.assertEqual(Candle.objects.count(), 0)
+
+    def test_fallback_value_error_is_reported_as_provider_failure(self):
+        primary = FakeAdapter(
+            errors={"BTCUSDT": MarketDataProviderError("Binance unavailable.")}
+        )
+        fallback = FakeAdapter(errors={"BTCUSDT": ValueError("bad candle payload")})
+
+        summary = self.sync(primary, fallback_adapter=fallback)
+
+        self.assertEqual(summary["fallback_used"], 0)
+        self.assertEqual(len(summary["failed"]), 2)
+        self.assertIn("fallback failed: bad candle payload", summary["failed"][0]["error"])
+
     def test_naive_now_raises(self):
         with self.assertRaises(ValueError):
             self.sync(FakeAdapter(), now=datetime(2025, 3, 10, 12))
@@ -195,6 +251,45 @@ class SyncBinanceCandlesTaskTests(TestCase):
 
         self.assertEqual(summary["inserted"], 2)
         self.assertEqual(Candle.objects.count(), 2)
+
+    def test_task_uses_kraken_fallback_when_binance_fails(self):
+        primary = FakeAdapter(
+            errors={"BTCUSDT": MarketDataProviderError("Binance unavailable.")}
+        )
+        fallback = FakeAdapter(
+            records_by_timeframe={
+                "1h": [make_record(utc(2025, 3, 10, 12))],
+                "1d": [make_record(utc(2025, 3, 10))],
+            }
+        )
+        with patch("apps.markets.tasks.BinanceSpotAdapter", return_value=primary), patch(
+            "apps.markets.tasks.KrakenSpotAdapter", return_value=fallback
+        ):
+            summary = sync_binance_candles()
+
+        self.assertEqual(summary["fallback_used"], 2)
+        self.assertEqual(summary["inserted"], 2)
+        self.assertEqual(summary["failed"], [])
+        self.assertEqual(len(fallback.calls), 2)
+        self.assertEqual(Candle.objects.count(), 2)
+
+    @override_settings(MARKET_DATA_FALLBACK_ENABLED=False)
+    def test_task_skips_fallback_when_disabled(self):
+        primary = FakeAdapter(
+            errors={"BTCUSDT": MarketDataProviderError("Binance unavailable.")}
+        )
+        fallback = FakeAdapter(
+            records_by_timeframe={"1h": [make_record(utc(2025, 3, 10, 12))]}
+        )
+        with patch("apps.markets.tasks.BinanceSpotAdapter", return_value=primary), patch(
+            "apps.markets.tasks.KrakenSpotAdapter", return_value=fallback
+        ):
+            summary = sync_binance_candles()
+
+        self.assertEqual(summary["fallback_used"], 0)
+        self.assertEqual(fallback.calls, [])
+        self.assertEqual(len(summary["failed"]), 2)
+        self.assertEqual(Candle.objects.count(), 0)
 
     def test_task_is_registered_and_scheduled_every_15_minutes(self):
         entry = settings.CELERY_BEAT_SCHEDULE["sync-binance-candles"]

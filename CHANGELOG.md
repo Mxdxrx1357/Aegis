@@ -7,6 +7,13 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Provider fallback and network-interruption tests (Phase 12).
+  `backend/tests/test_markets_tasks.py` now covers the scheduled Binance
+  sync falling back to Kraken when the primary provider errors (same window,
+  candles stored with the fallback source), both providers failing together,
+  a malformed fallback payload and the `MARKET_DATA_FALLBACK_ENABLED=false`
+  switch. Real-time stream reconnect behaviour was already covered in
+  `backend/tests/test_realtime.py`.
 - Resource-limit tests for backtests (Phase 12).
   `backend/tests/test_resource_limits.py` covers the 5000-candle range cap
   when a run is created, through the API, and when the worker loads candles

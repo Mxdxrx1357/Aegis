@@ -346,16 +346,6 @@ Phase 11 tracks the controls that are still thin:
 
 1. Make the advisory dependency scan blocking once its baseline is clean and
    add container/base-image scanning in CI (T-19).
-2. Remaining fault-injection test: a network interruption (market-data
-   provider fallback and real-time stream reconnect). Worker crash recovery
-   and expired job leases are covered by
-   `backend/tests/test_platform_acceptance.py`; atomic backup writes and
-   restore-drill checks are covered by
-   `backend/tests/test_backup_storage_failures.py` and
-   `backend/tests/test_feature_coverage.py`; resource exhaustion (backtest
-   range caps, sandbox and paper concurrency) is covered by
-   `backend/tests/test_resource_limits.py` and
-   `backend/tests/test_sandbox_concurrency.py`.
 
 Done: `python manage.py verify_integrity` (ADR 0071) runs
 `reconcile_paper_account` across every paper account after a restore, a crash
@@ -371,7 +361,19 @@ platform acceptance workflow (Phase 12) is covered by
 `backend/tests/test_platform_acceptance.py`: adapter ingestion, independent
 strategy links, risk blocking and recovery, worker interruption with stale bar
 claims and expired job leases, duplicate suppression and reconstruction from
-order events, the ledger, reconciliation and the audit hash chain.
+order events, the ledger, reconciliation and the audit hash chain. Fault
+injection is covered by: worker crash recovery and expired job leases
+(`backend/tests/test_platform_acceptance.py`); atomic backup writes and
+restore-drill checks (`backend/tests/test_backup_storage_failures.py`,
+`backend/tests/test_feature_coverage.py`); resource exhaustion, including
+backtest range caps for the main and signal timeframe
+(`backend/tests/test_resource_limits.py`) and sandbox/paper concurrency
+(`backend/tests/test_sandbox_concurrency.py`); and network interruption:
+market-data sync falling back from Binance to Kraken when the primary provider
+errors, with both providers failing and the disabled switch
+(`backend/tests/test_markets_tasks.py`), plus real-time stream reconnect,
+stream-list changes, region blocks and heartbeat reporting
+(`backend/tests/test_realtime.py`).
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed
