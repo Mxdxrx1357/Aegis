@@ -7,6 +7,16 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Shared execution model and vectorized research engine for the
+  quantitative engine (M3). `apps.analytics.execution` now holds
+  `ExecutionAssumptions` (capital, fee rate, slippage) and the
+  `periods_per_year_for` calendar shared with the backtest engine. New
+  `apps.analytics.vectorized` simulates target-position signals on
+  open/close arrays in float64 and matches the Decimal bar engine
+  (`simulate_positions`), evaluates many parameter combinations in one pass
+  (`explore_parameters`), and builds deterministic grids
+  (`parameter_combinations`). Also fixes an `UnboundLocalError` in the
+  backtest engine's `compute_metrics` for wiped-out accounts. See ADR 0053.
 - Scheduled sandbox run recovery. `apps.strategies.lifecycle` now owns
   stale-run expiry and expired slot cleanup; the runner service keeps
   expiring stale runs for its workspace before quotas, now with

@@ -25,6 +25,12 @@ from datetime import datetime, time as dt_time, timedelta, timezone as dt_timezo
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from apps.analytics.execution import (
+    BASE_DAYS,
+    SESSION_MINUTES,
+    TIMEFRAME_MINUTES,
+    periods_per_year_for as _periods_per_year_for,
+)
 from apps.analytics.risk import (
     annualized_return,
     annualized_volatility,
@@ -36,19 +42,6 @@ from apps.analytics.risk import (
 
 MAX_BACKTEST_CANDLES = 5000
 ENGINE_VERSION = "aegis-backtest-v3"
-TIMEFRAME_MINUTES = {
-    "1m": 1,
-    "5m": 5,
-    "15m": 15,
-    "30m": 30,
-    "1h": 60,
-    "4h": 240,
-    "1d": 1440,
-    "1w": 10080,
-    "1mo": 43200,
-}
-
-
 class BacktestInputError(ValueError):
     """The backtest inputs cannot produce a simulation."""
 
@@ -80,32 +73,12 @@ class BacktestResult:
     metrics: dict
 
 
-EQUITY_TRADING_MINUTES_PER_DAY = 390  # 6.5 hours
-
-SESSION_MINUTES = {
-    "equity": EQUITY_TRADING_MINUTES_PER_DAY,
-    "forex": 24 * 60,
-    "crypto": 24 * 60,
-}
-BASE_DAYS = {"equity": 252, "forex": 260, "crypto": 365}
-
-def periods_per_year_for(timeframe: str, market: str = "crypto") -> int:
-    """Return periods per year for the given timeframe and market."""
-    if timeframe not in TIMEFRAME_MINUTES:
-        raise BacktestInputError(f"Unknown timeframe: {timeframe}.")
-    market = market if market in BASE_DAYS else "crypto"
-    minutes = TIMEFRAME_MINUTES[timeframe]
-    if timeframe == "1w":
-        return 52
-    if timeframe == "1mo":
-        return 12
-    if minutes >= 1440:
-        return BASE_DAYS[market]
-    session = SESSION_MINUTES[market]
-    periods_per_day = session // minutes
-    if periods_per_day < 1:
-        periods_per_day = 1
-    return BASE_DAYS[market] * periods_per_day
+def periods_per_year_for(timeframe: str, market: str = "crypto") -> int:
+    """Return periods per year for the given timeframe and market."""
+    try:
+        return _periods_per_year_for(timeframe, market)
+    except ValueError:
+        raise BacktestInputError(f"Unknown timeframe: {timeframe}.") from None
 
 
 def simulate(
@@ -417,12 +390,12 @@ def compute_metrics(
 
     total_return = final / initial - 1.0
     path = [initial, *equities]
-    if min(path) <= 0:
-        drawdown = 1.0
-    else:
-        drawdown = max_drawdown(path)
-
-        annualized = None
+    if min(path) <= 0:
+        drawdown = 1.0
+    else:
+        drawdown = max_drawdown(path)
+
+    annualized = None
     if len(returns) >= 2 and all(value > -1 for value in returns):
         try:
             annualized = _optional_metric(

@@ -113,6 +113,17 @@ class BacktestEngineTests(SimpleTestCase):
         self.assertAlmostEqual(result.metrics["max_drawdown"], 0.2)
         self.assertLess(result.metrics["total_return"], 0)
 
+    def test_wiped_out_account_reports_full_drawdown_without_crashing(self):
+        # Short 10 units at 100; price doubles to 200 and the account is
+        # closed at zero. Metrics must still be produced.
+        result = run([100, 100, 200], [-1, -1, -1])
+
+        self.assertEqual(result.final_equity, Decimal("0"))
+        self.assertEqual(result.metrics["max_drawdown"], 1.0)
+        self.assertIsNone(result.metrics["annualized_return"])
+        self.assertEqual(result.metrics["number_of_trades"], 2)
+        self.assertEqual(result.metrics["total_return"], -1.0)
+
     def test_metrics_include_risk_ratios_or_none(self):
         result = run([100, 105, 103, 110], [1, 1, 1, 1])
 

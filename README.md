@@ -98,6 +98,13 @@ process. Aegis separates them:
 - Returns, descriptive statistics, indicators (`sma`, `ema`, `rsi`, `macd`,
   `bollinger_bands`) and risk metrics (`max_drawdown`, `sharpe_ratio`,
   `sortino_ratio`, `calmar_ratio`).
+- Shared execution assumptions (`ExecutionAssumptions`, timeframe calendars)
+  used by every simulation model.
+- Vectorized research engine (`simulate_positions`, `explore_parameters`):
+  runs target-position signals on open/close arrays in float64, matches the
+  bar-by-bar backtest rules for fees and slippage without participation caps,
+  market impact or limit orders, and evaluates many parameter combinations in
+  one pass.
 
 ### Strategies and sandbox
 

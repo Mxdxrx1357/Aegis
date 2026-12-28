@@ -88,6 +88,13 @@ takes arrays/Series and returns numbers. It has no Django models and no
 database access, so it can be tested in isolation and reused by backtests,
 paper trading and research notebooks.
 
+Both simulation models share `apps.analytics.execution` (execution
+assumptions and timeframe calendars). The vectorized research engine
+(`apps.analytics.vectorized`) evaluates target-position signals over
+open/close arrays in float64 and explores parameter grids in one pass; it
+mirrors the bar engine's rules for fees and slippage. The bar engine stays
+the Decimal authoritative backtester for stored runs.
+
 ### Strategy execution isolation
 
 User-submitted Python never runs in the Django process. Strategy code runs in

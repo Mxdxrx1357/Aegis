@@ -9,7 +9,16 @@ import unittest
 from pathlib import Path
 
 ANALYTICS_DIR = Path(__file__).resolve().parent.parent / "apps" / "analytics"
-ALLOWED_IMPORTS = {"__future__", "math", "numpy", "pandas", "scipy"}
+ALLOWED_IMPORTS = {
+    "__future__",
+    "collections",
+    "dataclasses",
+    "itertools",
+    "math",
+    "numpy",
+    "pandas",
+    "scipy",
+}
 
 
 class AnalyticsPurityTests(unittest.TestCase):
