@@ -255,6 +255,15 @@ All notable changes to Project Aegis are listed here. The format follows
   alert and audits `paper_account.auto_resumed` or
   `paper_strategy_link.auto_resumed`. Backtest drift pauses and manual kill
   switches are never auto-resumed.
+- Binance region blocks (HTTP 451) are reported clearly instead of as a bare
+  status code. `BINANCE_API_BASE_URL` (default `https://api.binance.com`) is
+  now configurable, so public candle fetches can use Binance's market-data-only
+  hosts (`https://data-api.binance.vision` and
+  `wss://data-stream.binance.vision`) where Binance refuses its trading hosts.
+  Candle syncs still fall back to Kraken. The real-time stream worker logs the
+  hint and records it in its `realtime_stream` heartbeat, the Binance broker
+  adapter explains the block, and the opt-in live stream test skips on HTTP 451
+  while the scheduled CI job uses the market-data-only stream host.
 
 ## Earlier milestones
 

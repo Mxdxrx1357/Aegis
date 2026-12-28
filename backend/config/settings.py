@@ -464,6 +464,12 @@ MARKET_DATA_CROSS_CHECK_TOLERANCE = float(
     os.environ.get("MARKET_DATA_CROSS_CHECK_TOLERANCE", "0.02")
 )
 KRAKEN_API_BASE_URL = os.environ.get("KRAKEN_API_BASE_URL", "https://api.kraken.com")
+# Public Binance market data endpoint. Binance answers HTTP 451 from regions it
+# does not serve; set BINANCE_API_BASE_URL=https://data-api.binance.vision
+# there to keep fetching public candles.
+BINANCE_API_BASE_URL = os.environ.get(
+    "BINANCE_API_BASE_URL", "https://api.binance.com"
+)
 
 # --- Service health, drift and reports ---------------------------------------
 SERVICE_HEARTBEAT_STALE_SECONDS = int(
@@ -582,6 +588,8 @@ EMAIL_VERIFICATION_TTL_HOURS = int(
 # streams for active strategy links. It refreshes subscriptions and reconnects
 # after errors. See ADR 0027.
 
+# Binance answers HTTP 451 from regions it does not serve. Public market data
+# streams are still available from wss://data-stream.binance.vision there.
 BINANCE_KLINE_STREAM_URL = os.environ.get(
     "BINANCE_KLINE_STREAM_URL", "wss://stream.binance.com:9443"
 )

@@ -106,6 +106,16 @@ class BinanceAdapterTestCase(TestCase):
 
 
 class BinanceFetchTests(BinanceAdapterTestCase):
+    def test_default_base_url_can_be_overridden_by_setting(self):
+        with self.settings(BINANCE_API_BASE_URL="https://data-api.binance.vision/"):
+            self.assertEqual(
+                BinanceSpotAdapter().base_url, "https://data-api.binance.vision"
+            )
+            self.assertEqual(
+                BinanceSpotAdapter(base_url="https://api.binance.test").base_url,
+                "https://api.binance.test",
+            )
+
     def test_fetches_candles_from_saved_response(self):
         adapter = BinanceSpotAdapter(
             transport=self.fixture_transport(
@@ -391,6 +401,26 @@ class BinanceDefaultTransportTests(BinanceAdapterTestCase):
 
         self.assertIn("HTTP 400", str(ctx.exception))
         self.assertIn("Invalid symbol", str(ctx.exception))
+
+    def test_http_451_reports_region_block_and_market_data_host(self):
+        error = urllib.error.HTTPError(
+            "https://api.binance.test/api/v3/klines",
+            451,
+            "Unavailable For Legal Reasons",
+            None,
+            io.BytesIO(b""),
+        )
+        with patch(
+            "apps.markets.adapters.binance.urllib.request.urlopen",
+            side_effect=error,
+        ):
+            with self.assertRaises(MarketDataProviderError) as ctx:
+                _http_get_json("https://api.binance.test/api/v3/klines")
+
+        message = str(ctx.exception)
+        self.assertIn("HTTP 451", message)
+        self.assertIn("not available from this server's location", message)
+        self.assertIn("https://data-api.binance.vision", message)
 
     def test_network_error_raises_provider_error(self):
         with patch(

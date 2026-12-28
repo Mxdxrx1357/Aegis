@@ -15,6 +15,7 @@ from apps.markets.realtime import (
     build_combined_stream_url,
     default_connect,
     ingest_kline_event,
+    is_region_blocked_error,
     parse_kline_message,
     run_stream_supervisor,
 )
@@ -321,6 +322,50 @@ class StreamSupervisorTests(TestCase):
         )
         # The second connection starts before the 30-second refresh timeout.
         self.assertLess(elapsed, 2.0)
+
+
+class RegionBlockedStreamTests(TestCase):
+    @staticmethod
+    def refused(status: int) -> Exception:
+        error = ConnectionError(f"server rejected WebSocket connection: HTTP {status}")
+        error.response = type("Response", (), {"status_code": status})()
+        return error
+
+    def test_region_blocked_error_detects_http_451_only(self):
+        self.assertTrue(is_region_blocked_error(self.refused(451)))
+        self.assertFalse(is_region_blocked_error(self.refused(403)))
+        self.assertFalse(is_region_blocked_error(ConnectionError("network down")))
+
+        legacy = ConnectionError("rejected")
+        legacy.status_code = 451
+        self.assertTrue(is_region_blocked_error(legacy))
+
+    def test_supervisor_reports_region_block_hint_as_last_error(self):
+        details = []
+
+        def refuse(url, **kwargs):
+            raise self.refused(451)
+
+        connections = asyncio.run(
+            run_stream_supervisor(
+                discover_streams=lambda: [("BTCUSDT", "1m")],
+                on_message=lambda raw: None,
+                base_url="wss://stream.example.test",
+                refresh_seconds=30.0,
+                discovery_seconds=0.01,
+                reconnect_seconds=0.01,
+                connect=refuse,
+                max_connections=2,
+                on_heartbeat=details.append,
+                heartbeat_seconds=0.005,
+            )
+        )
+
+        self.assertEqual(connections, 2)
+        last = details[-1]
+        self.assertEqual(last["streams"], 1)
+        self.assertIn("HTTP 451", last["last_error"])
+        self.assertIn("wss://data-stream.binance.vision", last["last_error"])
 
 
 class RealtimeHeartbeatTests(CloseAsyncWorkerConnectionsMixin, TransactionTestCase):

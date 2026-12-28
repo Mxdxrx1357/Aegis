@@ -20,6 +20,9 @@ jobs:
     env:
       DJANGO_DEBUG: "true"
       AEGIS_TEST_REALTIME: "1"
+      # Hosted runners sit in a region Binance blocks with HTTP 451 on its
+      # trading hosts; the market-data-only host serves public klines.
+      BINANCE_KLINE_STREAM_URL: "wss://data-stream.binance.vision"
     defaults:
       run:
         working-directory: backend
