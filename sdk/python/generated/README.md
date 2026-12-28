@@ -219,6 +219,7 @@ Class | Method | HTTP request | Description
 *V1Api* | [**v1_workspaces_paper_accounts_control_retrieve**](docs/V1Api.md#v1_workspaces_paper_accounts_control_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/control/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_create**](docs/V1Api.md#v1_workspaces_paper_accounts_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/accounts/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_equity_history_retrieve**](docs/V1Api.md#v1_workspaces_paper_accounts_equity_history_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/ | 
+*V1Api* | [**v1_workspaces_paper_accounts_ledger_retrieve**](docs/V1Api.md#v1_workspaces_paper_accounts_ledger_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/ledger/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_orders_cancel_create**](docs/V1Api.md#v1_workspaces_paper_accounts_orders_cancel_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_orders_create**](docs/V1Api.md#v1_workspaces_paper_accounts_orders_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/ | 
 *V1Api* | [**v1_workspaces_paper_accounts_orders_retrieve**](docs/V1Api.md#v1_workspaces_paper_accounts_orders_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/ | 

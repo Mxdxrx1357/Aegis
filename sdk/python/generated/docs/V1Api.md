@@ -122,6 +122,7 @@ Method | HTTP request | Description
 [**v1_workspaces_paper_accounts_control_retrieve**](V1Api.md#v1_workspaces_paper_accounts_control_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/control/ | 
 [**v1_workspaces_paper_accounts_create**](V1Api.md#v1_workspaces_paper_accounts_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/accounts/ | 
 [**v1_workspaces_paper_accounts_equity_history_retrieve**](V1Api.md#v1_workspaces_paper_accounts_equity_history_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/ | 
+[**v1_workspaces_paper_accounts_ledger_retrieve**](V1Api.md#v1_workspaces_paper_accounts_ledger_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/ledger/ | 
 [**v1_workspaces_paper_accounts_orders_cancel_create**](V1Api.md#v1_workspaces_paper_accounts_orders_cancel_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/ | 
 [**v1_workspaces_paper_accounts_orders_create**](V1Api.md#v1_workspaces_paper_accounts_orders_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/ | 
 [**v1_workspaces_paper_accounts_orders_retrieve**](V1Api.md#v1_workspaces_paper_accounts_orders_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/ | 
@@ -8630,6 +8631,81 @@ void (empty response body)
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
+# **v1_workspaces_paper_accounts_ledger_retrieve**
+> v1_workspaces_paper_accounts_ledger_retrieve(account_id, workspace_id)
+
+List the append-only cash ledger entries for one paper account.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    account_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_paper_accounts_ledger_retrieve(account_id, workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_paper_accounts_ledger_retrieve: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **account_id** | **UUID**|  | 
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
 # **v1_workspaces_paper_accounts_orders_cancel_create**
 > v1_workspaces_paper_accounts_orders_cancel_create(account_id, order_id, workspace_id)
 
@@ -9012,7 +9088,7 @@ void (empty response body)
 # **v1_workspaces_paper_accounts_reconciliation_retrieve**
 > v1_workspaces_paper_accounts_reconciliation_retrieve(account_id, workspace_id)
 
-Compare stored paper cash and derived positions with fill history.
+Compare stored paper cash, orders, fills and the cash ledger.
 
 ### Example
 
