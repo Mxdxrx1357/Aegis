@@ -490,7 +490,7 @@ development only.
 | `AEGIS_SESSION_IDLE_TIMEOUT_MINUTES` | `30` | End an idle browser session after this many minutes. Set 0 to disable. |
 | `AEGIS_SESSION_BIND_USER_AGENT` | `true` | End a session when the browser user-agent string changes. Set false to keep it. |
 | `AEGIS_SESSION_BIND_IP` | `false` | End a session when the client IP address changes. Off by default because mobile networks change IP addresses. |
-| `BINANCE_KLINE_STREAM_URL` | `wss://stream.binance.com:9443` | Binance websocket base URL. |
+| `BINANCE_KLINE_STREAM_URL` | `wss://stream.binance.com:9443` | Binance websocket base URL. If Binance answers HTTP 451 from your region, use `wss://data-stream.binance.vision` for public market data. |
 | `REALTIME_STREAM_REFRESH_SECONDS` | `60` | Seconds between stream subscription refreshes. |
 | `REALTIME_STREAM_DISCOVERY_SECONDS` | `2` | Seconds between checks for active stream list changes. |
 | `REALTIME_STREAM_RECONNECT_SECONDS` | `5` | Delay before reconnecting a failed stream. |
@@ -526,6 +526,7 @@ development only.
 | `MARKET_DATA_CROSS_CHECK_ENABLED` | `true` | Compare Binance and Kraken closes on schedule. |
 | `MARKET_DATA_CROSS_CHECK_TOLERANCE` | `0.02` | Relative close difference that opens a quality incident. |
 | `KRAKEN_API_BASE_URL` | `https://api.kraken.com` | Kraken public API base URL. |
+| `BINANCE_API_BASE_URL` | `https://api.binance.com` | Binance public REST host. If Binance answers HTTP 451 from your region, set `https://data-api.binance.vision` for public market data. |
 | `SERVICE_HEARTBEAT_STALE_SECONDS` | `600` | Heartbeat age before a service is stale. |
 | `SERVICE_QUEUE_BACKLOG_MINUTES` | `30` | Age before queue work counts as backlog. |
 | `HOSTNAME_FOR_HEARTBEATS` | empty | Host label stored with service heartbeats. |

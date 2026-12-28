@@ -20,10 +20,16 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
+
 from apps.markets.ingestion import CandleRecord
 from apps.markets.models import Candle, Instrument
 
 DEFAULT_BASE_URL = "https://api.binance.com"
+# Binance answers HTTP 451 from regions it does not serve. Public market data
+# is still available from this market-data-only host, selectable through the
+# BINANCE_API_BASE_URL setting.
+MARKET_DATA_BASE_URL = "https://data-api.binance.vision"
 KLINES_PATH = "/api/v3/klines"
 MAX_LIMIT = 1000
 # Safety stop for pagination. 200 pages of 1000 bars is far more than any
@@ -73,6 +79,12 @@ def _http_get_json(url: str, *, timeout: float = 15.0) -> object:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
+        if exc.code == 451:
+            raise MarketDataProviderError(
+                "Binance API returned HTTP 451: Binance is not available from "
+                "this server's location. For public market data, set "
+                f"BINANCE_API_BASE_URL={MARKET_DATA_BASE_URL}."
+            ) from exc
         detail = ""
         try:
             payload = json.loads(exc.read().decode("utf-8"))
@@ -102,13 +114,15 @@ class BinanceSpotAdapter:
     def __init__(
         self,
         *,
-        base_url: str = DEFAULT_BASE_URL,
+        base_url: str | None = None,
         transport: Transport | None = None,
         timeout: float = 15.0,
         page_limit: int = MAX_LIMIT,
     ):
         if not 1 <= page_limit <= MAX_LIMIT:
             raise ValueError(f"page_limit must be between 1 and {MAX_LIMIT}")
+        if base_url is None:
+            base_url = getattr(settings, "BINANCE_API_BASE_URL", "") or DEFAULT_BASE_URL
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.page_limit = page_limit

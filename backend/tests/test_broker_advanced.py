@@ -1,6 +1,8 @@
 """Tests for broker routing, order checks, live approval, streaming and ops."""
 
+import io
 import json
+import urllib.error
 from datetime import datetime, timezone as dt_timezone
 from decimal import Decimal
 from unittest.mock import patch
@@ -338,6 +340,25 @@ class NewProviderAdapterTests(BrokerBase):
         self.assertIn("signature=", request.full_url)
         self.assertIn("timestamp=", request.full_url)
         self.assertEqual(snapshot["cash"], "500.00")
+
+    def test_binance_adapter_explains_http_451_region_block(self):
+        connection = self.make(
+            "binance", {"api_key": "key", "api_secret": "secret"}
+        )
+        adapter = get_adapter(connection)
+        error = urllib.error.HTTPError(
+            "https://api.binance.com/api/v3/account",
+            451,
+            "Unavailable For Legal Reasons",
+            None,
+            io.BytesIO(b""),
+        )
+        with patch("apps.brokers.adapters.urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(BrokerError) as raised:
+                adapter.verify()
+        message = str(raised.exception)
+        self.assertIn("451", message)
+        self.assertIn("not available from this server's location", message)
 
     def test_interactive_brokers_adapter_maps_ledger_and_positions(self):
         connection = self.make(
