@@ -81,7 +81,6 @@ def test_snapshot_events_reports_build_error():
                 heartbeat_every=5.0,
                 sleep=sleep,
                 clock=clock,
-                error_detail=str,
             )
         )
     finally:

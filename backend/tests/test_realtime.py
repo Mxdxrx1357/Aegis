@@ -6,7 +6,7 @@ from datetime import datetime, timezone as dt_timezone
 from decimal import Decimal
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 
 from apps.accounts.models import User
 from apps.markets.ingestion import CandleRecord
@@ -19,10 +19,20 @@ from apps.markets.realtime import (
     run_stream_supervisor,
 )
 from apps.paper_trading.models import PaperStrategyLink
-from apps.paper_trading.realtime import discover_paper_kline_streams
+from apps.paper_trading.realtime import (
+    discover_paper_kline_streams,
+    record_paper_stream_heartbeat_async,
+)
 from apps.paper_trading.services import create_account
 from apps.strategies.services import add_strategy_version, create_strategy
-from apps.workspaces.services import create_workspace
+from apps.workspaces.models import Alert, ServiceHeartbeat
+from apps.workspaces.services import (
+    check_service_health,
+    create_workspace,
+    record_service_heartbeat,
+    service_health,
+)
+from tests.async_db import CloseAsyncWorkerConnectionsMixin
 
 START_MS = 1735689600000  # 2025-01-01T00:00:00Z
 
@@ -311,3 +321,124 @@ class StreamSupervisorTests(TestCase):
         )
         # The second connection starts before the 30-second refresh timeout.
         self.assertLess(elapsed, 2.0)
+
+
+class RealtimeHeartbeatTests(CloseAsyncWorkerConnectionsMixin, TransactionTestCase):
+    def test_supervisor_heartbeat_clears_realtime_service_health_alert(self):
+        user = User.objects.create_user(email="heartbeat@example.com")
+        workspace = create_workspace(name="Heartbeat desk", owner=user)
+        record_service_heartbeat(ServiceHeartbeat.Service.CELERY_WORKER_BEAT, {"ok": True})
+        check_service_health()
+
+        alerts = Alert.objects.filter(
+            workspace=workspace,
+            source_type="service_health",
+            source_id="service:realtime_stream",
+        )
+        self.assertTrue(alerts.filter(is_resolved=False).exists())
+        self.assertNotEqual(service_health()["status"], "ok")
+
+        asyncio.run(
+            run_stream_supervisor(
+                discover_streams=lambda: [("BTCUSDT", "1m")],
+                on_message=lambda raw: None,
+                base_url="wss://stream.example.test",
+                refresh_seconds=0.05,
+                reconnect_seconds=0.01,
+                connect=lambda url, **kwargs: FakeConnection([]),
+                max_connections=1,
+                on_heartbeat=record_paper_stream_heartbeat_async,
+                heartbeat_seconds=1.0,
+            )
+        )
+
+        heartbeat = ServiceHeartbeat.objects.get(
+            service=ServiceHeartbeat.Service.REALTIME_STREAM
+        )
+        self.assertEqual(heartbeat.detail["streams"], 1)
+        self.assertIn("connection_attempts", heartbeat.detail)
+        self.assertIn("recorded_at", heartbeat.detail)
+        self.assertEqual(service_health()["status"], "ok")
+
+        check_service_health()
+        self.assertFalse(alerts.filter(is_resolved=False).exists())
+        self.assertTrue(alerts.filter(is_resolved=True).exists())
+
+    def test_heartbeat_is_recorded_while_no_streams_are_active(self):
+        seen = []
+
+        def on_heartbeat(detail):
+            seen.append(detail)
+            if len(seen) == 2:
+                raise asyncio.CancelledError
+
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(
+                run_stream_supervisor(
+                    discover_streams=lambda: [],
+                    on_message=lambda raw: None,
+                    base_url="wss://stream.example.test",
+                    discovery_seconds=0.001,
+                    reconnect_seconds=0.001,
+                    on_heartbeat=on_heartbeat,
+                    heartbeat_seconds=0.0001,
+                )
+            )
+
+        self.assertEqual(seen[0]["streams"], 0)
+        self.assertEqual(seen[0]["connection_attempts"], 0)
+        self.assertEqual(seen[0]["last_error"], "")
+
+    def test_heartbeat_reports_connection_error_and_stream(self):
+        seen = []
+        attempts = {"count": 0}
+
+        def flaky_connect(url, **kwargs):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise ConnectionError("network down")
+            return FakeConnection([])
+
+        asyncio.run(
+            run_stream_supervisor(
+                discover_streams=lambda: [("BTCUSDT", "1m")],
+                on_message=lambda raw: None,
+                base_url="wss://stream.example.test",
+                refresh_seconds=0.05,
+                reconnect_seconds=0.01,
+                connect=flaky_connect,
+                max_connections=3,
+                on_heartbeat=seen.append,
+                heartbeat_seconds=0.0001,
+            )
+        )
+
+        errors = [detail["last_error"] for detail in seen if detail["last_error"]]
+        self.assertIn("network down", errors)
+        self.assertEqual(seen[-1]["last_error"], "")
+        self.assertEqual(seen[-1]["streams"], 1)
+
+    def test_failing_heartbeat_does_not_stop_the_stream(self):
+        received = []
+        message = json.dumps(make_payload())
+
+        def broken_heartbeat(detail):
+            raise RuntimeError("database down")
+
+        with self.assertLogs("apps.markets.realtime", level="ERROR"):
+            connections = asyncio.run(
+                run_stream_supervisor(
+                    discover_streams=lambda: [("BTCUSDT", "1m")],
+                    on_message=received.append,
+                    base_url="wss://stream.example.test",
+                    refresh_seconds=0.05,
+                    reconnect_seconds=0.01,
+                    connect=lambda url, **kwargs: FakeConnection([message]),
+                    max_connections=1,
+                    on_heartbeat=broken_heartbeat,
+                    heartbeat_seconds=1.0,
+                )
+            )
+
+        self.assertEqual(connections, 1)
+        self.assertEqual(received, [message])

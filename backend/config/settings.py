@@ -289,6 +289,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.paper_trading.tasks.evaluate_paper_drift",
         "schedule": 15 * 60.0,
     },
+    "evaluate-paper-link-lag": {
+        "task": "apps.paper_trading.tasks.evaluate_paper_link_lag",
+        "schedule": 5 * 60.0,
+    },
+    "run-data-retention": {
+        "task": "apps.workspaces.tasks.run_data_retention",
+        "schedule": 24 * 60 * 60.0,
+    },
     "evaluate-paper-risk-alerts": {
         "task": "apps.paper_trading.tasks.evaluate_paper_risk_alerts",
         "schedule": 15 * 60.0,
@@ -427,6 +435,11 @@ PAPER_QUALITY_RECENT_BARS = int(os.environ.get("PAPER_QUALITY_RECENT_BARS", "48"
 PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD = int(
     os.environ.get("PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD", "3")
 )
+# Minutes before a link auto-paused for repeated runner failures may retry on
+# its own. 0 keeps such links paused until a user resumes them.
+PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES = max(
+    0, int(os.environ.get("PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES", "60"))
+)
 
 # --- Market data sync ---------------------------------------------------------
 # What the scheduled Binance sync fetches on each run: the timeframes to keep
@@ -472,6 +485,10 @@ PAPER_DRIFT_AUTO_PAUSE_ENABLED = os.environ.get(
 ).strip().lower() in {"1", "true", "yes", "on"}
 REPORTING_MAX_ROWS = int(os.environ.get("REPORTING_MAX_ROWS", "10000"))
 AUDIT_LOG_RETENTION_DAYS = int(os.environ.get("AUDIT_LOG_RETENTION_DAYS", "365"))
+CANDLE_RETENTION_DAYS = int(os.environ.get("CANDLE_RETENTION_DAYS", "0"))
+PAPER_EQUITY_SNAPSHOT_RETENTION_DAYS = int(
+    os.environ.get("PAPER_EQUITY_SNAPSHOT_RETENTION_DAYS", "0")
+)
 
 # --- Brokers and live trading -------------------------------------------------
 # Live broker orders stay off unless the server explicitly allows them.
@@ -576,6 +593,10 @@ REALTIME_STREAM_DISCOVERY_SECONDS = float(
 )
 REALTIME_STREAM_RECONNECT_SECONDS = float(
     os.environ.get("REALTIME_STREAM_RECONNECT_SECONDS", "5")
+)
+# How often the stream worker records a service heartbeat (seconds).
+REALTIME_STREAM_HEARTBEAT_SECONDS = float(
+    os.environ.get("REALTIME_STREAM_HEARTBEAT_SECONDS", "30")
 )
 
 # --- Logging ------------------------------------------------------------------

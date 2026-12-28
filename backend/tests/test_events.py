@@ -165,3 +165,22 @@ class EventTransportTests(SimpleTestCase):
                 events.notify("sessions:3")
                 factory.assert_not_called()
         self.assertEqual(events.current_version("sessions:3"), 1)
+
+    def test_transport_status_reports_local_mode(self):
+        with override_settings(EVENTS_REDIS_URL="memory://"):
+            status = events.transport_status()
+        self.assertEqual(status["mode"], "local")
+        self.assertFalse(status["configured"])
+        self.assertFalse(status["degraded"])
+
+    def test_publish_failure_marks_transport_degraded_and_logs_warning(self):
+        with override_settings(EVENTS_REDIS_URL="redis://events.test/0"):
+            with mock.patch.object(events, "_redis_from_url", return_value=BrokenRedis()):
+                with self.assertLogs("apps.events", level="WARNING") as logs:
+                    events.notify("sessions:9")
+                status = events.transport_status()
+        self.assertTrue(status["degraded"])
+        self.assertEqual(status["publish_failures"], 1)
+        self.assertFalse(status["realtime_wakes"])
+        self.assertTrue(status["last_error"])
+        self.assertIn("Event wake publish failed", "\n".join(logs.output))

@@ -69,3 +69,17 @@ def backup_restore_drill_task() -> dict:
     from .services import run_backup_restore_drill
 
     return run_backup_restore_drill()
+
+
+@shared_task(ignore_result=True)
+def run_data_retention() -> int:
+    """Delete old candles, equity snapshots and audit logs in one pass."""
+    from apps.markets.tasks import prune_old_candles
+    from apps.paper_trading.tasks import prune_old_equity_snapshots
+    from .services import cleanup_old_audit_logs
+
+    deleted = 0
+    deleted += prune_old_candles() or 0
+    deleted += prune_old_equity_snapshots() or 0
+    deleted += cleanup_old_audit_logs() or 0
+    return deleted

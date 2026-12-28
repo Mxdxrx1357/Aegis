@@ -232,12 +232,20 @@ async def run_stream_supervisor(
     reconnect_seconds: float = 5.0,
     connect: Connector | None = None,
     max_connections: int | None = None,
+    on_heartbeat: Callable[[dict], object | Awaitable[object]] | None = None,
+    heartbeat_seconds: float = 30.0,
 ) -> int:
     """Keep a websocket connection in sync with the active stream list.
 
     The connection is replaced when the stream list from ``discover_streams``
     changes, when ``refresh_seconds`` passes, or after an error. ``max_connections``
     exists only for tests; production leaves it as None.
+
+    ``on_heartbeat`` is called at most every ``heartbeat_seconds`` with a small
+    detail dict (stream count, connection attempts, last error). It lets the
+    worker record a service heartbeat even when no links are active or the
+    provider is unreachable, because it reports that this process is running.
+    A failing callback is logged and never stops the stream.
     """
     if refresh_seconds <= 0:
         raise ValueError("refresh_seconds must be greater than zero.")
@@ -245,14 +253,45 @@ async def run_stream_supervisor(
         raise ValueError("discovery_seconds must be greater than zero.")
     if reconnect_seconds < 0:
         raise ValueError("reconnect_seconds must not be negative.")
+    if heartbeat_seconds <= 0:
+        raise ValueError("heartbeat_seconds must be greater than zero.")
     connections = 0
+    stream_count = 0
+    last_error = ""
+    last_heartbeat: float | None = None
+
+    async def send_heartbeat() -> None:
+        nonlocal last_heartbeat
+        if on_heartbeat is None:
+            return
+        now = time.monotonic()
+        if last_heartbeat is not None and now - last_heartbeat < heartbeat_seconds:
+            return
+        last_heartbeat = now
+        try:
+            result = on_heartbeat(
+                {
+                    "streams": stream_count,
+                    "connection_attempts": connections,
+                    "last_error": last_error,
+                }
+            )
+            if inspect.isawaitable(result):
+                await result
+        except Exception:  # noqa: BLE001 - a failed heartbeat must not stop the stream.
+            logger.exception("Could not record the real-time stream heartbeat.")
+
     while max_connections is None or connections < max_connections:
         try:
             streams = await _discover_streams(discover_streams)
         except Exception:  # noqa: BLE001 - retry discovery after a transient database error.
+            last_error = "stream discovery failed"
             logger.exception("Could not discover real-time streams.")
+            await send_heartbeat()
             await asyncio.sleep(reconnect_seconds or discovery_seconds)
             continue
+        stream_count = len(streams)
+        await send_heartbeat()
         if not streams:
             logger.debug("No active paper strategy links need a real-time stream.")
             await asyncio.sleep(discovery_seconds)
@@ -269,9 +308,12 @@ async def run_stream_supervisor(
                 refresh_seconds=refresh_seconds,
                 discovery_seconds=discovery_seconds,
             )
+            last_error = ""
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - reconnect on network or provider errors.
+            last_error = str(exc)[:200]
             logger.warning("Real-time stream connection failed: %s", exc)
+            await send_heartbeat()
             await asyncio.sleep(reconnect_seconds)
     return connections

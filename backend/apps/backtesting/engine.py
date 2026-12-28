@@ -422,8 +422,8 @@ def compute_metrics(
     else:
         drawdown = max_drawdown(path)
 
-    annualized = None
-    if len(returns) >= 1 and all(value > -1 for value in returns):
+        annualized = None
+    if len(returns) >= 2 and all(value > -1 for value in returns):
         try:
             annualized = _optional_metric(
                 annualized_return(returns, periods_per_year=periods_per_year)

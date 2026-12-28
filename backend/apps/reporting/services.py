@@ -137,7 +137,7 @@ def digest_csv(workspace: Workspace) -> str:
     rows: list[list[object]] = [["metric", "value"]]
     rows.append(["open_alerts", open_alerts.count()])
     rows.append(
-        ["open_drift_alerts", open_alerts.filter(kind="backtest_drift").count()]
+        ["open_drift_alerts", open_alerts.filter(kind=Alert.Kind.BACKTEST_DRIFT).count()]
     )
     rows.append(
         ["active_paper_links", PaperStrategyLink.objects.filter(

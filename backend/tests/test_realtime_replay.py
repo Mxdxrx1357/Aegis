@@ -21,9 +21,10 @@ from apps.paper_trading.tasks import run_paper_strategy_links
 from apps.strategies.runner import FakeStrategyRunner
 from apps.strategies.services import add_strategy_version, create_strategy
 from apps.workspaces.services import create_workspace
+from tests.async_db import CloseAsyncWorkerConnectionsMixin
 
 
-class RealtimeReplayTests(TransactionTestCase):
+class RealtimeReplayTests(CloseAsyncWorkerConnectionsMixin, TransactionTestCase):
     def test_replayed_closed_kline_triggers_paper_strategy_link(self):
         user = User.objects.create_user(email="replay@example.com")
         workspace = create_workspace(name="Replay Desk", owner=user)

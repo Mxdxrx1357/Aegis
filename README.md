@@ -144,6 +144,9 @@ process. Aegis separates them:
   resume, links start from the newest stored candle.
 - Per-account kill switch and automatic safety pauses for accounts on daily
   loss breaches and for links on stale data or repeated sandbox failures.
+  These safety pauses auto-resume once their cause clears (next UTC day or a
+  raised limit, healthy data, or a cooldown for repeated failures); backtest
+  drift pauses and manual kill switches stay manual.
 - Paper fills are blocked when recent candle quality is not clean.
 - Automatic strategy links: when a closed candle arrives from the real-time
   Binance stream (or catch-up finds missed candles), the linked version runs
@@ -442,12 +445,26 @@ app needs no Docker or extra Python. This gives process isolation, not the full
 kernel isolation of the Docker sandbox. To use an external sandbox runner
 instead, set `SANDBOX_RUNNER_URL` (and its token) before you start the app.
 
-The Help menu has **Check for Updates**. It reads the latest release from
-GitHub (`https://api.github.com/repos/Mxdxrx1357/Aegis/releases/latest`),
-compares the tag with the app version and opens the release page when a newer
-version exists. Publish installers as GitHub Releases so the item finds them.
-Set `AEGIS_UPDATE_URL` to use a different JSON feed with `tag_name` (or
+The Help menu has **Check for Updates**, **Roll Back Update** and **Set Update
+Feed URL...**. The default feed is
+`https://api.github.com/repos/Mxdxrx1357/Aegis/releases/latest`. That repository
+is private today, so the feed returns 404 and the app reports that no release
+is published. Set the feed in **Set Update Feed URL...** (stored in
+`update-settings.json` in the app data folder) or with `AEGIS_UPDATE_URL`; the
+environment variable wins. The app accepts https feeds only. Plain http is
+allowed only for localhost staging feeds. A feed must return `tag_name` (or
 `version`) and `html_url` (or `url`).
+
+The Help menu always shows the last update check time and result, including
+failed silent checks at startup. When a newer release has an installer asset
+with a published `digest: sha256:...` (GitHub releases do), **Update Available**
+offers **Download and verify installer**. Aegis downloads the asset, checks its
+SHA-256 checksum and opens it only when the checksum matches; a mismatch
+removes the file and shows a warning. Releases without a checksum fall back to
+opening the release page. **Roll Back Update** uses the same verified download
+for the recorded previous version and needs a feed URL with a `/latest` path or
+a `{version}` placeholder. Run the updater tests with `node --test
+updater.test.js` in `desktop/`.
 
 The desktop build uses the local Electron copy in
 `desktop/node_modules/electron/dist`. If that folder is missing, download the
@@ -469,11 +486,15 @@ development only.
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `aegis` / `aegis` | Database credentials. |
 | `POSTGRES_HOST` / `POSTGRES_PORT` | `127.0.0.1` / `5432` | Database address. |
 | `CELERY_BROKER_URL` | `redis://127.0.0.1:6379/0` | Celery broker. |
-| `EVENTS_REDIS_URL` | `CELERY_BROKER_URL` | Redis pub/sub URL for event wakes. Set empty to keep notifications in one process. |
+| `EVENTS_REDIS_URL` | `CELERY_BROKER_URL` | Redis pub/sub URL for event wakes. Set empty to keep notifications in one process. A Redis failure logs a warning and shows as degraded in the service health panel. |
+| `AEGIS_SESSION_IDLE_TIMEOUT_MINUTES` | `30` | End an idle browser session after this many minutes. Set 0 to disable. |
+| `AEGIS_SESSION_BIND_USER_AGENT` | `true` | End a session when the browser user-agent string changes. Set false to keep it. |
+| `AEGIS_SESSION_BIND_IP` | `false` | End a session when the client IP address changes. Off by default because mobile networks change IP addresses. |
 | `BINANCE_KLINE_STREAM_URL` | `wss://stream.binance.com:9443` | Binance websocket base URL. |
 | `REALTIME_STREAM_REFRESH_SECONDS` | `60` | Seconds between stream subscription refreshes. |
 | `REALTIME_STREAM_DISCOVERY_SECONDS` | `2` | Seconds between checks for active stream list changes. |
 | `REALTIME_STREAM_RECONNECT_SECONDS` | `5` | Delay before reconnecting a failed stream. |
+| `REALTIME_STREAM_HEARTBEAT_SECONDS` | `30` | How often the stream worker records its `realtime_stream` service heartbeat. |
 | `FRONTEND_URL` | `http://127.0.0.1:3000` | Base URL used in password reset links. |
 | `EMAIL_BACKEND` | console in debug, SMTP in production | Django email backend. |
 | `EMAIL_HOST` / `EMAIL_PORT` | `localhost` / `587` | SMTP server. |
@@ -499,6 +520,7 @@ development only.
 | `PAPER_DATA_QUALITY_BLOCK_ENABLED` | `true` | Block paper fills when recent candle quality is bad. |
 | `PAPER_QUALITY_RECENT_BARS` | `48` | Newest bars checked before a paper fill. |
 | `PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD` | `3` | Runner failures before a link auto-pauses. |
+| `PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES` | `60` | Minutes before a link paused for repeated runner failures retries on its own. `0` keeps it paused until manual resume. |
 | `MARKET_DATA_FALLBACK_ENABLED` | `true` | Use Kraken when the Binance adapter fails. |
 | `MARKET_DATA_REPAIR_ENABLED` | `true` | Repair gaps and bad candles on schedule. |
 | `MARKET_DATA_CROSS_CHECK_ENABLED` | `true` | Compare Binance and Kraken closes on schedule. |

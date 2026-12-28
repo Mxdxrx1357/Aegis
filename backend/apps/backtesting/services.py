@@ -545,6 +545,22 @@ def _execute_run(run: BacktestRun, *, runner: StrategyRunner) -> BacktestRun:
     return run
 
 
+def _normalize_metrics(value):
+    """Normalize metrics so JSON round-trips (e.g. Postgres JSONB) compare equal."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        result = float(value)
+        if result == 0.0:
+            result = 0.0
+        return result
+    if isinstance(value, dict):
+        return {key: _normalize_metrics(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_normalize_metrics(item) for item in value]
+    return value
+
+
 def verify_backtest_run(run: BacktestRun, *, runner: StrategyRunner) -> dict:
     """Rerun a completed backtest from its stored inputs and compare results."""
     if run.status != BacktestRun.Status.COMPLETED:
@@ -553,7 +569,7 @@ def verify_backtest_run(run: BacktestRun, *, runner: StrategyRunner) -> dict:
     rerun.candle_snapshot = list(run.candle_snapshot or [])
     metrics, equity_curve, trades = _compute_run(rerun, runner=runner)
     changed_fields = []
-    if metrics != run.metrics:
+    if _normalize_metrics(metrics) != _normalize_metrics(run.metrics):
         changed_fields.append("metrics")
     if equity_curve != run.equity_curve:
         changed_fields.append("equity_curve")

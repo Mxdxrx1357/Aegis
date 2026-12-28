@@ -735,6 +735,41 @@ class BrokerOperationsTests(BrokerBase):
         self.assertEqual(report.summary["auto_fixed"], 2)
         self.assertEqual(adapter.canceled, ["broker-open-1"])
 
+    def test_reconciliation_dry_run_does_not_cancel(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        connection = self.sim()
+        stale = self.open_order(connection)
+        stale.submitted_at = timezone.now() - timedelta(minutes=10)
+        stale.save(update_fields=["submitted_at"])
+
+        class DryRunAdapter(self.SyncAdapter):
+            def __init__(self):
+                super().__init__({"status": "submitted"})
+                self.canceled = []
+
+            def cancel_order(self, broker_order_id, symbol=None):
+                self.canceled.append(broker_order_id)
+                return {"status": "canceled"}
+
+            def get_account(self):
+                return {"cash": "0", "equity": "0", "buying_power": "0"}
+
+            def list_positions(self):
+                return []
+
+        adapter = DryRunAdapter()
+        with patch("apps.brokers.broker_ops.get_adapter", return_value=adapter):
+            report = reconcile_broker_connection(
+                connection, actor=self.user, auto_fix=True, dry_run=True
+            )
+        stale.refresh_from_db()
+        self.assertEqual(stale.status, BrokerOrder.STATUS_SUBMITTED)
+        self.assertEqual(adapter.canceled, [])
+        self.assertEqual(report.summary.get("auto_fixed"), 0)
+
     def test_monitor_opens_incident_and_alert_on_failure(self):
         connection = self.sim()
         with patch("apps.brokers.services.get_adapter") as mocked:

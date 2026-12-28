@@ -1,6 +1,6 @@
 """Celery tasks for paper trading."""
 
-from datetime import timezone as dt_timezone
+from datetime import timedelta, timezone as dt_timezone
 
 from celery import shared_task
 from django.utils.dateparse import parse_datetime
@@ -11,6 +11,7 @@ from .models import PaperAccount
 from .services import (
     catch_up_strategy_links,
     evaluate_paper_drift as evaluate_paper_drift_service,
+    evaluate_paper_link_lag as evaluate_paper_link_lag_service,
     evaluate_paper_risk_alerts as evaluate_paper_risk_alerts_service,
     evaluate_paper_safety_pauses as evaluate_paper_safety_pauses_service,
     process_new_candles,
@@ -47,6 +48,12 @@ def evaluate_paper_drift() -> int:
 
 
 @shared_task
+def evaluate_paper_link_lag() -> int:
+    """Scheduled task: alert when a strategy link falls behind real time."""
+    return evaluate_paper_link_lag_service()
+
+
+@shared_task
 def evaluate_paper_risk_alerts() -> int:
     """Scheduled task: raise alerts for material paper risk."""
     return evaluate_paper_risk_alerts_service()
@@ -77,3 +84,24 @@ def run_paper_strategy_links(instrument_id, timeframe: str, timestamps) -> int:
         timeframe=timeframe,
         timestamps=parsed,
     )
+
+
+def prune_old_equity_snapshots() -> int:
+    """Delete paper equity snapshots older than the retention window."""
+    from django.conf import settings
+    from django.utils import timezone
+
+    from .models import PaperEquitySnapshot
+
+    raw = getattr(settings, "PAPER_EQUITY_SNAPSHOT_RETENTION_DAYS", 0)
+    try:
+        days = int(raw)
+    except (TypeError, ValueError):
+        days = 0
+    if days <= 0:
+        return 0
+    cutoff_date = (timezone.now() - timedelta(days=days)).date()
+    deleted, _ = PaperEquitySnapshot.objects.filter(
+        recorded_for__lt=cutoff_date
+    ).delete()
+    return deleted

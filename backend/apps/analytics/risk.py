@@ -26,7 +26,10 @@ def max_drawdown(equity) -> float:
 
     Returns 0.0 when equity never falls below its running peak.
     """
-    return float(-drawdown_series(equity).min())
+    result = float(-drawdown_series(equity).min())
+    if result == 0.0:
+        result = 0.0
+    return result
 
 
 def annualized_return(returns, *, periods_per_year: int) -> float:

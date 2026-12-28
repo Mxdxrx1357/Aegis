@@ -60,20 +60,24 @@ Next.js SPA  ──HTTP/WebSocket──►  Django + DRF  ──►  PostgreSQL
 
 | App | Responsibility | Depends on |
 | --- | --- | --- |
-| `accounts` | Custom user, authentication, sessions | — |
-| `workspaces` | Tenant, membership, role-based access, audit log | accounts |
-| `markets` | Instruments, candles, data adapters | — (shared data) |
+| `accounts` | Custom user, authentication, sessions and API tokens | — |
+| `workspaces` | Tenant, membership, roles, invitations, audit log, alerts, quotas, billing and SSO settings | accounts |
+| `markets` | Instruments, candles, exchange adapters, data quality repair and real-time ingestion | — (shared data) |
 | `analytics` | Quantitative research engine. No trading logic. | numpy/pandas/scipy only |
-| `strategies` | Strategy metadata and immutable versions | workspaces |
-| `backtesting` | Backtest runs, fills, metrics, reports | markets, strategies |
-| `paper_trading` | Virtual accounts, orders, fills | markets, workspaces |
-| `portfolios` | Positions, valuation, allocation | markets, workspaces |
+| `strategies` | Strategy metadata, immutable versions and sandboxed runner execution | workspaces |
+| `backtesting` | Backtest runs, fills, metrics and reports | markets, strategies |
+| `paper_trading` | Virtual accounts, orders, fills, positions and valuation, risk limits, safety pauses, automatic links and the real-time stream | markets, strategies, workspaces |
+| `brokers` | Encrypted broker connections, broker strategy links, order checks, reconciliation and live-trading gates | markets, strategies, workspaces |
+| `reporting` | Scheduled reports and exports | paper_trading, workspaces |
+| `mailer` | Transactional email outbox with retries | — |
+| `observability` | Request IDs, metrics, tracing and error reporting | — |
 
 Rules for dependencies:
 
 - Lower-level apps never import higher-level apps.
-- `analytics` must not import `strategies`, `backtesting`, `paper_trading` or
-  `portfolios`. Research must work without generating or executing orders.
+- `analytics` must not import `strategies`, `backtesting`, `paper_trading`,
+  `brokers` or `reporting`. Research must work without generating or executing
+  orders.
 - Apps talk through service functions, not by reaching into each other's
   models for writes.
 

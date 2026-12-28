@@ -7,6 +7,28 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Catch-up recovery regression tests in `backend/tests/test_catch_up_recovery.py`.
+  They cover the `MAX_CATCH_UP_CANDLES` limit resuming on the next run, a
+  failing link not blocking other links (and auto-pausing only itself), earlier
+  missed bars being caught up up to the newest passed timestamp, stopping at
+  the first pending bar, and the broker strategy link catch-up path with its
+  processing claim, stale-claim recovery and order idempotency on rerun.
+- Environment template test in `backend/tests/test_env_templates.py` and
+  refreshed `.env.example` / `.env.production.example` templates. Both list
+  every variable `backend/config/settings.py` reads; the production template
+  ships `change-me` placeholders for secrets and keeps every non-optional
+  setting non-empty. The test also checks that the production verification
+  workflow's `sed` anchors exist in the template.
+- Real-time stream service heartbeat. `run_realtime_paper_stream` now records
+  a `realtime_stream` `ServiceHeartbeat` at most every
+  `REALTIME_STREAM_HEARTBEAT_SECONDS` (default 30). The heartbeat is sent even
+  when no links are active or the provider is unreachable; it carries the
+  stream count, connection attempts and last error. Service health reports
+  `realtime_stream` as ok while it is fresh and clears the previously
+  permanent `service_health` alert. `run_stream_supervisor` accepts
+  `on_heartbeat` and `heartbeat_seconds`; a failing heartbeat callback is
+  logged and does not stop the stream.
+
 - Shared event wakes for server-sent event streams. `apps.events.notify` now
   publishes the topic to Redis pub/sub, and each streaming process listens on
   the wildcard channel. A change made by a Celery worker or another web
@@ -220,6 +242,19 @@ All notable changes to Project Aegis are listed here. The format follows
 - Backend and frontend Dockerfiles, `.env.example` and deployment guide.
 - Negative workspace security tests.
 - `LICENSE`, `CONTRIBUTING.md`, issue templates and pull request template.
+
+### Changed
+
+- Paper safety pauses now auto-resume once their cause clears. Accounts
+  auto-paused by the daily loss limit resume on the next UTC day or when the
+  limit is raised or removed; links auto-paused by bad market data resume when
+  candle quality is healthy again; links auto-paused after repeated sandbox
+  failures retry after `PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES` (default `60`,
+  `0` keeps them manual). Auto-resume mirrors manual resume: it clears the
+  pause fields, moves active links to the newest stored candle, resolves the
+  alert and audits `paper_account.auto_resumed` or
+  `paper_strategy_link.auto_resumed`. Backtest drift pauses and manual kill
+  switches are never auto-resumed.
 
 ## Earlier milestones
 

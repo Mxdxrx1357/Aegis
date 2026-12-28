@@ -51,10 +51,12 @@ Edit `.env` and set at least:
 - `SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE`,
   `SANDBOX_RUNNER_MAX_RUNS_PER_MINUTE` and
   `SANDBOX_RUNNER_MAX_CONCURRENT_RUNS` if you want different sandbox quotas.
-- `REALTIME_STREAM_DISCOVERY_SECONDS`, `REALTIME_STREAM_REFRESH_SECONDS` and
-  `REALTIME_STREAM_RECONNECT_SECONDS` if you want different stream timings.
-  Defaults are 2, 60 and 5 seconds. The worker reconnects as soon as the
-  active stream list changes.
+- `REALTIME_STREAM_DISCOVERY_SECONDS`, `REALTIME_STREAM_REFRESH_SECONDS`,
+  `REALTIME_STREAM_RECONNECT_SECONDS` and `REALTIME_STREAM_HEARTBEAT_SECONDS`
+  if you want different stream timings. Defaults are 2, 60, 5 and 30 seconds.
+  The worker reconnects as soon as the active stream list changes and records
+  its `realtime_stream` service heartbeat every 30 seconds, even when no
+  links are active or the provider is unreachable.
 - `AEGIS_FRONTEND_PORT` if the dashboard must listen on a different host port.
   The default is 3000.
 - Account security: `REQUIRE_EMAIL_VERIFICATION` (default `false`),
@@ -354,6 +356,13 @@ shows the last drift check per strategy link. Drift alerts use kind
 `backtest_drift`; set `PAPER_DRIFT_AUTO_PAUSE_ENABLED=true` to auto-pause on
 drift. Set `PAPER_DRIFT_MAX_RETURN_GAP`, `PAPER_DRIFT_MAX_DRAWDOWN_GAP` and
 `PAPER_DRIFT_MIN_TRADES` to tune the checks.
+
+Safety pauses auto-resume when their cause clears: daily-loss pauses on
+accounts after the next UTC day or when the limit is raised or removed,
+data-quality pauses on links when recent candles are healthy again, and
+repeated-failure pauses on links after
+`PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES` (default `60`; `0` disables automatic
+resume). Backtest drift pauses and manual kill switches stay manual.
 
 ### Portfolio rebalance simulation
 

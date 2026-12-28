@@ -62,6 +62,14 @@ MAX_CANDLE_ATTEMPTS = 3
 PROCESSING_STALE_AFTER = timedelta(minutes=5)
 MAX_CATCH_UP_CANDLES = 100
 RISK_LIMIT_FIELDS = ("max_order_value", "max_position_value", "daily_loss_limit")
+# Auto-pause reasons. Only daily-loss pauses (accounts) and data-quality or
+# repeated-failure pauses (links) can auto-resume; backtest drift stays manual.
+ACCOUNT_DAILY_LOSS_REASON = "Account daily loss limit reached."
+WORKSPACE_DAILY_LOSS_REASON = "Workspace daily loss limit reached."
+DAILY_LOSS_PAUSE_REASONS = (ACCOUNT_DAILY_LOSS_REASON, WORKSPACE_DAILY_LOSS_REASON)
+DATA_QUALITY_PAUSE_PREFIX = "Paused by data quality: "
+SANDBOX_FAILURE_PAUSE_REASON = "Paused after repeated sandbox failures."
+DRIFT_PAUSE_PREFIX = "Paused by backtest-to-paper drift: "
 
 
 def get_runner() -> StrategyRunner:
@@ -473,7 +481,7 @@ def account_intraday_pnl(account: PaperAccount, now=None) -> dict:
 
 def _mark_account_auto_paused(account: PaperAccount, reason: str, now) -> PaperAccount:
     with transaction.atomic():
-        locked = PaperAccount.objects.select_for_update(of=("self",)).select_related("workspace").get(
+        locked = PaperAccount.objects.select_for_update().select_related("workspace").get(
             pk=account.pk
         )
         if locked.auto_paused or locked.trading_paused:
@@ -503,7 +511,7 @@ def _mark_account_auto_paused(account: PaperAccount, reason: str, now) -> PaperA
 
 def _mark_link_auto_paused(link: PaperStrategyLink, reason: str, now) -> PaperStrategyLink:
     with transaction.atomic():
-        locked = PaperStrategyLink.objects.select_for_update(of=("self",)).select_related(
+        locked = PaperStrategyLink.objects.select_for_update().select_related(
             "account", "account__workspace"
         ).get(pk=link.pk)
         if locked.auto_paused:
@@ -546,8 +554,161 @@ def _mark_link_auto_paused(link: PaperStrategyLink, reason: str, now) -> PaperSt
     return locked
 
 
+def _daily_loss_pause_reason(account, now, workspace_accounts, workspace_losses) -> str:
+    """Return why ``account`` breaches a daily loss limit right now, or ``""``."""
+    limits = WorkspacePortfolioLimits.objects.filter(
+        workspace_id=account.workspace_id
+    ).first()
+    if limits is not None and limits.max_daily_loss is not None:
+        loss = workspace_losses.get(account.workspace_id)
+        if loss is None:
+            loss = sum(
+                (
+                    _daily_loss(item, now)
+                    for item in workspace_accounts
+                    if item.workspace_id == account.workspace_id
+                ),
+                Decimal("0"),
+            )
+            workspace_losses[account.workspace_id] = loss
+        if loss >= limits.max_daily_loss:
+            return WORKSPACE_DAILY_LOSS_REASON
+    elif account.daily_loss_limit is not None:
+        if _daily_loss(account, now) >= account.daily_loss_limit:
+            return ACCOUNT_DAILY_LOSS_REASON
+    return ""
+
+
+def _resume_account_auto_pause(account: PaperAccount, reason: str) -> bool:
+    """Clear a daily-loss safety pause once the loss no longer breaches.
+
+    Mirrors manual resume: active links move to the newest stored candle so
+    the pause window is not traded, the alert resolves and an audit event is
+    written.
+    """
+    with transaction.atomic():
+        locked = (
+            PaperAccount.objects.select_for_update()
+            .select_related("workspace")
+            .get(pk=account.pk)
+        )
+        if (
+            not locked.auto_paused
+            or locked.trading_paused
+            or locked.auto_pause_reason != reason
+        ):
+            return False
+        locked.auto_paused = False
+        locked.auto_pause_reason = ""
+        locked.auto_paused_at = None
+        locked.save(
+            update_fields=[
+                "auto_paused",
+                "auto_pause_reason",
+                "auto_paused_at",
+                "updated_at",
+            ]
+        )
+        links = PaperStrategyLink.objects.select_for_update().filter(
+            account=locked, is_active=True
+        )
+        for link in links:
+            link.last_candle_at = _latest_candle_time(link.instrument, link.timeframe)
+            link.processing_candle_at = None
+            link.processing_started_at = None
+            link.retry_count = 0
+            link.last_error = ""
+            link.save(
+                update_fields=[
+                    "last_candle_at",
+                    "processing_candle_at",
+                    "processing_started_at",
+                    "retry_count",
+                    "last_error",
+                    "updated_at",
+                ]
+            )
+        record_audit_event(
+            workspace=locked.workspace,
+            action="paper_account.auto_resumed",
+            actor=None,
+            target_type="paper_account",
+            target_id=str(locked.id),
+            metadata={"reason": reason[:200]},
+        )
+        resolve_alerts(
+            workspace=locked.workspace,
+            source_type="paper_account",
+            source_id=str(locked.pk),
+        )
+    return True
+
+
+def _resume_link_auto_pause(link: PaperStrategyLink, reason: str) -> bool:
+    """Clear a data-quality or failure safety pause on one link.
+
+    Mirrors manual link resume: the link restarts from the newest stored
+    candle, its alert resolves and an audit event is written.
+    """
+    with transaction.atomic():
+        locked = (
+            PaperStrategyLink.objects.select_for_update()
+            .select_related("account", "account__workspace", "instrument")
+            .get(pk=link.pk)
+        )
+        if (
+            not locked.auto_paused
+            or not locked.is_active
+            or locked.auto_pause_reason != reason
+        ):
+            return False
+        locked.last_candle_at = _latest_candle_time(locked.instrument, locked.timeframe)
+        locked.processing_candle_at = None
+        locked.processing_started_at = None
+        locked.retry_count = 0
+        locked.last_error = ""
+        locked.auto_paused = False
+        locked.auto_pause_reason = ""
+        locked.auto_paused_at = None
+        locked.save(
+            update_fields=[
+                "last_candle_at",
+                "processing_candle_at",
+                "processing_started_at",
+                "retry_count",
+                "last_error",
+                "auto_paused",
+                "auto_pause_reason",
+                "auto_paused_at",
+                "updated_at",
+            ]
+        )
+        record_audit_event(
+            workspace=locked.account.workspace,
+            action="paper_strategy_link.auto_resumed",
+            actor=None,
+            target_type="paper_strategy_link",
+            target_id=str(locked.id),
+            metadata={"reason": reason[:200]},
+        )
+        resolve_alerts(
+            workspace=locked.account.workspace,
+            source_type="paper_strategy_link",
+            source_id=str(locked.pk),
+        )
+    return True
+
+
 def evaluate_paper_safety_pauses(*, workspace=None, now=None) -> int:
-    """Auto-pause accounts on daily loss and links on stale market data."""
+    """Auto-pause and auto-resume paper safety pauses.
+
+    Daily-loss pauses on accounts clear once the loss no longer breaches (a
+    new UTC day or a raised/removed limit). Data-quality pauses on links clear
+    when recent candles are healthy again. Links paused after repeated sandbox
+    failures retry after ``PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES`` (0 keeps
+    them paused for manual resume). Backtest-drift pauses and manual kill
+    switches never auto-resume. Returns the number of new pauses.
+    """
     now = now or timezone.now()
     accounts = PaperAccount.objects.filter(is_active=True).select_related("workspace")
     if workspace is not None:
@@ -556,58 +717,69 @@ def evaluate_paper_safety_pauses(*, workspace=None, now=None) -> int:
     checked_accounts = list(accounts)
     workspace_losses: dict = {}
     for account in checked_accounts:
-        if account.auto_paused or account.trading_paused:
+        reason = _daily_loss_pause_reason(
+            account, now, checked_accounts, workspace_losses
+        )
+        if account.trading_paused:
             continue
-        reason = ""
-        limits = WorkspacePortfolioLimits.objects.filter(
-            workspace_id=account.workspace_id
-        ).first()
-        if limits is not None and limits.max_daily_loss is not None:
-            loss = workspace_losses.get(account.workspace_id)
-            if loss is None:
-                loss = sum(
-                    (
-                        _daily_loss(item, now)
-                        for item in checked_accounts
-                        if item.workspace_id == account.workspace_id
-                    ),
-                    Decimal("0"),
-                )
-                workspace_losses[account.workspace_id] = loss
-            if loss >= limits.max_daily_loss:
-                reason = "Workspace daily loss limit reached."
-        elif account.daily_loss_limit is not None:
-            if _daily_loss(account, now) >= account.daily_loss_limit:
-                reason = "Account daily loss limit reached."
+        if account.auto_paused:
+            if (
+                account.auto_pause_reason in DAILY_LOSS_PAUSE_REASONS
+                and not reason
+            ):
+                _resume_account_auto_pause(account, account.auto_pause_reason)
+            continue
         if reason:
             _mark_account_auto_paused(account, reason, now)
             paused_count += 1
 
-    links = (
-        PaperStrategyLink.objects.filter(
-            is_active=True,
-            auto_paused=False,
-            account__is_active=True,
-        )
-        .select_related("account", "instrument")
+    cooldown_minutes = int(
+        getattr(settings, "PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES", 60)
     )
+    cooldown = timedelta(minutes=cooldown_minutes) if cooldown_minutes > 0 else None
+    links = PaperStrategyLink.objects.filter(
+        is_active=True,
+        account__is_active=True,
+    ).select_related("account", "instrument")
     if workspace is not None:
         links = links.filter(account__workspace=workspace)
     paused_workspaces = _paused_workspace_ids()
     for link in links:
         account = link.account
-        if (
-            account.auto_paused
-            or account.trading_paused
-            or account.workspace_id in paused_workspaces
-        ):
+        if account.trading_paused or account.workspace_id in paused_workspaces:
+            continue
+        if link.auto_paused:
+            if account.auto_paused:
+                continue
+            reason = link.auto_pause_reason
+            if not (
+                reason.startswith(DATA_QUALITY_PAUSE_PREFIX)
+                or reason == SANDBOX_FAILURE_PAUSE_REASON
+            ):
+                # Backtest-drift and other pauses stay manual.
+                continue
+            if reason == SANDBOX_FAILURE_PAUSE_REASON:
+                if (
+                    cooldown is None
+                    or link.auto_paused_at is None
+                    or now - link.auto_paused_at < cooldown
+                ):
+                    continue
+            quality_error = paper_data_quality_error(
+                link.instrument, link.timeframe, now=now
+            )
+            if quality_error:
+                continue
+            _resume_link_auto_pause(link, reason)
+            continue
+        if account.auto_paused:
             continue
         quality_error = paper_data_quality_error(
             link.instrument, link.timeframe, now=now
         )
         if quality_error:
             _mark_link_auto_paused(
-                link, f"Paused by data quality: {quality_error}"[:200], now
+                link, f"{DATA_QUALITY_PAUSE_PREFIX}{quality_error}"[:200], now
             )
             paused_count += 1
     return paused_count
@@ -672,10 +844,18 @@ def _workspace_exposure_inputs(workspace_id):
             link_key = (order.source_link_id, order.instrument_id)
             quantities_li[link_key] = quantities_li.get(link_key, Decimal("0")) + signed
     prices = {}
-    for instrument in Instrument.objects.filter(pk__in=instrument_ids):
-        price = latest_price(instrument)
-        if price is not None:
-            prices[instrument.id] = price
+    if instrument_ids:
+        candles = (
+            Candle.objects.filter(instrument_id__in=instrument_ids)
+            .order_by("instrument_id", "-timestamp", "-id")
+            .only("instrument_id", "close")
+        )
+        seen: set = set()
+        for candle in candles:
+            if candle.instrument_id in seen:
+                continue
+            seen.add(candle.instrument_id)
+            prices[candle.instrument_id] = candle.close
     return quantities_ai, quantities_li, prices
 
 
@@ -2055,7 +2235,7 @@ def _release_link_error(link_id, candle_timestamp, message: str, mode: str) -> N
         if paused:
             _mark_link_auto_paused(
                 locked,
-                "Paused after repeated sandbox failures.",
+                SANDBOX_FAILURE_PAUSE_REASON,
                 timezone.now(),
             )
         else:
@@ -2067,8 +2247,8 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
     now = timezone.now()
     with transaction.atomic():
         locked = (
-            PaperStrategyLink.objects.select_for_update(of=("self",))
-            .select_related("account", "instrument", "strategy_version", "broker_connection")
+            PaperStrategyLink.objects.select_for_update()
+            .select_related("account", "instrument", "strategy_version")
             .filter(pk=link.pk)
             .first()
         )
@@ -2789,7 +2969,7 @@ def evaluate_paper_drift(*, workspace=None, now=None) -> int:
             if auto_pause and not link.auto_paused:
                 _mark_link_auto_paused(
                     link,
-                    "Paused by backtest-to-paper drift: " + detail[:150],
+                    DRIFT_PAUSE_PREFIX + detail[:150],
                     now,
                 )
         else:
@@ -2801,7 +2981,7 @@ def evaluate_paper_drift(*, workspace=None, now=None) -> int:
             )
             if auto_pause and link.auto_paused and (
                 link.auto_pause_reason or ""
-            ).startswith("Paused by backtest-to-paper drift"):
+            ).startswith(DRIFT_PAUSE_PREFIX):
                 link.auto_paused = False
                 link.auto_pause_reason = ""
                 link.auto_paused_at = None
@@ -2911,6 +3091,100 @@ def workspace_portfolio_risk(
         "total_stress_loss": _money(total_stress_loss),
         "accounts": per_account,
     }
+
+
+def evaluate_paper_link_lag(
+    *, workspace=None, now=None, max_bars: int = 3, max_consecutive_lags: int = 3
+) -> int:
+    """Raise alerts when an active strategy link falls behind real time.
+
+    Auto-pause a link after ``max_consecutive_lags`` consecutive lag
+    evaluations. The counter resets when the link catches up.
+    """
+    from apps.workspaces.services import raise_alert, resolve_alerts
+
+    now = now or timezone.now()
+    links = PaperStrategyLink.objects.filter(
+        is_active=True,
+        auto_paused=False,
+        account__is_active=True,
+        account__archived_at__isnull=True,
+    ).select_related("account", "account__workspace", "instrument")
+    if workspace is not None:
+        links = links.filter(account__workspace=workspace)
+    triggered = 0
+    for link in links:
+        latest = (
+            Candle.objects.filter(
+                instrument=link.instrument, timeframe=link.timeframe
+            )
+            .order_by("-timestamp", "-id")
+            .values_list("timestamp", flat=True)
+            .first()
+        )
+        if latest is None:
+            continue
+        last = link.last_candle_at
+        caught_up = last is not None and last >= latest
+        if not caught_up:
+            # Count missed bars between last processed candle and the head.
+            if last is None:
+                missed = 1
+            else:
+                missed = Candle.objects.filter(
+                    instrument=link.instrument,
+                    timeframe=link.timeframe,
+                    timestamp__gt=last,
+                    timestamp__lte=latest,
+                ).count()
+            caught_up = missed <= max_bars
+        if caught_up:
+            resolve_alerts(
+                workspace=link.account.workspace,
+                source_type="paper_strategy_link",
+                source_id=str(link.id),
+                kind=Alert.Kind.WORKER_LAG,
+            )
+            if link.lag_count:
+                PaperStrategyLink.objects.filter(pk=link.pk).update(
+                    lag_count=0, updated_at=timezone.now()
+                )
+            continue
+        lag_count = link.lag_count + 1
+        if lag_count >= max_consecutive_lags:
+            PaperStrategyLink.objects.filter(pk=link.pk).update(
+                auto_paused=True,
+                auto_paused_at=timezone.now(),
+                last_error="Auto-paused: worker lag.",
+                lag_count=lag_count,
+                updated_at=timezone.now(),
+            )
+            resolve_alerts(
+                workspace=link.account.workspace,
+                source_type="paper_strategy_link",
+                source_id=str(link.id),
+                kind=Alert.Kind.WORKER_LAG,
+            )
+            continue
+        PaperStrategyLink.objects.filter(pk=link.pk).update(
+            lag_count=lag_count, updated_at=timezone.now()
+        )
+        triggered += 1
+        raise_alert(
+            workspace=link.account.workspace,
+            kind=Alert.Kind.WORKER_LAG,
+            summary=(
+                f"Strategy link lagging on {link.instrument.symbol} "
+                f"{link.timeframe}"
+            )[:200],
+            detail=(
+                f"Link is {missed} bars behind real time "
+                f"(last {last}, latest {latest})."
+            ),
+            source_type="paper_strategy_link",
+            source_id=str(link.id),
+        )
+    return triggered
 
 
 def evaluate_paper_risk_alerts() -> int:

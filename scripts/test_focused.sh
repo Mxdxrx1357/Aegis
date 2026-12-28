@@ -4,6 +4,10 @@
 # With no labels, uses changed test files from git.
 set -euo pipefail
 
+# Keep test requests from being redirected to HTTPS.
+export DJANGO_DEBUG="${DJANGO_DEBUG:-true}"
+export DJANGO_SECURE_SSL="${DJANGO_SECURE_SSL:-false}"
+
 cd "$(dirname "$0")/../backend"
 PYTHON="${AEGIS_PYTHON:-../../.venv/Scripts/python.exe}"
 

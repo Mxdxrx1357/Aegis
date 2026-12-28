@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from apps.workspaces.models import Alert
 from apps.workspaces.services import raise_alert, resolve_alerts
 
 from .adapters import BrokerError, get_adapter
@@ -109,7 +110,7 @@ def open_connection_incident(connection, summary, detail):
     try:
         raise_alert(
             workspace=connection.workspace,
-            kind="broker_health",
+            kind=Alert.Kind.BROKER_HEALTH,
             summary=summary[:200],
             detail=detail or "",
             source_type="broker_connection",
@@ -166,7 +167,7 @@ def monitor_broker_connections() -> dict:
             results["failed"] += 1
             raise_alert(
                 workspace=connection.workspace,
-                kind="broker_health",
+                kind=Alert.Kind.BROKER_HEALTH,
                 summary=f"Broker connection failed: {connection.name}",
                 detail=connection.last_error or "Connection check failed.",
                 source_type="broker_connection",
@@ -289,7 +290,7 @@ def sync_broker_connections() -> dict:
 
 
 def reconcile_broker_connection(
-    connection: BrokerConnection, actor=None, *, auto_fix: bool = False
+    connection: BrokerConnection, actor=None, *, auto_fix: bool = False, dry_run: bool = False
 ) -> BrokerReconciliationReport:
     """Sync open orders, compare broker positions and store a report.
 
@@ -308,21 +309,22 @@ def reconcile_broker_connection(
             error=str(exc),
             created_by=actor,
         )
-        _open_incident(
-            connection,
-            BrokerIncident.KIND_RECONCILIATION_MISMATCH,
-            f"Reconciliation failed for {connection.name}",
-            str(exc),
-            {"report_id": str(report.id)},
-        )
-        raise_alert(
-            workspace=connection.workspace,
-            kind="broker_reconciliation",
-            summary=f"Reconciliation failed: {connection.name}",
-            detail=str(exc),
-            source_type="broker_connection",
-            source_id=str(connection.pk),
-        )
+        if not dry_run:
+            _open_incident(
+                connection,
+                BrokerIncident.KIND_RECONCILIATION_MISMATCH,
+                f"Reconciliation failed for {connection.name}",
+                str(exc),
+                {"report_id": str(report.id)},
+            )
+            raise_alert(
+                workspace=connection.workspace,
+                kind=Alert.Kind.BROKER_RECONCILIATION,
+                summary=f"Reconciliation failed: {connection.name}",
+                detail=str(exc),
+                source_type="broker_connection",
+                source_id=str(connection.pk),
+            )
         _audit(connection, "broker.reconciliation_run", actor, {"status": "error"})
         return report
 
@@ -346,7 +348,7 @@ def reconcile_broker_connection(
         broker_order_id="",
     )
     auto_fixed = 0
-    if auto_fix:
+    if auto_fix and not dry_run:
         for order in stale_qs.exclude(broker_order_id=""):
             try:
                 adapter.cancel_order(
@@ -430,30 +432,31 @@ def reconcile_broker_connection(
         },
         created_by=actor,
     )
-    if mismatches:
-        _open_incident(
-            connection,
-            BrokerIncident.KIND_RECONCILIATION_MISMATCH,
-            f"Reconciliation mismatch on {connection.name}",
-            f"{len(mismatches)} symbol(s) differ between local orders and the broker.",
-            {"report_id": str(report.id), "symbols": [row["symbol"] for row in mismatches]},
-        )
-        raise_alert(
-            workspace=connection.workspace,
-            kind="broker_reconciliation",
-            summary=f"Reconciliation mismatch: {connection.name}",
-            detail=f"{len(mismatches)} symbol(s) differ between local orders and the broker.",
-            source_type="broker_connection",
-            source_id=str(connection.pk),
-        )
-    else:
-        resolve_alerts(
-            workspace=connection.workspace,
-            source_type="broker_connection",
-            source_id=str(connection.pk),
-            kind="broker_reconciliation",
-        )
-        _resolve_incidents(connection, BrokerIncident.KIND_RECONCILIATION_MISMATCH)
+    if not dry_run:
+        if mismatches:
+            _open_incident(
+                connection,
+                BrokerIncident.KIND_RECONCILIATION_MISMATCH,
+                f"Reconciliation mismatch on {connection.name}",
+                f"{len(mismatches)} symbol(s) differ between local orders and the broker.",
+                {"report_id": str(report.id), "symbols": [row["symbol"] for row in mismatches]},
+            )
+            raise_alert(
+                workspace=connection.workspace,
+                kind=Alert.Kind.BROKER_RECONCILIATION,
+                summary=f"Reconciliation mismatch: {connection.name}",
+                detail=f"{len(mismatches)} symbol(s) differ between local orders and the broker.",
+                source_type="broker_connection",
+                source_id=str(connection.pk),
+            )
+        else:
+            resolve_alerts(
+                workspace=connection.workspace,
+                source_type="broker_connection",
+                source_id=str(connection.pk),
+                kind=Alert.Kind.BROKER_RECONCILIATION,
+            )
+            _resolve_incidents(connection, BrokerIncident.KIND_RECONCILIATION_MISMATCH)
     _audit(
         connection,
         "broker.reconciliation_run",
@@ -485,6 +488,24 @@ def reconcile_broker_connections() -> dict:
         results["auto_fixed"] += (report.summary or {}).get("auto_fixed", 0)
         results["checked"] += 1
         results[report.status] = results.get(report.status, 0) + 1
+        if report.status == "mismatch":
+            raise_alert(
+                workspace=connection.workspace,
+                kind=Alert.Kind.BROKER_RECONCILIATION,
+                summary=(
+                    f"Broker reconciliation mismatch on {connection.name}"
+                )[:200],
+                detail="Broker positions or orders differ from paper records.",
+                source_type="broker_connection",
+                source_id=str(connection.id),
+            )
+        else:
+            resolve_alerts(
+                workspace=connection.workspace,
+                source_type="broker_connection",
+                source_id=str(connection.id),
+                kind=Alert.Kind.BROKER_RECONCILIATION,
+            )
     return results
 
 

@@ -1,16 +1,18 @@
 """Server-sent events for live broker positions and orders.
 
 The broker page opens one ``text/event-stream`` connection instead of polling.
-The server sends a ``snapshot`` event when the account, positions or orders
-change, plus a comment heartbeat to keep the connection alive.
+The stream waits on the shared event notifier, so order sync and worker updates
+wake it at once. The server sends a ``snapshot`` event when the account,
+positions or orders change, plus a comment heartbeat to keep the connection
+alive.
 """
 
-import json
 import time
 
-from django.core.exceptions import ValidationError
+from apps.sse import snapshot_events
 
 from .models import BrokerConnection, BrokerOrder
+from .notifications import broker_topic
 from .serializers import BrokerOrderSerializer
 from .services import broker_account_snapshot
 
@@ -38,26 +40,12 @@ def broker_stream_events(
     ``max_events`` stops after that many snapshot events. Zero means run until
     the client disconnects.
     """
-    last_payload = None
-    last_sent_at = clock()
-    sent = 0
-    while True:
-        try:
-            payload = _snapshot_payload(connection)
-            serialized = json.dumps(payload, default=str)
-            if serialized != last_payload:
-                last_payload = serialized
-                yield f"event: snapshot\ndata: {serialized}\n\n"
-                sent += 1
-                last_sent_at = clock()
-                if max_events and sent >= max_events:
-                    return
-            elif clock() - last_sent_at >= heartbeat_every:
-                yield ": ping\n\n"
-                last_sent_at = clock()
-        except ValidationError as exc:
-            detail = str(exc)
-            yield f"event: error\ndata: {json.dumps({'detail': detail})}\n\n"
-            if max_events and sent + 1 >= max_events:
-                return
-        sleep(poll_interval)
+    return snapshot_events(
+        broker_topic(connection.pk),
+        lambda: _snapshot_payload(connection),
+        max_events=max_events,
+        poll_interval=poll_interval,
+        heartbeat_every=heartbeat_every,
+        sleep=sleep,
+        clock=clock,
+    )

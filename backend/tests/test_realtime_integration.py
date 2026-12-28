@@ -30,13 +30,16 @@ from apps.paper_trading.tasks import run_paper_strategy_links
 from apps.strategies.runner import FakeStrategyRunner
 from apps.strategies.services import add_strategy_version, create_strategy
 from apps.workspaces.services import create_workspace
+from tests.async_db import CloseAsyncWorkerConnectionsMixin
 
 
 @unittest.skipUnless(
     os.environ.get("AEGIS_TEST_REALTIME") == "1",
     "Set AEGIS_TEST_REALTIME=1 to run the live Binance stream test.",
 )
-class RealtimeBinanceIntegrationTests(TransactionTestCase):
+class RealtimeBinanceIntegrationTests(
+    CloseAsyncWorkerConnectionsMixin, TransactionTestCase
+):
     def test_closed_live_candle_triggers_paper_strategy_link(self):
         user = User.objects.create_user(email="realtime@example.com")
         workspace = create_workspace(name="Realtime Desk", owner=user)

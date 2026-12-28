@@ -8,13 +8,15 @@ configured. Every process that waits on a stream subscribes to the wildcard
 channel, so a change made by a Celery worker or another web process wakes the
 stream at once. When Redis is not configured (for example ``memory://`` in
 tests) or cannot be reached, notifications stay inside the process and the
-stream fallback poll still picks up the change.
+stream fallback poll still picks up the change. A Redis failure logs a warning
+and shows as ``degraded`` in ``transport_status()``.
 """
 
 import contextlib
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,25 @@ _unavailable_until = 0.0
 _listener = None
 _listener_lock = threading.Lock()
 _stop_listener = threading.Event()
+_status_lock = threading.Lock()
+_status = {
+    "publish_degraded": False,
+    "listener_started": False,
+    "listener_connected": False,
+    "publish_failures": 0,
+    "last_error": "",
+    "last_error_at": None,
+}
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _record_error(exc) -> None:
+    with _status_lock:
+        _status["last_error"] = str(exc)
+        _status["last_error_at"] = _now_iso()
 
 
 def _redis_url() -> str:
@@ -86,7 +107,22 @@ def _publish(topic: str) -> None:
             _close(_publisher)
             _publisher = None
             _unavailable_until = time.monotonic() + PUBLISH_RETRY_SECONDS
-            logger.debug("Event publish failed for %s: %s", topic, exc)
+            with _status_lock:
+                _status["publish_degraded"] = True
+                _status["publish_failures"] += 1
+            _record_error(exc)
+            logger.warning(
+                "Event wake publish failed; cross-process wakes pause for %s seconds "
+                "and waiters rely on polling: %s",
+                PUBLISH_RETRY_SECONDS,
+                exc,
+            )
+            return
+        with _status_lock:
+            was_degraded = _status["publish_degraded"]
+            _status["publish_degraded"] = False
+        if was_degraded:
+            logger.info("Event wake publish works again.")
 
 
 def _handle_message(message) -> None:
@@ -97,6 +133,18 @@ def _handle_message(message) -> None:
         channel = channel.decode("utf-8", "replace")
     if channel.startswith(CHANNEL_PREFIX):
         _bump(channel[len(CHANNEL_PREFIX):])
+
+
+def _set_listener_connected(connected: bool) -> None:
+    with _status_lock:
+        previous = _status["listener_connected"]
+        _status["listener_connected"] = connected
+    if connected and not previous:
+        logger.info("Event wake listener connected.")
+    elif not connected and previous:
+        logger.warning(
+            "Event wake listener disconnected; cross-process wakes stop until it reconnects."
+        )
 
 
 def _listen_forever() -> None:
@@ -112,13 +160,19 @@ def _listen_forever() -> None:
             )
             pubsub = client.pubsub(ignore_subscribe_messages=True)
             pubsub.psubscribe(CHANNEL_PREFIX + "*")
+            _set_listener_connected(True)
             backoff = LISTEN_RETRY_MIN_SECONDS
             while not _stop_listener.is_set():
                 _handle_message(pubsub.get_message(timeout=0.5))
         except Exception as exc:  # noqa: BLE001 - reconnect with backoff
+            _set_listener_connected(False)
             if not _stop_listener.is_set():
-                logger.debug("Event listener disconnected: %s", exc)
+                _record_error(exc)
+                logger.warning(
+                    "Event wake listener failed and will reconnect: %s", exc
+                )
         finally:
+            _set_listener_connected(False)
             _close(client)
         if not _stop_listener.is_set():
             _stop_listener.wait(backoff)
@@ -133,6 +187,8 @@ def _ensure_listener() -> None:
         if _listener is not None and _listener.is_alive():
             return
         _stop_listener.clear()
+        with _status_lock:
+            _status["listener_started"] = True
         _listener = threading.Thread(
             target=_listen_forever, name="aegis-events", daemon=True
         )
@@ -153,6 +209,25 @@ def wait_for_change(topic: str, version: int, timeout: float) -> int:
         return _versions.get(topic, 0)
 
 
+def transport_status() -> dict:
+    """Return the event transport health for operators and health checks."""
+    configured = bool(_redis_url())
+    with _status_lock:
+        snapshot = dict(_status)
+    listener_down = snapshot["listener_started"] and not snapshot["listener_connected"]
+    degraded = configured and (snapshot["publish_degraded"] or listener_down)
+    return {
+        "configured": configured,
+        "mode": "redis" if configured else "local",
+        "degraded": degraded,
+        "publish_failures": snapshot["publish_failures"],
+        "listener_connected": bool(configured and snapshot["listener_connected"]),
+        "last_error": snapshot["last_error"],
+        "last_error_at": snapshot["last_error_at"],
+        "realtime_wakes": configured and not degraded,
+    }
+
+
 def _reset_for_tests() -> None:
     """Clear module state between tests."""
     global _publisher, _listener, _unavailable_until
@@ -165,5 +240,16 @@ def _reset_for_tests() -> None:
         client, _publisher = _publisher, None
     _close(client)
     _unavailable_until = 0.0
+    with _status_lock:
+        _status.update(
+            {
+                "publish_degraded": False,
+                "listener_started": False,
+                "listener_connected": False,
+                "publish_failures": 0,
+                "last_error": "",
+                "last_error_at": None,
+            }
+        )
     with _condition:
         _versions.clear()

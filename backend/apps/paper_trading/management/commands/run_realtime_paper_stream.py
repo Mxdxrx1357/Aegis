@@ -18,6 +18,7 @@ from apps.markets.realtime import run_stream_supervisor
 from apps.paper_trading.realtime import (
     discover_paper_kline_streams_async,
     handle_paper_kline_message,
+    record_paper_stream_heartbeat_async,
 )
 
 
@@ -35,6 +36,8 @@ class Command(BaseCommand):
                     refresh_seconds=settings.REALTIME_STREAM_REFRESH_SECONDS,
                     discovery_seconds=settings.REALTIME_STREAM_DISCOVERY_SECONDS,
                     reconnect_seconds=settings.REALTIME_STREAM_RECONNECT_SECONDS,
+                    on_heartbeat=record_paper_stream_heartbeat_async,
+                    heartbeat_seconds=settings.REALTIME_STREAM_HEARTBEAT_SECONDS,
                 )
             )
         except KeyboardInterrupt:

@@ -18,7 +18,7 @@ from apps.strategies.runner import (
     StrategySandboxError,
     run_strategy_version,
 )
-from apps.workspaces.models import Membership
+from apps.workspaces.models import Alert, Membership
 from apps.workspaces.services import (
     raise_alert,
     record_audit_event,
@@ -173,7 +173,7 @@ def verify_broker_connection(connection: BrokerConnection, actor=None) -> Broker
         workspace=connection.workspace,
         source_type="broker_connection",
         source_id=str(connection.pk),
-        kind="broker_health",
+        kind=Alert.Kind.BROKER_HEALTH,
     )
     from .broker_ops import _resolve_incidents
 

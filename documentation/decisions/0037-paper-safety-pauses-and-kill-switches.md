@@ -1,5 +1,9 @@
 # 0037 — Paper safety pauses and kill switches
 
+> Amended by ADR 0047: daily-loss, data-quality and repeated-failure pauses
+> now auto-resume once their cause clears. The "does not auto-resume at
+> midnight" consequence below is superseded.
+
 ## Context
 
 The workspace kill switch paused all automatic links, and daily loss limits

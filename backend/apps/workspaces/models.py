@@ -229,6 +229,7 @@ class Alert(models.Model):
     class Kind(models.TextChoices):
         RISK_LIMIT = "risk_limit", "Risk limit"
         LINK_FAILURE = "link_failure", "Strategy link failure"
+        WORKER_LAG = "worker_lag", "Worker lag"
         DATA_QUALITY = "data_quality", "Data quality"
         SAFETY_PAUSE = "safety_pause", "Safety pause"
         SERVICE_HEALTH = "service_health", "Service health"
@@ -247,6 +248,7 @@ class Alert(models.Model):
     SEVERITY_BY_KIND = {
         "test": Severity.INFO,
         "link_failure": Severity.WARNING,
+        "worker_lag": Severity.WARNING,
         "risk_limit": Severity.WARNING,
         "data_quality": Severity.WARNING,
         "safety_pause": Severity.CRITICAL,
@@ -300,6 +302,7 @@ class Alert(models.Model):
                     kind__in=[
                         "risk_limit",
                         "link_failure",
+                        "worker_lag",
                         "data_quality",
                         "safety_pause",
                         "service_health",

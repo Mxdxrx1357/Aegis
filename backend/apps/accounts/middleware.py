@@ -48,13 +48,17 @@ class SessionActivityMiddleware:
         else:
             current_user_agent = (request.META.get("HTTP_USER_AGENT") or "")[:1000]
             current_ip = client_ip(request)
-            if (
-                tracked.ip_address
+            ip_changed = (
+                getattr(settings, "SESSION_BIND_IP", False)
+                and tracked.ip_address
                 and tracked.ip_address != current_ip
-            ) or (
-                tracked.user_agent
+            )
+            user_agent_changed = (
+                getattr(settings, "SESSION_BIND_USER_AGENT", True)
+                and tracked.user_agent
                 and tracked.user_agent != current_user_agent
-            ):
+            )
+            if ip_changed or user_agent_changed:
                 revoke_session_record(
                     tracked, UserSession.RevokeReason.SECURITY, now
                 )

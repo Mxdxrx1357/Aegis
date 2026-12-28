@@ -257,3 +257,21 @@ def cross_check_market_data() -> dict:
                     "Market data cross-check failed for %s %s", instrument, timeframe
                 )
     return {"checked": checked, "mismatches": mismatches}
+
+
+def prune_old_candles() -> int:
+    """Delete candles older than the retention window."""
+    from django.conf import settings
+    from django.utils import timezone
+
+    raw = getattr(settings, "CANDLE_RETENTION_DAYS", 0)
+    try:
+        days = int(raw)
+    except (TypeError, ValueError):
+        days = 0
+    if days <= 0:
+        return 0
+    cutoff = timezone.now() - timedelta(days=days)
+    deleted, _ = Candle.objects.filter(timestamp__lt=cutoff).delete()
+    logger.info("Pruned %d old candles.", deleted)
+    return deleted
