@@ -381,6 +381,13 @@ celery -A config beat -l info
 python manage.py run_realtime_paper_stream
 ```
 
+The stream worker stores every closed kline idempotently and classifies
+anomalies for monitoring: a bar older than the newest stored bar is
+out-of-order, an identical redelivery is a duplicate, and a bar arriving more
+than two bar lengths after its start is delayed. The running counts
+(`late_events`, `duplicate_events`, `delayed_events`) are part of the
+`realtime_stream` service heartbeat detail shown by system health.
+
 For a full production-style stack with PostgreSQL, Redis, worker, Beat,
 real-time stream and frontend, see
 [documentation/deployment.md](documentation/deployment.md) and

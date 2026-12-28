@@ -16,14 +16,48 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
 
+from django.utils import timezone
+
 from apps.markets.adapters.binance import INTERVALS
-from apps.markets.ingestion import CandleRecord, ingest_candles
-from apps.markets.models import Instrument
+from apps.markets.ingestion import (
+    _FIXED_TIMEFRAME_SECONDS,
+    CandleRecord,
+    ingest_candles,
+)
+from apps.markets.models import Candle, Instrument
 
 logger = logging.getLogger(__name__)
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
 _TIMEFRAME_BY_INTERVAL = {interval: timeframe for timeframe, interval in INTERVALS.items()}
+_BAR_SECONDS = {
+    **_FIXED_TIMEFRAME_SECONDS,
+    Candle.Timeframe.W1: 604800,
+    Candle.Timeframe.MN1: 2592000,
+}
+# A closed bar that arrives more than this many bar lengths after its start is
+# reported as delayed (one bar of normal close/latency is expected).
+DELAYED_EVENT_BAR_FACTOR = 2
+
+# Process-local counters since the stream worker started. They are included in
+# the stream heartbeat so a delayed, duplicated or out-of-order event is
+# visible without grepping logs.
+_stream_event_counts = {
+    "late_events": 0,
+    "duplicate_events": 0,
+    "delayed_events": 0,
+}
+
+
+def stream_event_counts() -> dict[str, int]:
+    """Return a copy of the stream event anomaly counters."""
+    return dict(_stream_event_counts)
+
+
+def reset_stream_event_counts() -> None:
+    """Reset the stream event anomaly counters (used by tests)."""
+    for key in _stream_event_counts:
+        _stream_event_counts[key] = 0
 
 MessageHandler = Callable[[object], object | Awaitable[object]]
 Connector = Callable[..., object]
@@ -140,8 +174,16 @@ def parse_kline_message(raw: object) -> KlineEvent | None:
     )
 
 
-def ingest_kline_event(event: KlineEvent) -> int:
-    """Store one closed real-time candle. Return the number of inserted rows."""
+def ingest_kline_event(event: KlineEvent, *, now: datetime | None = None) -> int:
+    """Store one closed real-time candle. Return the number of inserted rows.
+
+    While the row is still stored idempotently, the event is classified for
+    monitoring: a bar older than the newest stored bar is out-of-order, an
+    identical redelivery is a duplicate, and a bar arriving more than
+    ``DELAYED_EVENT_BAR_FACTOR`` bar lengths after its start is delayed.
+    Counts are exposed through ``stream_event_counts()`` and the stream
+    heartbeat.
+    """
     if not event.closed:
         return 0
     instrument = Instrument.objects.filter(
@@ -151,6 +193,12 @@ def ingest_kline_event(event: KlineEvent) -> int:
     ).first()
     if instrument is None:
         return 0
+    latest = (
+        Candle.objects.filter(instrument=instrument, timeframe=event.timeframe)
+        .order_by("-timestamp")
+        .values_list("timestamp", flat=True)
+        .first()
+    )
     result = ingest_candles(
         instrument=instrument,
         timeframe=event.timeframe,
@@ -166,6 +214,37 @@ def ingest_kline_event(event: KlineEvent) -> int:
             result.rejected[0].reason,
         )
         return 0
+
+    bar_timestamp = event.record.timestamp.astimezone(dt_timezone.utc)
+    if latest is not None and bar_timestamp < latest.astimezone(dt_timezone.utc):
+        _stream_event_counts["late_events"] += 1
+        logger.warning(
+            "Out-of-order real-time candle for %s %s: bar %s is older than the newest stored bar %s.",
+            event.symbol,
+            event.timeframe,
+            bar_timestamp.isoformat(),
+            latest.astimezone(dt_timezone.utc).isoformat(),
+        )
+    if result.inserted == 0 and result.updated > 0 and result.revised == 0:
+        _stream_event_counts["duplicate_events"] += 1
+        logger.debug(
+            "Duplicate real-time candle for %s %s at %s.",
+            event.symbol,
+            event.timeframe,
+            bar_timestamp.isoformat(),
+        )
+    bar_seconds = _BAR_SECONDS.get(event.timeframe)
+    if bar_seconds:
+        current = (now or timezone.now()).astimezone(dt_timezone.utc)
+        if (current - bar_timestamp).total_seconds() > bar_seconds * DELAYED_EVENT_BAR_FACTOR:
+            _stream_event_counts["delayed_events"] += 1
+            logger.debug(
+                "Delayed real-time candle for %s %s: bar %s arrived %s seconds after its start.",
+                event.symbol,
+                event.timeframe,
+                bar_timestamp.isoformat(),
+                int((current - bar_timestamp).total_seconds()),
+            )
     try:
         from .realtime_alpaca import update_price
 
@@ -303,6 +382,7 @@ async def run_stream_supervisor(
                     "streams": stream_count,
                     "connection_attempts": connections,
                     "last_error": last_error,
+                    **stream_event_counts(),
                 }
             )
             if inspect.isawaitable(result):

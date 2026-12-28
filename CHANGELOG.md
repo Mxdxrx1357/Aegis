@@ -23,6 +23,11 @@ All notable changes to Project Aegis are listed here. The format follows
   lines. New `python manage.py replay_market_data` command supports summary or
   JSONL output, UUID or `EXCHANGE:SYMBOL` instruments, inclusive start/end
   and source filters, and `--fail-on-gaps`. See ADR 0049.
+- Real-time stream event anomaly detection. Closed kline events are classified
+  as out-of-order (bar older than the newest stored bar), duplicate (identical
+  redelivery, no new revision) or delayed (arriving more than two bar lengths
+  after the bar start). Counts are exposed through `stream_event_counts()` and
+  included in the `realtime_stream` service heartbeat detail.
 - Catch-up recovery regression tests in `backend/tests/test_catch_up_recovery.py`.
   They cover the `MAX_CATCH_UP_CANDLES` limit resuming on the next run, a
   failing link not blocking other links (and auto-pausing only itself), earlier

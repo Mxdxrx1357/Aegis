@@ -17,7 +17,9 @@ from apps.markets.realtime import (
     ingest_kline_event,
     is_region_blocked_error,
     parse_kline_message,
+    reset_stream_event_counts,
     run_stream_supervisor,
+    stream_event_counts,
 )
 from apps.paper_trading.models import PaperStrategyLink
 from apps.paper_trading.realtime import (
@@ -38,14 +40,14 @@ from tests.async_db import CloseAsyncWorkerConnectionsMixin
 START_MS = 1735689600000  # 2025-01-01T00:00:00Z
 
 
-def make_payload(*, symbol="BTCUSDT", interval="1m", closed=True, close="105"):
+def make_payload(*, symbol="BTCUSDT", interval="1m", closed=True, close="105", start_ms=START_MS):
     return {
         "stream": f"{symbol.lower()}@kline_{interval}",
         "data": {
             "e": "kline",
             "s": symbol,
             "k": {
-                "t": START_MS,
+                "t": start_ms,
                 "o": "100",
                 "h": "110",
                 "l": "90",
@@ -151,6 +153,75 @@ class RealtimeIngestionTests(TestCase):
         revision = candle.revisions.get()
         self.assertEqual(revision.close, Decimal("105"))
         self.assertEqual(revision.source, "binance:stream")
+
+
+class RealtimeEventDetectionTests(TestCase):
+    def setUp(self):
+        reset_stream_event_counts()
+        self.addCleanup(reset_stream_event_counts)
+        self.instrument = Instrument.objects.create(
+            symbol="BTCUSDT",
+            name="Bitcoin / Tether",
+            market=Instrument.Market.CRYPTO,
+            exchange="BINANCE",
+            base_currency="BTC",
+            quote_currency="USDT",
+        )
+
+    @staticmethod
+    def at(hour, minute, second=0):
+        return datetime(2025, 1, 1, hour, minute, second, tzinfo=dt_timezone.utc)
+
+    def ingest(self, payload, now):
+        event = parse_kline_message(payload)
+        with patch("apps.paper_trading.tasks.run_paper_strategy_links.delay"):
+            with self.captureOnCommitCallbacks(execute=True):
+                return ingest_kline_event(event, now=now)
+
+    def test_out_of_order_event_is_stored_counted_and_logged(self):
+        later = make_payload(start_ms=START_MS + 60_000)
+        earlier = make_payload(start_ms=START_MS)
+        self.ingest(later, self.at(0, 2, 0))
+
+        with self.assertLogs("apps.markets.realtime", level="WARNING") as logs:
+            inserted = self.ingest(earlier, self.at(0, 2, 5))
+
+        self.assertEqual(inserted, 1)
+        self.assertEqual(Candle.objects.count(), 2)
+        self.assertTrue(any("Out-of-order" in line for line in logs.output))
+        counts = stream_event_counts()
+        self.assertEqual(counts["late_events"], 1)
+        self.assertEqual(counts["duplicate_events"], 0)
+        # The older bar can only arrive after a newer bar closed, so it is
+        # also past the two-bar delay threshold.
+        self.assertEqual(counts["delayed_events"], 1)
+
+    def test_duplicate_redelivery_is_counted_without_a_revision(self):
+        payload = make_payload()
+        self.ingest(payload, self.at(0, 1, 0))
+        inserted = self.ingest(payload, self.at(0, 1, 1))
+
+        self.assertEqual(inserted, 0)
+        candle = Candle.objects.get()
+        self.assertEqual(candle.revision, 1)
+        counts = stream_event_counts()
+        self.assertEqual(counts["duplicate_events"], 1)
+        self.assertEqual(counts["late_events"], 0)
+        self.assertEqual(counts["delayed_events"], 0)
+
+    def test_delayed_arrival_is_counted_relative_to_bar_start(self):
+        self.ingest(make_payload(), self.at(0, 1, 0))
+        self.assertEqual(stream_event_counts()["delayed_events"], 0)
+
+        # Changed close arriving three minutes after the 1m bar started.
+        updated = parse_kline_message(make_payload(close="106"))
+        with patch("apps.paper_trading.tasks.run_paper_strategy_links.delay"):
+            ingest_kline_event(updated, now=self.at(0, 3, 0))
+
+        counts = stream_event_counts()
+        self.assertEqual(counts["delayed_events"], 1)
+        self.assertEqual(counts["late_events"], 0)
+        self.assertEqual(counts["duplicate_events"], 0)
 
 
 class PaperStreamDiscoveryTests(TestCase):
@@ -439,6 +510,9 @@ class RealtimeHeartbeatTests(CloseAsyncWorkerConnectionsMixin, TransactionTestCa
         self.assertEqual(seen[0]["streams"], 0)
         self.assertEqual(seen[0]["connection_attempts"], 0)
         self.assertEqual(seen[0]["last_error"], "")
+        self.assertIn("late_events", seen[0])
+        self.assertIn("duplicate_events", seen[0])
+        self.assertIn("delayed_events", seen[0])
 
     def test_heartbeat_reports_connection_error_and_stream(self):
         seen = []
