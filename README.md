@@ -823,7 +823,10 @@ worker-to-sandbox check.
 Session-based REST endpoints under `/api/v1/`. Every endpoint except signup
 and login requires an authenticated session. Workspace-scoped endpoints return
 404 when the caller is not a member. Viewers can read only; owners, admins and
-members can write.
+members can write. The only viewer POSTs are compute-only simulations, code
+checks and the caller's own alert read markers, plus deleting a comment the
+viewer wrote. `backend/tests/test_workspace_access_matrix.py` walks the URL
+resolver and checks every workspace route and method against these rules.
 
 Login is rate limited per IP and per email. Signup and password reset are
 rate limited per IP. Candle reads are rate limited per user.

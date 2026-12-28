@@ -7,6 +7,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Exhaustive workspace access-control matrix (M7). A resolver-walking test
+  checks every `/api/v1/workspaces/{workspace_id}/` route and method: a
+  non-member gets 404 everywhere, a viewer gets 403 on every state-changing
+  write except compute-only POSTs, per-user alert read markers and
+  author-owned comment deletion, which are covered by targeted tests. See
+  ADR 0066.
 - Graceful shutdown and restart safety (M6). The real-time paper stream
   cancels its supervisor and closes the websocket on SIGTERM/SIGINT; the
   sandbox runner stops accepting requests and waits for in-flight runs to
