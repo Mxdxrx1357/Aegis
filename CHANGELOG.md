@@ -7,6 +7,14 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Paper account reconciliation and order recovery (M4). `reconcile_paper_account`
+  now checks every order's fills and status against its lifecycle event log
+  as well as stored cash versus fills, reports per-order `order_issues`
+  with defect categories in `issues`, and counts healthy open and terminal
+  orders instead of flagging them. Migration `paper_trading.0013` backfills
+  events for pre-0012 orders from their fills and status. Fault-injection
+  tests confirm failed placement, fills, cancellation and expiry roll back
+  and retry without duplicate orders, fills or events. See ADR 0057.
 - Simulated order-management lifecycle for paper trading (M4). New
   append-only `PaperOrderEvent` rows record every order step
   (`created`, `validated`, `submitted`, `acknowledged`,

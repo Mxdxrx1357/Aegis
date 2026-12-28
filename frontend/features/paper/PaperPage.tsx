@@ -1746,7 +1746,7 @@ export default function PaperPage() {
                       <>
                         <p className={reconciliation.ok ? "muted" : "error"}>
                           {reconciliation.ok
-                            ? "Stored cash matches fill history."
+                            ? "Stored cash, orders and fills match their lifecycle history."
                             : `Issues: ${reconciliation.issues.join(", ")}`}
                         </p>
                         <div className="grid">

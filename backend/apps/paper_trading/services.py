@@ -49,6 +49,7 @@ from .models import (
     PaperEquitySnapshot,
     PaperFill,
     PaperOrder,
+    PaperOrderEvent,
     PaperStrategyLink,
     PaperTradingControl,
 )
@@ -3418,43 +3419,175 @@ def optimize_rebalance(
     }
 
 
+ORDER_ISSUE_CATEGORIES = {
+    "overfilled": "order_fill_mismatch",
+    "pending_with_fills": "order_fill_mismatch",
+    "partial_quantity_mismatch": "order_fill_mismatch",
+    "filled_quantity_mismatch": "order_fill_mismatch",
+    "rejected_with_fills": "order_fill_mismatch",
+    "terminal_quantity_mismatch": "order_fill_mismatch",
+    "missing_event_log": "missing_event_log",
+    "lifecycle_incomplete": "event_lifecycle_mismatch",
+    "event_sequence_gap": "event_sequence_gap",
+    "last_event_status_mismatch": "event_status_mismatch",
+    "fill_event_mismatch": "fill_event_mismatch",
+}
+
+
+def _order_reconciliation_issues(order, fills, fill_total) -> list[tuple[str, str]]:
+    """Return (code, detail) inconsistencies for one order."""
+    issues: list[tuple[str, str]] = []
+    quantity = order.quantity
+    status = order.status
+
+    if fill_total > quantity:
+        issues.append(
+            (
+                "overfilled",
+                f"Fills total {fill_total} exceed order quantity {quantity}.",
+            )
+        )
+    if status == PaperOrder.Status.PENDING and fill_total != 0:
+        issues.append(("pending_with_fills", "A pending order already has fills."))
+    elif status == PaperOrder.Status.PARTIALLY_FILLED and not (
+        Decimal("0") < fill_total < quantity
+    ):
+        issues.append(
+            (
+                "partial_quantity_mismatch",
+                f"A partially filled order has filled quantity {fill_total} of {quantity}.",
+            )
+        )
+    elif status == PaperOrder.Status.FILLED and fill_total != quantity:
+        issues.append(
+            (
+                "filled_quantity_mismatch",
+                f"A filled order has filled quantity {fill_total} of {quantity}.",
+            )
+        )
+    elif status == PaperOrder.Status.REJECTED and fill_total != 0:
+        issues.append(("rejected_with_fills", "A rejected order has fills."))
+    elif status in {PaperOrder.Status.CANCELLED, PaperOrder.Status.EXPIRED} and (
+        fill_total == quantity
+    ):
+        issues.append(
+            (
+                "terminal_quantity_mismatch",
+                f"A {status} order has a fully filled quantity of {quantity}.",
+            )
+        )
+
+    events = list(order.events.all())
+    if not events:
+        issues.append(("missing_event_log", "The order has no lifecycle events."))
+        return issues
+
+    sequences = [event.sequence for event in events]
+    if sequences != list(range(1, len(events) + 1)):
+        issues.append(
+            (
+                "event_sequence_gap",
+                f"Event sequences are {sequences}, expected 1..{len(events)}.",
+            )
+        )
+    expected_prefix = ["created", "validated", "submitted", "acknowledged"]
+    actual_prefix = [event.event_type for event in events[: len(expected_prefix)]]
+    if actual_prefix != expected_prefix:
+        issues.append(
+            (
+                "lifecycle_incomplete",
+                f"Event log starts with {actual_prefix}, expected {expected_prefix}.",
+            )
+        )
+    if events[-1].to_status != status:
+        issues.append(
+            (
+                "last_event_status_mismatch",
+                f"Last event status is {events[-1].to_status or 'empty'} but the order is {status}.",
+            )
+        )
+    fill_events = [
+        event
+        for event in events
+        if event.event_type
+        in {
+            PaperOrderEvent.EventType.PARTIALLY_FILLED,
+            PaperOrderEvent.EventType.FILLED,
+        }
+        and event.fill_quantity is not None
+    ]
+    event_fill_total = sum(
+        (event.fill_quantity for event in fill_events), Decimal("0")
+    )
+    if event_fill_total != fill_total or len(fill_events) != len(fills):
+        issues.append(
+            (
+                "fill_event_mismatch",
+                (
+                    f"Fill events total {event_fill_total} across {len(fill_events)} events, "
+                    f"fills total {fill_total} across {len(fills)} fills."
+                ),
+            )
+        )
+    return issues
+
+
 def reconcile_paper_account(account: PaperAccount) -> dict:
-    """Compare stored cash and derived positions with fill history."""
-    fills = (
-        PaperFill.objects.filter(order__account=account)
-        .select_related("order", "order__instrument")
-        .order_by("filled_at", "id")
+    """Compare stored cash, orders, fills and positions with the event log."""
+    orders = list(
+        PaperOrder.objects.filter(account=account)
+        .select_related("instrument")
+        .prefetch_related("fills", "events")
+        .order_by("created_at", "id")
     )
     computed_cash = account.initial_cash
     total_fees = Decimal("0")
     buy_count = 0
     sell_count = 0
-    for fill in fills:
-        notional = fill.quantity * fill.price
-        fee = fill.fee or Decimal("0")
-        total_fees += fee
-        if fill.order.side == PaperOrder.Side.BUY:
-            computed_cash -= notional + fee
-            buy_count += 1
-        else:
-            computed_cash += notional - fee
-            sell_count += 1
+    fill_count = 0
+    event_count = 0
+    status_counts = {value: 0 for value in PaperOrder.Status.values}
+    order_issues = []
+    for order in orders:
+        status_counts[order.status] = status_counts.get(order.status, 0) + 1
+        fills = list(order.fills.all())
+        fill_count += len(fills)
+        event_count += len(order.events.all())
+        fill_total = Decimal("0")
+        for fill in fills:
+            fill_total += fill.quantity
+            notional = fill.quantity * fill.price
+            fee = fill.fee or Decimal("0")
+            total_fees += fee
+            if order.side == PaperOrder.Side.BUY:
+                computed_cash -= notional + fee
+                buy_count += 1
+            else:
+                computed_cash += notional - fee
+                sell_count += 1
+        for code, detail in _order_reconciliation_issues(order, fills, fill_total):
+            order_issues.append(
+                {
+                    "order_id": str(order.id),
+                    "code": code,
+                    "detail": detail,
+                }
+            )
+
     computed_cash = _money(computed_cash)
     issues = []
     if computed_cash != account.cash:
         issues.append("cash_mismatch")
-    orders = PaperOrder.objects.filter(account=account)
-    pending_orders = orders.filter(
-        status__in=[PaperOrder.Status.PENDING, PaperOrder.Status.PARTIALLY_FILLED]
-    ).count()
-    rejected_orders = orders.filter(status=PaperOrder.Status.REJECTED).count()
-    cancelled_orders = orders.filter(status=PaperOrder.Status.CANCELLED).count()
-    if pending_orders:
-        issues.append("pending_orders")
-    if rejected_orders:
-        issues.append("rejected_orders")
-    if cancelled_orders:
-        issues.append("cancelled_orders")
+    order_categories = sorted(
+        {
+            ORDER_ISSUE_CATEGORIES.get(item["code"], "order_mismatch")
+            for item in order_issues
+        }
+    )
+    issues.extend(order_categories)
+    open_orders = status_counts[PaperOrder.Status.PENDING] + status_counts[
+        PaperOrder.Status.PARTIALLY_FILLED
+    ]
     positions = _positions_for(account)
     return {
         "account_id": str(account.id),
@@ -3464,12 +3597,19 @@ def reconcile_paper_account(account: PaperAccount) -> dict:
         "cash_difference": _money(account.cash - computed_cash),
         "initial_cash": _money(account.initial_cash),
         "total_fees": _money(total_fees),
-        "fill_count": fills.count(),
+        "fill_count": fill_count,
         "buy_count": buy_count,
         "sell_count": sell_count,
-        "pending_orders": pending_orders,
-        "rejected_orders": rejected_orders,
-        "cancelled_orders": cancelled_orders,
+        "order_count": len(orders),
+        "event_count": event_count,
+        "pending_orders": open_orders,
+        "open_orders": open_orders,
+        "partially_filled_orders": status_counts[PaperOrder.Status.PARTIALLY_FILLED],
+        "filled_orders": status_counts[PaperOrder.Status.FILLED],
+        "rejected_orders": status_counts[PaperOrder.Status.REJECTED],
+        "cancelled_orders": status_counts[PaperOrder.Status.CANCELLED],
+        "expired_orders": status_counts[PaperOrder.Status.EXPIRED],
+        "order_issues": order_issues,
         "positions": positions,
         "issues": issues,
         "ok": not issues,
