@@ -7,6 +7,14 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Blocking dependency audit and container image scanning in CI (Phase 12).
+  The advisory `security` job is split into a blocking `dependency-audit`
+  job (`pip-audit -r ../requirements.txt`, clean against the current
+  requirements), an advisory `frontend-audit` job (`bun audit`) kept until
+  its CI baseline is triaged, and a `container-scan` job that builds the
+  backend, runner and frontend images and scans them with Trivy
+  (`aquasecurity/trivy-action` pinned to the v0.36.0 commit) for fixable
+  HIGH/CRITICAL OS and library vulnerabilities.
 - Provider fallback and network-interruption tests (Phase 12).
   `backend/tests/test_markets_tasks.py` now covers the scheduled Binance
   sync falling back to Kraken when the primary provider errors (same window,

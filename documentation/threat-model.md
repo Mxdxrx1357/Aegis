@@ -316,13 +316,18 @@ are bounded by throttles.
 The sandbox base image is pinned by digest, frontend dependencies are pinned in
 `bun.lock`, Python dependencies use version ranges in `requirements.txt`
 installed in CI, and workflows use pinned major versions of official actions.
-CI has an advisory `security` job (`continue-on-error: true`) that runs
-`pip-audit -r ../requirements.txt` and `bun audit --audit-level=high`; a local
-pip-audit run against the current requirements reported no known
-vulnerabilities. *Residual:* the scan is advisory, so a known advisory does not
-block a merge, and there is no container or base image scanner in CI. Treat the
-scan output as a release check and bump affected dependencies; making the gate
-blocking and adding image scanning is a Phase 11 follow-up.
+CI runs `pip-audit -r ../requirements.txt` in a blocking `dependency-audit`
+job; a local pip-audit run against the current requirements reported no known
+vulnerabilities. `bun audit --audit-level=high` runs in an advisory
+`frontend-audit` job (`continue-on-error: true`) until its CI baseline is
+triaged. The `container-scan` job builds the backend, runner and frontend
+images and scans them with Trivy (`aquasecurity/trivy-action` pinned to the
+v0.36.0 commit) for fixable HIGH/CRITICAL OS and library vulnerabilities; any
+finding fails the job. *Residual:* the frontend dependency audit is still
+advisory, so a known frontend advisory does not block a merge. Treat its
+output as a release check and bump affected dependencies; making it blocking
+is a follow-up. A base-image OS finding in `container-scan` needs a base
+image bump or a dated ignore entry, not a permanent suppression.
 
 ## 7. Accepted limitations
 
@@ -344,8 +349,9 @@ blocking and adding image scanning is a Phase 11 follow-up.
 
 Phase 11 tracks the controls that are still thin:
 
-1. Make the advisory dependency scan blocking once its baseline is clean and
-   add container/base-image scanning in CI (T-19).
+1. Triage the advisory `bun audit` output on CI and make the frontend
+   `frontend-audit` job blocking too (T-19). The backend `dependency-audit`
+   job and the Trivy `container-scan` job are blocking.
 
 Done: `python manage.py verify_integrity` (ADR 0071) runs
 `reconcile_paper_account` across every paper account after a restore, a crash
@@ -373,7 +379,10 @@ market-data sync falling back from Binance to Kraken when the primary provider
 errors, with both providers failing and the disabled switch
 (`backend/tests/test_markets_tasks.py`), plus real-time stream reconnect,
 stream-list changes, region blocks and heartbeat reporting
-(`backend/tests/test_realtime.py`).
+(`backend/tests/test_realtime.py`). Dependency and image scanning
+(T-19): the backend `pip-audit` job is blocking and the `container-scan` job
+scans the backend, runner and frontend images with Trivy; only the frontend
+`bun audit` remains advisory.
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed

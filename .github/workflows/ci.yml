@@ -273,10 +273,9 @@ jobs:
           retention-days: 14
 
 
-  security:
-    name: Dependency vulnerability scan
+  dependency-audit:
+    name: Backend dependency vulnerability scan
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -295,6 +294,15 @@ jobs:
         working-directory: backend
         run: pip-audit -r ../requirements.txt
 
+  frontend-audit:
+    name: Frontend dependency audit (advisory)
+    runs-on: ubuntu-latest
+    # Advisory until the bun audit output has been triaged on CI.
+    continue-on-error: true
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
@@ -307,6 +315,52 @@ jobs:
       - name: Audit frontend dependencies
         working-directory: frontend
         run: bun audit --audit-level=high
+
+  container-scan:
+    name: Container image vulnerability scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Build backend image
+        run: docker build -f infrastructure/docker/backend.Dockerfile -t aegis-backend:ci .
+
+      - name: Build runner image
+        run: docker build -f infrastructure/docker/worker.Dockerfile -t aegis-runner:ci .
+
+      - name: Build frontend image
+        run: docker build -f infrastructure/docker/frontend.Dockerfile -t aegis-frontend:ci .
+
+      - name: Scan backend image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: aegis-backend:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+
+      - name: Scan runner image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: aegis-runner:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+
+      - name: Scan frontend image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: aegis-frontend:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
 
   smoke:
     name: Canary smoke tests
