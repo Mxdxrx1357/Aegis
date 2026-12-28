@@ -9,6 +9,8 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 
+from kombu import Exchange, Queue
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # --- Security -----------------------------------------------------------------
@@ -205,6 +207,37 @@ CELERY_TASK_ALWAYS_EAGER = os.environ.get(
 ).strip().lower() in {"1", "true", "yes", "on"}
 CELERY_TASK_EAGER_PROPAGATES = False
 CELERY_TIMEZONE = "UTC"
+
+# Workload isolation: the trading loop, user backtests and periodic
+# maintenance run on separate queues so heavy jobs cannot starve order
+# processing. Production runs one worker per queue (docker-compose.prod.yml).
+# A single development worker must consume every queue with
+# `-Q default,backtests,maintenance`.
+CELERY_TASK_DEFAULT_QUEUE = "default"
+CELERY_TASK_QUEUES = (
+    Queue("default", Exchange("default"), routing_key="default"),
+    Queue("backtests", Exchange("backtests"), routing_key="backtests"),
+    Queue("maintenance", Exchange("maintenance"), routing_key="maintenance"),
+)
+CELERY_TASK_ROUTES = {
+    # Backtests run strategy code in the sandbox and are the heaviest jobs.
+    "apps.backtesting.tasks.*": {"queue": "backtests"},
+    # Housekeeping, network sync, reports and long safety scans.
+    "apps.markets.tasks.*": {"queue": "maintenance"},
+    "apps.reporting.tasks.*": {"queue": "maintenance"},
+    "apps.paper_trading.tasks.evaluate_paper_drift": {"queue": "maintenance"},
+    "apps.paper_trading.tasks.record_paper_equity_snapshots": {"queue": "maintenance"},
+    "apps.workspaces.tasks.run_data_retention": {"queue": "maintenance"},
+    "apps.workspaces.tasks.cleanup_old_audit_logs": {"queue": "maintenance"},
+    "apps.workspaces.tasks.evaluate_secret_rotation_task": {"queue": "maintenance"},
+    "apps.workspaces.tasks.backup_restore_drill_task": {"queue": "maintenance"},
+    "apps.workspaces.tasks.maintain_scheduled_jobs": {"queue": "maintenance"},
+    "apps.workspaces.tasks.send_api_token_expiry_reminders": {"queue": "maintenance"},
+    "apps.brokers.tasks.reconcile_broker_connections_task": {"queue": "maintenance"},
+    "apps.brokers.tasks.evaluate_broker_credential_rotation_task": {
+        "queue": "maintenance"
+    },
+}
 
 # Observability / tracing (optional; no-op when disabled or package missing).
 OTEL_ENABLED = os.environ.get("OTEL_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}

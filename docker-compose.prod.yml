@@ -127,13 +127,39 @@ services:
     image: aegis-backend:latest
     env_file: .env
     environment: *backend-environment
-    command: celery -A config worker -l info
+    command: celery -A config worker -l info -Q default
     depends_on:
       migrate:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
       runner:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker-backtests:
+    image: aegis-backend:latest
+    env_file: .env
+    environment: *backend-environment
+    command: celery -A config worker -l info -Q backtests
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      runner:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker-maintenance:
+    image: aegis-backend:latest
+    env_file: .env
+    environment: *backend-environment
+    command: celery -A config worker -l info -Q maintenance --concurrency=2
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
         condition: service_healthy
     restart: unless-stopped
 

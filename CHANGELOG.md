@@ -7,6 +7,15 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Task queue isolation and prioritisation (M6). Celery tasks are routed to
+  three queues: `default` for the paper trading loop, order sync, alert
+  delivery and safety scans; `backtests` for single, batch and portfolio
+  backtest runs; and `maintenance` for market data sync and repair, drift,
+  retention, reports, rotation checks and housekeeping. The production
+  Compose stack runs one worker per queue (`worker`, `worker-backtests`,
+  `worker-maintenance` with concurrency 2) so heavy jobs cannot delay order
+  processing, and a single development worker consumes all three with
+  `-Q default,backtests,maintenance`. See ADR 0064.
 - Scheduled job ledger with leases, retries and dead letters (M6).
   `ScheduledJobRun` records every attempt of the periodic Celery tasks
   (paper scans and order processing, broker sync, market data sync and

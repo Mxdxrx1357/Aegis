@@ -118,7 +118,9 @@ The stack starts these services:
 | `migrate` | Runs `python manage.py migrate --noinput` once, then exits |
 | `backend` | Gunicorn on port 8000 (internal only) |
 | `runner` | Dedicated sandbox runner, the only service with the Docker socket |
-| `worker` | Celery worker without Docker access; calls the runner API |
+| `worker` | Celery worker for the `default` queue (paper trading loop, order sync, alert delivery, safety scans); calls the runner API |
+| `worker-backtests` | Celery worker for the `backtests` queue |
+| `worker-maintenance` | Celery worker for the `maintenance` queue (market data sync, drift, retention, reports, housekeeping), concurrency 2 |
 | `beat` | Celery Beat schedules |
 | `realtime` | Binance kline stream for automatic paper trading |
 | `frontend` | Next.js on `127.0.0.1:3000` |
@@ -230,7 +232,12 @@ The Celery worker then sends the strategy to the runner service, which starts
 the sandbox container and returns the signals. The worker places the paper
 order.
 
-Run one Beat process only. You can run more than one Celery worker. If the
+Run one Beat process only. You can run more than one Celery worker per
+queue. Tasks are routed by `CELERY_TASK_ROUTES`: backtests go to
+`backtests`, periodic housekeeping and market data sync go to `maintenance`,
+and everything else stays on `default` so a long sync or backtest cannot
+delay order processing. If you run a single worker outside Compose, pass
+`-Q default,backtests,maintenance` so it consumes every queue. If the
 `realtime` service stops, Beat catch-up and the scheduled sync still recover
 stored candles.
 

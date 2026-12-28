@@ -200,6 +200,12 @@ process. Aegis separates them:
   are recorded in an append-only log, raise a critical `execution_anomaly`
   alert and pause the offending strategy link until manually resumed;
   `GET .../paper/execution-anomalies/` lists them with filters.
+- Task queues: Celery tasks are routed to `default` (paper trading loop,
+  order sync, alert delivery, safety scans), `backtests` and `maintenance`
+  (market data sync, drift, retention, reports, housekeeping). Production
+  Compose runs a worker per queue so heavy jobs cannot delay order
+  processing; a single development worker uses
+  `-Q default,backtests,maintenance`.
 - Scheduled job ledger: every periodic Celery task runs under a lease
   recorded in `ScheduledJobRun`, with one running attempt per job, worker
   host, heartbeat, exponential retry backoff and a dead-letter state after
@@ -453,10 +459,17 @@ real-time candles need Redis, a worker, Beat and the stream worker. From
 `backend/` with the virtualenv active:
 
 ```bash
-celery -A config worker -l info      # Windows: add -P solo
+celery -A config worker -l info -Q default,backtests,maintenance  # Windows: add -P solo
 celery -A config beat -l info
 python manage.py run_realtime_paper_stream
 ```
+
+Tasks are routed to three queues: `default` for the paper trading loop,
+order sync, alert delivery and safety scans; `backtests` for backtest runs;
+and `maintenance` for market data sync, drift, retention, reports and other
+housekeeping. A single worker must consume all three queues as above; in
+production each queue has its own worker service so heavy jobs cannot delay
+the trading loop.
 
 The stream worker stores every closed kline idempotently and classifies
 anomalies for monitoring: a bar older than the newest stored bar is
