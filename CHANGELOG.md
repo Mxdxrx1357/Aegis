@@ -7,6 +7,20 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Paper drawdown monitoring and safety pauses (M5). Paper accounts gain an
+  optional `max_drawdown_pct` limit (greater than 0 and at most 100, empty
+  means no limit) measured from a flow-adjusted equity high-water mark that
+  is persisted on the account, seeded from the initial cash and advanced
+  from daily snapshots and live equity while excluding manual cash
+  adjustments. When the limit is reached, new-risk orders are blocked with
+  the account reason `drawdown` (risk-reducing orders still pass), and
+  `evaluate_paper_safety_pauses` auto-pauses the account, its strategy
+  links and raises a safety-pause alert; the pause resumes when the
+  drawdown recovers or the limit is raised or cleared. Switching between
+  daily-loss and drawdown pause reasons updates the reason, audit event and
+  alert. Account detail now returns `peak_equity`, `drawdown_pct` and
+  `drawdown_limit_reached`, and risk-decision context includes the peak,
+  drawdown and limit. See ADR 0060.
 - Paper risk-decision audit trail (M5). New append-only
   `PaperRiskDecision` rows record every paper-order limit evaluation at
   placement and fill (`allowed` or `blocked`) with the side, order type,

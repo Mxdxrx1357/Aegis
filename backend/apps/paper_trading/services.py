@@ -13,7 +13,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from apps.analytics.risk import rebalance_deltas
@@ -67,12 +67,20 @@ MAX_HISTORY_CANDLES = MAX_BACKTEST_CANDLES
 MAX_CANDLE_ATTEMPTS = 3
 PROCESSING_STALE_AFTER = timedelta(minutes=5)
 MAX_CATCH_UP_CANDLES = 100
-RISK_LIMIT_FIELDS = ("max_order_value", "max_position_value", "daily_loss_limit")
-# Auto-pause reasons. Only daily-loss pauses (accounts) and data-quality or
-# repeated-failure pauses (links) can auto-resume; backtest drift stays manual.
+RISK_LIMIT_FIELDS = (
+    "max_order_value",
+    "max_position_value",
+    "daily_loss_limit",
+    "max_drawdown_pct",
+)
+# Auto-pause reasons. Only daily-loss and drawdown pauses (accounts) and
+# data-quality or repeated-failure pauses (links) can auto-resume; backtest
+# drift stays manual.
 ACCOUNT_DAILY_LOSS_REASON = "Account daily loss limit reached."
 WORKSPACE_DAILY_LOSS_REASON = "Workspace daily loss limit reached."
+ACCOUNT_DRAWDOWN_REASON = "Account drawdown limit reached."
 DAILY_LOSS_PAUSE_REASONS = (ACCOUNT_DAILY_LOSS_REASON, WORKSPACE_DAILY_LOSS_REASON)
+ACCOUNT_AUTO_RESUME_REASONS = (*DAILY_LOSS_PAUSE_REASONS, ACCOUNT_DRAWDOWN_REASON)
 DATA_QUALITY_PAUSE_PREFIX = "Paused by data quality: "
 SANDBOX_FAILURE_PAUSE_REASON = "Paused after repeated sandbox failures."
 DRIFT_PAUSE_PREFIX = "Paused by backtest-to-paper drift: "
@@ -121,6 +129,12 @@ def _clean_risk_limits(limits: dict) -> dict:
             continue
         if value <= 0:
             errors[field] = "Limit must be greater than zero or empty."
+            continue
+        if field == "max_drawdown_pct":
+            if value > Decimal("100"):
+                errors[field] = "Drawdown limit must be at most 100 percent."
+                continue
+            cleaned[field] = value.quantize(Decimal("0.0001"))
             continue
         cleaned[field] = _money(value)
     if errors:
@@ -178,6 +192,7 @@ def create_account(
     max_order_value=None,
     max_position_value=None,
     daily_loss_limit=None,
+    max_drawdown_pct=None,
     created_by=None,
 ) -> PaperAccount:
     """Create a paper account with cash equal to ``initial_cash``."""
@@ -212,6 +227,7 @@ def create_account(
             "max_order_value": max_order_value,
             "max_position_value": max_position_value,
             "daily_loss_limit": daily_loss_limit,
+            "max_drawdown_pct": max_drawdown_pct,
         }
     )
     with transaction.atomic():
@@ -221,6 +237,7 @@ def create_account(
             base_currency=base_currency,
             initial_cash=_money(initial_cash),
             cash=_money(initial_cash),
+            peak_equity=_money(initial_cash),
             fee_rate=fee_rate,
             slippage_bps=slippage_bps,
             created_by=created_by,
@@ -499,6 +516,71 @@ def account_intraday_pnl(account: PaperAccount, now=None) -> dict:
     }
 
 
+def account_drawdown(account: PaperAccount, *, now=None) -> dict:
+    """Return the account's equity high-water mark and current drawdown.
+
+    The peak is tracked on flow-adjusted equity: manual cash adjustments are
+    subtracted from equity from the moment they happened, so deposits and
+    withdrawals neither raise the peak nor look like a loss. The peak takes
+    the initial cash, every daily equity snapshot and the live equity into
+    account. The drawdown is the drop from that peak as a fraction of the
+    peak, and the limit is reached when the drawdown in percent is at least
+    ``max_drawdown_pct``.
+    """
+    now = now or timezone.now()
+    adjustments = list(
+        PaperLedgerEntry.objects.filter(
+            account=account,
+            entry_type=PaperLedgerEntry.EntryType.ADJUSTMENT,
+        )
+        .order_by("created_at", "id")
+        .values_list("created_at", "amount")
+    )
+
+    def flows_as_of(moment) -> Decimal:
+        return sum(
+            (amount for created, amount in adjustments if created <= moment),
+            Decimal("0"),
+        )
+
+    fresh = PaperAccount.objects.filter(pk=account.pk).first() or account
+    stored_peak = (
+        _money(fresh.peak_equity)
+        if fresh.peak_equity is not None
+        else _money(fresh.initial_cash)
+    )
+    peak = stored_peak
+    for snapshot in PaperEquitySnapshot.objects.filter(account=account):
+        adjusted = _money(snapshot.equity - flows_as_of(snapshot.updated_at))
+        if adjusted > peak:
+            peak = adjusted
+    equity = _money(account_snapshot(fresh)["equity"])
+    adjusted_now = _money(equity - flows_as_of(now))
+    if adjusted_now > peak:
+        peak = adjusted_now
+    if fresh.pk and peak > stored_peak:
+        PaperAccount.objects.filter(
+            Q(peak_equity__isnull=True) | Q(peak_equity__lt=peak), pk=fresh.pk
+        ).update(peak_equity=peak)
+        fresh.peak_equity = peak
+        account.peak_equity = peak
+    drawdown = Decimal("0")
+    if peak > 0 and adjusted_now < peak:
+        drawdown = (peak - adjusted_now) / peak
+    drawdown_pct = (drawdown * Decimal("100")).quantize(Decimal("0.0001"))
+    limit = account.max_drawdown_pct
+    reached = limit is not None and drawdown_pct >= Decimal(limit)
+    return {
+        "equity": equity,
+        "peak_equity": peak,
+        "adjusted_equity": adjusted_now,
+        "drawdown": drawdown,
+        "drawdown_pct": drawdown_pct,
+        "max_drawdown_pct": limit,
+        "limit_reached": reached,
+    }
+
+
 def _mark_account_auto_paused(account: PaperAccount, reason: str, now) -> PaperAccount:
     with transaction.atomic():
         locked = PaperAccount.objects.select_for_update().select_related("workspace").get(
@@ -527,6 +609,44 @@ def _mark_account_auto_paused(account: PaperAccount, reason: str, now) -> PaperA
             source_id=str(locked.pk),
         )
     return locked
+
+
+def _change_account_auto_pause_reason(
+    account: PaperAccount, current_reason: str, reason: str, now
+) -> bool:
+    """Replace one auto-resumable account pause reason with another."""
+    with transaction.atomic():
+        locked = PaperAccount.objects.select_for_update().select_related("workspace").get(
+            pk=account.pk
+        )
+        if (
+            not locked.auto_paused
+            or locked.trading_paused
+            or locked.auto_pause_reason != current_reason
+        ):
+            return False
+        locked.auto_pause_reason = reason[:200]
+        locked.auto_paused_at = now
+        locked.save(
+            update_fields=["auto_pause_reason", "auto_paused_at", "updated_at"]
+        )
+        record_audit_event(
+            workspace=locked.workspace,
+            action="paper_account.auto_paused",
+            actor=None,
+            target_type="paper_account",
+            target_id=str(locked.id),
+            metadata={"reason": reason[:200]},
+        )
+        raise_alert(
+            workspace=locked.workspace,
+            kind=Alert.Kind.SAFETY_PAUSE,
+            summary=f"Paper account paused: {reason}"[:200],
+            detail=reason,
+            source_type="paper_account",
+            source_id=str(locked.pk),
+        )
+    return True
 
 
 def _mark_link_auto_paused(link: PaperStrategyLink, reason: str, now) -> PaperStrategyLink:
@@ -599,8 +719,17 @@ def _daily_loss_pause_reason(account, now, workspace_accounts, workspace_losses)
     return ""
 
 
+def _drawdown_pause_reason(account, now=None) -> str:
+    """Return why the account breaches its drawdown limit right now, or ``""``."""
+    if account.max_drawdown_pct is None:
+        return ""
+    if account_drawdown(account, now=now)["limit_reached"]:
+        return ACCOUNT_DRAWDOWN_REASON
+    return ""
+
+
 def _resume_account_auto_pause(account: PaperAccount, reason: str) -> bool:
-    """Clear a daily-loss safety pause once the loss no longer breaches.
+    """Clear a daily-loss or drawdown pause once it no longer breaches.
 
     Mirrors manual resume: active links move to the newest stored candle so
     the pause window is not traded, the alert resolves and an audit event is
@@ -722,12 +851,13 @@ def _resume_link_auto_pause(link: PaperStrategyLink, reason: str) -> bool:
 def evaluate_paper_safety_pauses(*, workspace=None, now=None) -> int:
     """Auto-pause and auto-resume paper safety pauses.
 
-    Daily-loss pauses on accounts clear once the loss no longer breaches (a
-    new UTC day or a raised/removed limit). Data-quality pauses on links clear
-    when recent candles are healthy again. Links paused after repeated sandbox
-    failures retry after ``PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES`` (0 keeps
-    them paused for manual resume). Backtest-drift pauses and manual kill
-    switches never auto-resume. Returns the number of new pauses.
+    Daily-loss and drawdown pauses on accounts clear once the loss or
+    drawdown no longer breaches (a new UTC day, recovered equity or a
+    raised/removed limit). Data-quality pauses on links clear when recent
+    candles are healthy again. Links paused after repeated sandbox failures
+    retry after ``PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES`` (0 keeps them
+    paused for manual resume). Backtest-drift pauses and manual kill switches
+    never auto-resume. Returns the number of new pauses.
     """
     now = now or timezone.now()
     accounts = PaperAccount.objects.filter(is_active=True).select_related("workspace")
@@ -739,15 +869,19 @@ def evaluate_paper_safety_pauses(*, workspace=None, now=None) -> int:
     for account in checked_accounts:
         reason = _daily_loss_pause_reason(
             account, now, checked_accounts, workspace_losses
-        )
+        ) or _drawdown_pause_reason(account, now)
         if account.trading_paused:
             continue
         if account.auto_paused:
-            if (
-                account.auto_pause_reason in DAILY_LOSS_PAUSE_REASONS
-                and not reason
-            ):
-                _resume_account_auto_pause(account, account.auto_pause_reason)
+            current_reason = account.auto_pause_reason
+            if current_reason not in ACCOUNT_AUTO_RESUME_REASONS:
+                continue
+            if not reason:
+                _resume_account_auto_pause(account, current_reason)
+            elif current_reason != reason:
+                _change_account_auto_pause_reason(
+                    account, current_reason, reason, now
+                )
             continue
         if reason:
             _mark_account_auto_paused(account, reason, now)
@@ -849,6 +983,8 @@ def _account_risk_evaluation(
     daily_loss_reached = (
         account.daily_loss_limit is not None and daily_loss >= account.daily_loss_limit
     )
+    drawdown = account_drawdown(account)
+    drawdown_reached = drawdown["limit_reached"]
     errors = account_risk_limit_errors(
         account=account,
         quantity=quantity,
@@ -856,15 +992,20 @@ def _account_risk_evaluation(
         price=price,
         current_quantity=current,
         daily_loss_reached=daily_loss_reached,
+        drawdown_reached=drawdown_reached,
     )
     context = {
         "current_quantity": current,
         "daily_loss": daily_loss,
         "daily_loss_reached": daily_loss_reached,
+        "peak_equity": drawdown["peak_equity"],
+        "drawdown_pct": drawdown["drawdown_pct"],
+        "drawdown_limit_reached": drawdown_reached,
         "limits": {
             "max_order_value": account.max_order_value,
             "max_position_value": account.max_position_value,
             "daily_loss_limit": account.daily_loss_limit,
+            "max_drawdown_pct": account.max_drawdown_pct,
         },
     }
     return errors, context
@@ -2919,6 +3060,7 @@ def reset_account(*, account: PaperAccount, actor=None) -> PaperAccount:
                 ]
             )
         locked.cash = locked.initial_cash
+        locked.peak_equity = locked.initial_cash
         locked.is_active = True
         locked.archived_at = None
         locked.trading_paused = False
@@ -2930,6 +3072,7 @@ def reset_account(*, account: PaperAccount, actor=None) -> PaperAccount:
         locked.save(
             update_fields=[
                 "cash",
+                "peak_equity",
                 "is_active",
                 "archived_at",
                 "trading_paused",
@@ -2975,6 +3118,7 @@ def clone_account(
         max_order_value=account.max_order_value,
         max_position_value=account.max_position_value,
         daily_loss_limit=account.daily_loss_limit,
+        max_drawdown_pct=account.max_drawdown_pct,
         created_by=actor,
     )
     record_audit_event(

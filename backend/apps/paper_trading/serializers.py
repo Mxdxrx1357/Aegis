@@ -153,6 +153,7 @@ class PaperAccountSerializer(serializers.ModelSerializer):
             "max_order_value",
             "max_position_value",
             "daily_loss_limit",
+            "max_drawdown_pct",
             "is_active",
             "archived_at",
             "trading_paused",
@@ -297,6 +298,9 @@ class PaperAccountCreateSerializer(serializers.Serializer):
     daily_loss_limit = serializers.DecimalField(
         max_digits=28, decimal_places=10, required=False, allow_null=True
     )
+    max_drawdown_pct = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False, allow_null=True
+    )
 
 
 class PaperAccountRiskLimitsSerializer(serializers.Serializer):
@@ -308,6 +312,9 @@ class PaperAccountRiskLimitsSerializer(serializers.Serializer):
     )
     daily_loss_limit = serializers.DecimalField(
         max_digits=28, decimal_places=10, required=False, allow_null=True
+    )
+    max_drawdown_pct = serializers.DecimalField(
+        max_digits=10, decimal_places=4, required=False, allow_null=True
     )
     spread_bps = serializers.DecimalField(
         max_digits=10, decimal_places=4, required=False

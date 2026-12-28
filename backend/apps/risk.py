@@ -99,6 +99,7 @@ def account_risk_limit_errors(
     price,
     current_quantity,
     daily_loss_reached: bool = False,
+    drawdown_reached: bool = False,
 ) -> dict:
     """Return limit errors for one account order; an empty dict means allowed."""
     errors = check_order_and_position_limits(
@@ -119,6 +120,14 @@ def account_risk_limit_errors(
         errors["daily_loss"] = (
             "Daily loss limit reached. New risk is blocked until the next UTC day."
         )
+    if (
+        increasing
+        and getattr(account, "max_drawdown_pct", None) is not None
+        and drawdown_reached
+    ):
+        errors["drawdown"] = (
+            "Drawdown limit reached. New risk is blocked until the drawdown recovers."
+        )
     return errors
 
 
@@ -130,6 +139,7 @@ def check_account_risk_limits(
     price,
     current_quantity,
     daily_loss_reached: bool = False,
+    drawdown_reached: bool = False,
 ) -> None:
     """Raise ``ValidationError`` when an order breaks an account risk limit."""
     errors = account_risk_limit_errors(
@@ -139,6 +149,7 @@ def check_account_risk_limits(
         price=price,
         current_quantity=current_quantity,
         daily_loss_reached=daily_loss_reached,
+        drawdown_reached=drawdown_reached,
     )
     if errors:
         raise ValidationError(errors)

@@ -53,9 +53,10 @@ from .serializers import (
     PortfolioOptimizationSerializer,
     RebalanceSimulationSerializer,
 )
-from .services import (
-    _UNSET,
-    account_snapshot,
+from .services import (
+    _UNSET,
+    account_drawdown,
+    account_snapshot,
     account_tax_lots,
     adjust_account_cash,
     bulk_paper_control,
@@ -99,12 +100,16 @@ def _get_account_or_404(workspace_id, account_id) -> PaperAccount:
     return account
 
 
-def _account_detail_payload(account: PaperAccount) -> dict:
-    snapshot = account_snapshot(account)
-    payload = PaperAccountSerializer(account).data
-    payload["cash"] = _text(snapshot["cash"])
-    payload["positions_value"] = _text(snapshot["positions_value"])
-    payload["equity"] = _text(snapshot["equity"])
+def _account_detail_payload(account: PaperAccount) -> dict:
+    snapshot = account_snapshot(account)
+    drawdown = account_drawdown(account)
+    payload = PaperAccountSerializer(account).data
+    payload["cash"] = _text(snapshot["cash"])
+    payload["positions_value"] = _text(snapshot["positions_value"])
+    payload["equity"] = _text(snapshot["equity"])
+    payload["peak_equity"] = _text(drawdown["peak_equity"])
+    payload["drawdown_pct"] = float(drawdown["drawdown_pct"])
+    payload["drawdown_limit_reached"] = drawdown["limit_reached"]
     payload["positions"] = [
         {
             "instrument_id": str(item["instrument_id"]),
@@ -163,10 +168,11 @@ class PaperAccountListCreateView(APIView):
                 spread_bps=data.get("spread_bps", "0"),
                 fill_delay_seconds=data.get("fill_delay_seconds", 0),
                 volume_limit_pct=data.get("volume_limit_pct", "0"),
-                max_order_value=data.get("max_order_value"),
-                max_position_value=data.get("max_position_value"),
-                daily_loss_limit=data.get("daily_loss_limit"),
-                created_by=request.user,
+                max_order_value=data.get("max_order_value"),
+                max_position_value=data.get("max_position_value"),
+                daily_loss_limit=data.get("daily_loss_limit"),
+                max_drawdown_pct=data.get("max_drawdown_pct"),
+                created_by=request.user,
             )
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc

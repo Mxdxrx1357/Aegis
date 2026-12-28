@@ -179,10 +179,13 @@ process. Aegis separates them:
   categories in `issues`.
 - Daily equity snapshots, shown as a chart on `/paper` and served by a history
   endpoint.
-- Three optional per-account risk limits: maximum order value, maximum
-  position value per instrument and a daily loss limit from UTC day-start
-  equity. Orders that increase risk in either direction are blocked; orders
-  that reduce or close a position still work.
+- Optional per-account risk limits: maximum order value, maximum
+  position value per instrument, a daily loss limit from UTC day-start
+  equity and a maximum drawdown percentage from a flow-adjusted equity
+  high-water mark (deposits and withdrawals do not count as drawdown).
+  Orders that increase risk in either direction are blocked; orders that
+  reduce or close a position still work. Account detail returns the peak
+  equity, current drawdown and whether the drawdown limit is reached.
 - Workspace portfolio limits across all paper accounts and strategy links:
   gross exposure, net exposure, instrument exposure, account allocation, link
   allocation and daily loss. Orders that reduce or close a position still pass.
@@ -197,10 +200,11 @@ process. Aegis separates them:
 - Workspace kill switch that pauses all automatic strategy links at once. On
   resume, links start from the newest stored candle.
 - Per-account kill switch and automatic safety pauses for accounts on daily
-  loss breaches and for links on stale data or repeated sandbox failures.
-  These safety pauses auto-resume once their cause clears (next UTC day or a
-  raised limit, healthy data, or a cooldown for repeated failures); backtest
-  drift pauses and manual kill switches stay manual.
+  loss or drawdown breaches and for links on stale data or repeated sandbox
+  failures. These safety pauses auto-resume once their cause clears (next
+  UTC day, recovered drawdown or a raised limit, healthy data, or a cooldown
+  for repeated failures); backtest drift pauses and manual kill switches
+  stay manual.
 - Paper fills are blocked when recent candle quality is not clean.
 - Automatic strategy links: when a closed candle arrives from the real-time
   Binance stream (or catch-up finds missed candles), the linked version runs

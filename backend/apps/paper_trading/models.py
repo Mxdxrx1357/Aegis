@@ -15,6 +15,7 @@ Design notes
 """
 
 import uuid
+from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -52,6 +53,13 @@ class PaperAccount(models.Model):
     )
     cash = models.DecimalField(
         max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES
+    )
+    peak_equity = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        help_text="Flow-adjusted equity high-water mark used for drawdown monitoring.",
     )
     fee_rate = models.DecimalField(
         max_digits=RATE_MAX_DIGITS,
@@ -101,6 +109,13 @@ class PaperAccount(models.Model):
         null=True,
         blank=True,
         help_text="Largest equity loss from UTC day start before new risk is blocked. Empty means no limit.",
+    )
+    max_drawdown_pct = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        help_text="Largest peak-to-trough equity drawdown in percent before new risk is blocked. Empty means no limit.",
     )
     is_active = models.BooleanField(default=True)
     archived_at = models.DateTimeField(null=True, blank=True)
@@ -173,6 +188,11 @@ class PaperAccount(models.Model):
                 condition=Q(daily_loss_limit__isnull=True) | Q(daily_loss_limit__gt=0),
                 name="paper_account_positive_daily_loss_limit",
             ),
+            models.CheckConstraint(
+                condition=Q(max_drawdown_pct__isnull=True)
+                | (Q(max_drawdown_pct__gt=0) & Q(max_drawdown_pct__lte=100)),
+                name="paper_account_valid_max_drawdown_pct",
+            ),
         ]
 
     def clean(self):
@@ -198,6 +218,12 @@ class PaperAccount(models.Model):
             value = getattr(self, field, None)
             if value is not None and value <= 0:
                 errors[field] = "Limit must be greater than zero or empty."
+        if self.max_drawdown_pct is not None and not (
+            Decimal("0") < self.max_drawdown_pct <= Decimal("100")
+        ):
+            errors["max_drawdown_pct"] = (
+                "Drawdown limit must be greater than zero and at most 100 percent, or empty."
+            )
         if errors:
             raise ValidationError(errors)
 
