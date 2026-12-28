@@ -7,6 +7,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Long-duration soak script (Phase 11). `scripts/soak.py` polls
+  `/healthz/`, `/readyz/` and `/metrics/` for a configurable duration,
+  reports failed checks and memory, thread and CPU drift from the process
+  metrics, and exits with status 1 when checks fail or memory/thread growth
+  exceeds the limits (`--max-memory-growth-mb`, `--max-thread-growth`).
+  Documented in README and the deployment guide.
 - Tamper-evident audit log hash chain (Phase 11). New audit entries are
   chained per workspace with a sequence, previous hash and SHA-256 entry hash,
   and the chain head is kept in ``AuditChainState``. Existing rows are

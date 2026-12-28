@@ -626,6 +626,24 @@ request fails. Do not use a demo account with a known password on a public
 site; create a test account instead. Raise `AUTH_LOGIN_EMAIL_RATE` only when
 repeated runs need it.
 
+For a longer endurance run against the same environment, use the soak script:
+
+```bash
+python scripts/soak.py --base-url https://trade.example.com \
+  --duration 900 --interval 5
+```
+
+The soak script needs no account. It polls `/healthz/`, `/readyz/` and
+`/metrics/`, counts failed checks and compares the first and last
+`/metrics/` samples for memory, thread and CPU drift. It exits with status 1
+on failed checks or when memory growth exceeds `--max-memory-growth-mb`
+(default 32) or thread growth exceeds `--max-thread-growth` (default 4); pass
+a negative value to disable either drift check. A reverse proxy that hides
+`/metrics/` must allow the host that runs the soak, and the check covers the
+web process that answers the scrape, not separate Celery workers. During a
+rolling deploy the first and last samples can come from different processes,
+so run it against a stable instance.
+
 ## 12. Optional seed data
 
 For a demo or staging environment only:

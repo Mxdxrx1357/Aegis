@@ -815,6 +815,21 @@ prints p50, p95, maximum latency and requests per second. It exits with status
 1 when a request fails. Use a test account and `AUTH_LOGIN_EMAIL_RATE` above
 the default for repeated runs.
 
+For a longer endurance run, use the soak script:
+
+```bash
+python scripts/soak.py --base-url http://127.0.0.1:8000 \
+  --duration 900 --interval 5
+```
+
+It polls `/healthz/`, `/readyz/` and `/metrics/` without signing in, reports
+failed checks and the drift of `aegis_process_resident_memory_bytes`,
+`aegis_process_threads` and `aegis_process_cpu_seconds_total` between the first
+and last sample, and exits with status 1 when checks fail or memory grows by
+more than `--max-memory-growth-mb` (default 32) or threads grow by more than
+`--max-thread-growth` (default 4). The process metrics describe the web
+process that answers the scrape; watch Celery workers separately.
+
 Tests never run strategy code on the host. They use `FakeStrategyRunner` and
 saved Binance fixtures. Only the opt-in real-time test makes a network call.
 

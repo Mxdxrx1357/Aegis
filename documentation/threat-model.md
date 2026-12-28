@@ -291,7 +291,10 @@ a seal.
 **T-18 Denial of service through the web tier.**
 `/healthz/` and readiness checks are cheap; throttles and timeouts bound slow
 login, signup and read paths; Gunicorn and workers have graceful shutdown and
-bounded connection handling. *Residual:* there is no global WAF, request-body
+bounded connection handling. `scripts/load_smoke.py` measures read latency
+under load, and `scripts/soak.py` polls the health, readiness and metrics
+endpoints over a long window to surface failed checks and memory or thread
+drift in the web process. *Residual:* there is no global WAF, request-body
 cap or per-IP connection limit in this repository; the proxy or ingress must
 provide them. Long-running requests (exports, large candle reads) are bounded
 by throttles.
@@ -317,7 +320,8 @@ blocking and adding image scanning is a Phase 11 follow-up.
 - The sandbox runner holds the Docker socket; isolating the runner is a host
   deployment responsibility.
 - `/metrics/` and health endpoints are unauthenticated for scraping.
-- The audit log is append-only by convention and pruned by an operator command.
+- The audit log is append-only at the model layer and tamper-evident through a
+  per-workspace hash chain; pruning is an operator command.
 - Backups are plain JSON and are only as safe as the storage the operator
   chooses.
 - The desktop packaging and local Docker defaults are for development, not for
@@ -338,7 +342,7 @@ Done: `python manage.py verify_integrity` (ADR 0071) runs
 `reconcile_paper_account` across every paper account after a restore, a crash
 or a data migration. Audit-log tamper evidence (T-15) is covered by the
 per-workspace hash chain and `python manage.py verify_audit_chain`
-(ADR 0072).
+(ADR 0072). Long-duration endurance checking is covered by `scripts/soak.py`.
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed
