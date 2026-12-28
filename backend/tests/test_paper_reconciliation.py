@@ -15,9 +15,11 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
+from apps.paper_trading.ledger import apply_cash_movement
 from apps.paper_trading.models import (
     PaperAccount,
     PaperFill,
+    PaperLedgerEntry,
     PaperOrder,
     PaperOrderEvent,
 )
@@ -122,6 +124,9 @@ class PaperReconciliationTests(PaperReconciliationBaseTests):
         self.assertEqual(report["stored_cash"], report["computed_cash"])
         self.assertEqual(report["order_count"], 5)
         self.assertEqual(report["event_count"], 5 + 4 + 5 + 6 + 5)
+        self.assertEqual(report["ledger_entry_count"], 3)
+        self.assertEqual(report["ledger_issues"], [])
+        self.assertEqual(report["net_adjustments"], Decimal("0"))
         self.assertEqual(report["fill_count"], 2)
         self.assertEqual(report["buy_count"], 2)
         self.assertEqual(report["open_orders"], 1)
@@ -168,9 +173,15 @@ class PaperReconciliationTests(PaperReconciliationBaseTests):
         )
         fill = order.fills.get()
         PaperFill.objects.filter(pk=fill.pk).update(quantity=Decimal("1"))
-        # Rebalance stored cash to the tampered fill so only the order is wrong.
+        # Keep cash and the ledger in step with the tampered fill so only the
+        # order and its fill event are inconsistent.
         PaperAccount.objects.filter(pk=self.account.pk).update(
             cash=Decimal("10000") - Decimal("100") - Decimal("0.2")
+        )
+        PaperLedgerEntry.objects.filter(fill=fill).update(
+            quantity=Decimal("1"),
+            amount=Decimal("-100.2"),
+            balance_after=Decimal("9899.8"),
         )
 
         report = self.reconcile()
@@ -301,15 +312,24 @@ class PaperReconciliationTests(PaperReconciliationBaseTests):
             quantity=Decimal("1"),
             limit_price=Decimal("90"),
         )
-        PaperFill.objects.create(
+        fill = PaperFill.objects.create(
             order=order,
             quantity=Decimal("0.5"),
             price=Decimal("90"),
             fee=Decimal("0.045"),
             filled_at=timezone.now(),
         )
-        PaperAccount.objects.filter(pk=self.account.pk).update(
-            cash=Decimal("10000") - Decimal("45") - Decimal("0.045")
+        # Record the injected fill in the ledger too so only the order's status
+        # and event log are wrong.
+        apply_cash_movement(
+            self.account,
+            PaperLedgerEntry.EntryType.TRADE,
+            Decimal("10000") - Decimal("45") - Decimal("0.045") - self.account.cash,
+            fee=Decimal("0.045"),
+            quantity=Decimal("0.5"),
+            price=Decimal("90"),
+            order=order,
+            fill=fill,
         )
 
         report = self.reconcile()
@@ -351,6 +371,8 @@ class PaperReconciliationTests(PaperReconciliationBaseTests):
         self.assertEqual(response.data["issues"], [])
         self.assertEqual(response.data["order_count"], 1)
         self.assertEqual(response.data["event_count"], 4)
+        self.assertEqual(response.data["ledger_entry_count"], 1)
+        self.assertEqual(response.data["ledger_issues"], [])
         self.assertEqual(response.data["open_orders"], 1)
         self.assertEqual(response.data["order_issues"], [])
 
@@ -544,20 +566,28 @@ class OrderFailureRecoveryTests(PaperReconciliationBaseTests):
 
 
 class LegacyOrderBackfillTests(PaperReconciliationBaseTests):
-    def _backfill(self):
+    def _load_migration(self, filename, module_name):
         path = (
             Path(__file__).resolve().parents[1]
             / "apps"
             / "paper_trading"
             / "migrations"
-            / "0013_backfill_paper_order_events.py"
+            / filename
         )
-        spec = importlib.util.spec_from_file_location(
-            "paper_order_event_backfill", path
-        )
+        spec = importlib.util.spec_from_file_location(module_name, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module.backfill_order_events
+        return module
+
+    def _backfill(self):
+        return self._load_migration(
+            "0013_backfill_paper_order_events.py", "paper_order_event_backfill"
+        ).backfill_order_events
+
+    def _backfill_ledger(self):
+        return self._load_migration(
+            "0014_paperledgerentry.py", "paper_cash_ledger_backfill"
+        ).backfill_cash_ledger
 
     def test_backfill_reconstructs_legacy_order_lifecycle(self):
         now = timezone.now()
@@ -605,24 +635,33 @@ class LegacyOrderBackfillTests(PaperReconciliationBaseTests):
         PaperAccount.objects.filter(pk=self.account.pk).update(
             cash=Decimal("10000") - Decimal("200.2") - Decimal("100.1")
         )
+        # Simulate a pre-0014 account that predates the cash ledger.
+        PaperLedgerEntry.objects.filter(account=self.account).delete()
 
         before = self.reconcile()
         self.assertFalse(before["ok"])
-        self.assertEqual(before["issues"], ["missing_event_log"])
+        self.assertIn("missing_event_log", before["issues"])
+        self.assertIn("missing_ledger", before["issues"])
         self.assertEqual(before["event_count"], 0)
+        self.assertEqual(before["ledger_entry_count"], 0)
         self.assertEqual(len(before["order_issues"]), 3)
 
         backfill = self._backfill()
         backfill(django_apps, None)
         # Re-running the data migration must not add duplicate events.
         backfill(django_apps, None)
+        ledger_backfill = self._backfill_ledger()
+        ledger_backfill(django_apps, None)
+        ledger_backfill(django_apps, None)
 
         after = self.reconcile()
         self.assertTrue(after["ok"])
         self.assertEqual(after["issues"], [])
+        self.assertEqual(after["ledger_issues"], [])
         self.assertEqual(after["order_issues"], [])
         self.assertEqual(after["order_count"], 3)
         self.assertEqual(after["event_count"], 4 + 5 + 6)
+        self.assertEqual(after["ledger_entry_count"], 3)
 
         self.assertEqual(
             event_types(legacy_pending),
@@ -674,12 +713,15 @@ class LegacyOrderBackfillTests(PaperReconciliationBaseTests):
         PaperAccount.objects.filter(pk=self.account.pk).update(
             cash=Decimal("10000") - Decimal("100.1")
         )
+        PaperLedgerEntry.objects.filter(account=self.account).delete()
 
         self._backfill()(django_apps, None)
+        self._backfill_ledger()(django_apps, None)
 
         report = self.reconcile()
         self.assertFalse(report["ok"])
-        self.assertIn("order_fill_mismatch", report["issues"])
+        self.assertEqual(report["ledger_issues"], [])
+        self.assertEqual(report["issues"], ["order_fill_mismatch"])
         codes = {issue["code"] for issue in report["order_issues"]}
         self.assertIn("filled_quantity_mismatch", codes)
         self.assertNotIn("missing_event_log", codes)

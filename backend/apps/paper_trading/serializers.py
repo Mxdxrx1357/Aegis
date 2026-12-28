@@ -4,13 +4,45 @@ from rest_framework import serializers
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 
-from .models import PaperAccount, PaperFill, PaperOrder, PaperOrderEvent, PaperStrategyLink
+from .models import (
+    PaperAccount,
+    PaperFill,
+    PaperLedgerEntry,
+    PaperOrder,
+    PaperOrderEvent,
+    PaperStrategyLink,
+)
 
 
 class PaperFillSerializer(serializers.ModelSerializer):
     class Meta:
         model = PaperFill
         fields = ["id", "quantity", "price", "fee", "filled_at"]
+        read_only_fields = fields
+
+
+class PaperLedgerEntrySerializer(serializers.ModelSerializer):
+    order_id = serializers.UUIDField(read_only=True, allow_null=True)
+    fill_id = serializers.UUIDField(read_only=True, allow_null=True)
+    created_by_id = serializers.UUIDField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = PaperLedgerEntry
+        fields = [
+            "id",
+            "sequence",
+            "entry_type",
+            "amount",
+            "balance_after",
+            "fee",
+            "quantity",
+            "price",
+            "order_id",
+            "fill_id",
+            "reason",
+            "created_by_id",
+            "created_at",
+        ]
         read_only_fields = fields
 
 

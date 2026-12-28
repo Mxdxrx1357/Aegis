@@ -168,10 +168,15 @@ process. Aegis separates them:
   cannot change, the unfilled remainder of a partial fill can be cancelled,
   and an optional `expires_at` expires open orders automatically. Replays
   with the same `client_order_id` never duplicate fills or events.
-- Account reconciliation compares stored cash with fill history and checks
-  each order's fills, status and event log. Healthy open and terminal orders
-  are counted, not flagged, and defects are returned per order in
-  `order_issues` with categories in `issues`.
+- Append-only cash ledger: every opening deposit, trade settlement and
+  manual adjustment on an account is recorded in order with its signed
+  amount, fee, resulting balance and optional order, fill and reason.
+  `GET .../ledger/` lists the entries.
+- Account reconciliation derives cash from the cash ledger, compares it with
+  stored cash and checks each order's fills, status and event log. Healthy
+  open and terminal orders are counted, not flagged, and defects are returned
+  per order in `order_issues` and per ledger entry in `ledger_issues` with
+  categories in `issues`.
 - Daily equity snapshots, shown as a chart on `/paper` and served by a history
   endpoint.
 - Three optional per-account risk limits: maximum order value, maximum
@@ -893,7 +898,8 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/paper/portfolio/` | Read workspace portfolio limits and exposures |
 | PATCH | `/api/v1/workspaces/{workspace_id}/paper/portfolio/` | Set workspace portfolio limits |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/portfolio/simulate/` | Simulate target weights and report limit breaches without placing orders |
-| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/reconciliation/` | Compare stored cash, orders, fills and lifecycle events |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/ledger/` | List append-only cash ledger entries in sequence order |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/reconciliation/` | Compare stored cash, ledger, orders, fills and lifecycle events |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List orders with fills and lifecycle events |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order. Optional `client_order_id` and `expires_at` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/` | One order with fills and lifecycle events |

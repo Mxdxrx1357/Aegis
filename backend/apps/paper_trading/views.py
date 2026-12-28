@@ -22,7 +22,13 @@ from apps.strategies.models import StrategyVersion
 from apps.workspaces.access import get_membership_or_404, require_write_role
 from apps.workspaces.services import update_portfolio_limits
 
-from .models import PaperAccount, PaperOrder, PaperStrategyLink, PaperTradingControl
+from .models import (
+    PaperAccount,
+    PaperLedgerEntry,
+    PaperOrder,
+    PaperStrategyLink,
+    PaperTradingControl,
+)
 from .performance import link_performance, performance_attribution
 from .serializers import (
     PaperAccountArchiveSerializer,
@@ -33,7 +39,8 @@ from .serializers import (
     PaperAccountRiskLimitsSerializer,
     PaperAccountSerializer,
     PaperBulkControlSerializer,
-    PaperControlSerializer,
+    PaperControlSerializer,
+    PaperLedgerEntrySerializer,
     PaperOrderCreateSerializer,
     PaperOrderSerializer,
     PaperStrategyLinkCreateSerializer,
@@ -909,7 +916,7 @@ class PaperPortfolioOptimizeView(APIView):
 
 
 class PaperAccountReconciliationView(APIView):
-    """Compare stored paper cash and derived positions with fill history."""
+    """Compare stored paper cash, orders, fills and the cash ledger."""
 
     permission_classes = [IsAuthenticated]
 
@@ -917,3 +924,15 @@ class PaperAccountReconciliationView(APIView):
         get_membership_or_404(request.user, workspace_id)
         account = _get_account_or_404(workspace_id, account_id)
         return Response(reconcile_paper_account(account))
+
+
+class PaperAccountLedgerView(APIView):
+    """List the append-only cash ledger entries for one paper account."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, account_id):
+        get_membership_or_404(request.user, workspace_id)
+        account = _get_account_or_404(workspace_id, account_id)
+        entries = PaperLedgerEntry.objects.filter(account=account).order_by("sequence")
+        return Response(PaperLedgerEntrySerializer(entries, many=True).data)

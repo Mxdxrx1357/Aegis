@@ -704,5 +704,111 @@ class PaperFill(models.Model):
             ),
         ]
 
+
     def __str__(self) -> str:
         return f"{self.quantity} @ {self.price}"
+
+
+class PaperLedgerEntry(models.Model):
+    """An append-only cash ledger entry for a paper account."""
+
+    class EntryType(models.TextChoices):
+        INITIAL_DEPOSIT = "initial_deposit", "Initial deposit"
+        TRADE = "trade", "Trade settlement"
+        ADJUSTMENT = "adjustment", "Manual adjustment"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        PaperAccount,
+        on_delete=models.CASCADE,
+        related_name="ledger_entries",
+    )
+    sequence = models.PositiveIntegerField(
+        help_text="1-based position in this account's cash ledger."
+    )
+    entry_type = models.CharField(max_length=20, choices=EntryType.choices)
+    amount = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        help_text="Signed cash change: positive credits cash, negative debits it.",
+    )
+    balance_after = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        help_text="Account cash after applying this entry.",
+    )
+    fee = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        default="0",
+    )
+    quantity = models.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS,
+        decimal_places=QUANTITY_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    price = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    order = models.ForeignKey(
+        PaperOrder,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="ledger_entries",
+    )
+    fill = models.OneToOneField(
+        PaperFill,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="ledger_entry",
+    )
+    reason = models.CharField(max_length=200, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="paper_ledger_entries",
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["account", "sequence"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "sequence"],
+                name="paper_ledger_unique_sequence",
+            ),
+            models.CheckConstraint(
+                condition=Q(sequence__gt=0),
+                name="paper_ledger_positive_sequence",
+            ),
+            models.CheckConstraint(
+                condition=Q(entry_type__in=["initial_deposit", "trade", "adjustment"]),
+                name="paper_ledger_valid_type",
+            ),
+            models.CheckConstraint(
+                condition=Q(fee__gte=0),
+                name="paper_ledger_non_negative_fee",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["account", "sequence"],
+                name="paper_ledger_acct_seq_idx",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding is False:
+            raise ValueError("Paper ledger entries are append-only.")
+        return super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.account_id} #{self.sequence} {self.entry_type} {self.amount}"

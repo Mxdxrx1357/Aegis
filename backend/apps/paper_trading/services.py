@@ -44,10 +44,12 @@ from apps.workspaces.services import (
     resolve_alerts,
 )
 
+from .ledger import apply_cash_movement, record_initial_deposit
 from .models import (
     PaperAccount,
     PaperEquitySnapshot,
     PaperFill,
+    PaperLedgerEntry,
     PaperOrder,
     PaperOrderEvent,
     PaperStrategyLink,
@@ -223,6 +225,7 @@ def create_account(
             **execution,
             **limits,
         )
+        record_initial_deposit(account, actor=created_by)
         record_audit_event(
             workspace=workspace,
             action="paper_account.created",
@@ -436,6 +439,19 @@ def _day_start_equity(account: PaperAccount, day_start) -> Decimal:
             cash += fill.quantity * fill.price - fill.fee
             quantities[instrument.id] = quantities.get(instrument.id, Decimal("0")) - fill.quantity
         last_prices[instrument.id] = fill.price
+    # Manual cash adjustments before the day boundary also move starting cash.
+    cash += sum(
+        (
+            entry.amount
+            for entry in PaperLedgerEntry.objects.filter(
+                account=account,
+                entry_type=PaperLedgerEntry.EntryType.ADJUSTMENT,
+                created_at__lt=day_start,
+            )
+        ),
+        Decimal("0"),
+    )
+    cash = _money(cash)
     start_equity = cash
     for instrument_id, quantity in quantities.items():
         if quantity == 0:
@@ -1518,11 +1534,10 @@ def _fill_order(
         total = _money(notional + fee)
         if account.cash < total:
             raise ValidationError({"quantity": "Insufficient cash for this order."})
-        account.cash = _money(account.cash - total)
+        cash_delta = -total
     else:
         # Selling can reduce a long, open a short or grow a short.
-        account.cash = _money(account.cash + notional - fee)
-    account.save(update_fields=["cash", "updated_at"])
+        cash_delta = _money(notional - fee)
     order.filled_at = now
     fill = PaperFill.objects.create(
         order=order,
@@ -1530,6 +1545,17 @@ def _fill_order(
         price=price,
         fee=fee,
         filled_at=now,
+    )
+    apply_cash_movement(
+        account,
+        PaperLedgerEntry.EntryType.TRADE,
+        cash_delta,
+        fee=fee,
+        quantity=quantity,
+        price=price,
+        order=order,
+        fill=fill,
+        at=now,
     )
     new_status = (
         PaperOrder.Status.PARTIALLY_FILLED
@@ -2646,6 +2672,7 @@ def reset_account(*, account: PaperAccount, actor=None) -> PaperAccount:
     """Clear orders, fills, snapshots and pause state; keep linked strategies."""
     with transaction.atomic():
         locked = PaperAccount.objects.select_for_update().get(pk=account.pk)
+        PaperLedgerEntry.objects.filter(account=locked).delete()
         PaperOrder.objects.filter(account=locked).delete()
         PaperEquitySnapshot.objects.filter(account=locked).delete()
         links = PaperStrategyLink.objects.select_for_update().filter(account=locked)
@@ -2706,6 +2733,7 @@ def reset_account(*, account: PaperAccount, actor=None) -> PaperAccount:
                 "updated_at",
             ]
         )
+        record_initial_deposit(locked, actor=actor)
         record_audit_event(
             workspace=locked.workspace,
             action="paper_account.reset",
@@ -2804,14 +2832,15 @@ def adjust_account_cash(
         raise ValidationError({"reason": "Reason is required for a cash adjustment."})
     with transaction.atomic():
         locked = PaperAccount.objects.select_for_update().get(pk=account.pk)
-        new_cash = _money(locked.cash + delta)
-        if new_cash < 0:
-            raise ValidationError(
-                {"amount": "Cash adjustment would make the account cash negative."}
-            )
         old_cash = locked.cash
-        locked.cash = new_cash
-        locked.save(update_fields=["cash", "updated_at"])
+        apply_cash_movement(
+            locked,
+            PaperLedgerEntry.EntryType.ADJUSTMENT,
+            delta,
+            reason=reason,
+            actor=actor,
+        )
+        new_cash = locked.cash
         record_audit_event(
             workspace=locked.workspace,
             action="paper_account.cash_adjusted",
@@ -3532,15 +3561,136 @@ def _order_reconciliation_issues(order, fills, fill_total) -> list[tuple[str, st
     return issues
 
 
+LEDGER_ISSUE_CATEGORIES = {
+    "missing_ledger": "missing_ledger",
+    "ledger_sequence_gap": "ledger_mismatch",
+    "initial_deposit_mismatch": "ledger_mismatch",
+    "ledger_balance_mismatch": "ledger_mismatch",
+    "fill_ledger_mismatch": "ledger_mismatch",
+}
+
+
+def _ledger_reconciliation_issues(
+    account, entries, fills_by_id
+) -> tuple[list[dict], Decimal]:
+    """Check the cash ledger against account funding and stored fills."""
+    issues: list[dict] = []
+
+    def add(code, detail):
+        issues.append({"code": code, "detail": detail})
+
+    if not entries:
+        add("missing_ledger", "The account has no cash ledger entries.")
+        return issues, Decimal("0")
+
+    sequences = [entry.sequence for entry in entries]
+    if sequences != list(range(1, len(entries) + 1)):
+        add(
+            "ledger_sequence_gap",
+            f"Ledger sequences are {sequences}, expected 1..{len(entries)}.",
+        )
+    first = entries[0]
+    if first.entry_type != PaperLedgerEntry.EntryType.INITIAL_DEPOSIT:
+        add(
+            "initial_deposit_mismatch",
+            "The first ledger entry is not the initial deposit.",
+        )
+    elif _money(first.amount) != _money(account.initial_cash):
+        add(
+            "initial_deposit_mismatch",
+            f"Initial deposit is {first.amount}, expected {account.initial_cash}.",
+        )
+    extra_deposits = [
+        entry.sequence
+        for entry in entries[1:]
+        if entry.entry_type == PaperLedgerEntry.EntryType.INITIAL_DEPOSIT
+    ]
+    if extra_deposits:
+        add(
+            "initial_deposit_mismatch",
+            f"Unexpected initial deposit entries at sequences {extra_deposits}.",
+        )
+
+    running = Decimal("0")
+    balance_issues = []
+    for entry in entries:
+        running += entry.amount
+        if _money(entry.balance_after) != _money(running):
+            balance_issues.append(
+                f"sequence {entry.sequence} shows {entry.balance_after}, "
+                f"expected {_money(running)}"
+            )
+    if balance_issues:
+        add(
+            "ledger_balance_mismatch",
+            "Stored ledger balances disagree with the running sum: "
+            + "; ".join(balance_issues[:5])
+            + ("." if len(balance_issues) <= 5 else "; ..."),
+        )
+
+    trade_entries = {}
+    for entry in entries:
+        if entry.entry_type != PaperLedgerEntry.EntryType.TRADE:
+            continue
+        if entry.fill_id is None or entry.fill_id not in fills_by_id:
+            add(
+                "fill_ledger_mismatch",
+                f"Ledger sequence {entry.sequence} is a trade not linked to one "
+                "of this account's fills.",
+            )
+            continue
+        trade_entries[entry.fill_id] = entry
+
+    for fill_id, (order, fill) in fills_by_id.items():
+        entry = trade_entries.get(fill_id)
+        if entry is None:
+            add(
+                "fill_ledger_mismatch",
+                f"Fill {fill_id} has no matching trade ledger entry.",
+            )
+            continue
+        fee = fill.fee or Decimal("0")
+        notional = fill.quantity * fill.price
+        expected_amount = (
+            -(notional + fee)
+            if order.side == PaperOrder.Side.BUY
+            else notional - fee
+        )
+        mismatches = []
+        if _money(entry.amount) != _money(expected_amount):
+            mismatches.append(
+                f"amount {entry.amount} != expected {_money(expected_amount)}"
+            )
+        if _money(entry.fee) != _money(fee):
+            mismatches.append(f"fee {entry.fee} != fill fee {fee}")
+        if entry.quantity != fill.quantity:
+            mismatches.append(
+                f"quantity {entry.quantity} != fill quantity {fill.quantity}"
+            )
+        if entry.price != fill.price:
+            mismatches.append(f"price {entry.price} != fill price {fill.price}")
+        if entry.order_id != order.id:
+            mismatches.append("order reference differs from the fill's order")
+        if mismatches:
+            add(
+                "fill_ledger_mismatch",
+                f"Trade ledger entry for fill {fill_id}: "
+                + "; ".join(mismatches)
+                + ".",
+            )
+
+    ledger_cash = _money(sum((entry.amount for entry in entries), Decimal("0")))
+    return issues, ledger_cash
+
+
 def reconcile_paper_account(account: PaperAccount) -> dict:
-    """Compare stored cash, orders, fills and positions with the event log."""
+    """Compare stored cash, orders, fills and the cash ledger."""
     orders = list(
         PaperOrder.objects.filter(account=account)
         .select_related("instrument")
         .prefetch_related("fills", "events")
         .order_by("created_at", "id")
     )
-    computed_cash = account.initial_cash
     total_fees = Decimal("0")
     buy_count = 0
     sell_count = 0
@@ -3548,6 +3698,7 @@ def reconcile_paper_account(account: PaperAccount) -> dict:
     event_count = 0
     status_counts = {value: 0 for value in PaperOrder.Status.values}
     order_issues = []
+    fills_by_id = {}
     for order in orders:
         status_counts[order.status] = status_counts.get(order.status, 0) + 1
         fills = list(order.fills.all())
@@ -3556,14 +3707,12 @@ def reconcile_paper_account(account: PaperAccount) -> dict:
         fill_total = Decimal("0")
         for fill in fills:
             fill_total += fill.quantity
-            notional = fill.quantity * fill.price
+            fills_by_id[fill.id] = (order, fill)
             fee = fill.fee or Decimal("0")
             total_fees += fee
             if order.side == PaperOrder.Side.BUY:
-                computed_cash -= notional + fee
                 buy_count += 1
             else:
-                computed_cash += notional - fee
                 sell_count += 1
         for code, detail in _order_reconciliation_issues(order, fills, fill_total):
             order_issues.append(
@@ -3574,21 +3723,39 @@ def reconcile_paper_account(account: PaperAccount) -> dict:
                 }
             )
 
+    ledger_entries = list(
+        PaperLedgerEntry.objects.filter(account=account).order_by("sequence")
+    )
+    ledger_issues, computed_cash = _ledger_reconciliation_issues(
+        account, ledger_entries, fills_by_id
+    )
     computed_cash = _money(computed_cash)
     issues = []
     if computed_cash != account.cash:
         issues.append("cash_mismatch")
-    order_categories = sorted(
-        {
-            ORDER_ISSUE_CATEGORIES.get(item["code"], "order_mismatch")
-            for item in order_issues
-        }
+    issue_categories = {
+        ORDER_ISSUE_CATEGORIES.get(item["code"], "order_mismatch")
+        for item in order_issues
+    }
+    issue_categories.update(
+        LEDGER_ISSUE_CATEGORIES.get(item["code"], "ledger_mismatch")
+        for item in ledger_issues
     )
-    issues.extend(order_categories)
+    issues.extend(sorted(issue_categories))
     open_orders = status_counts[PaperOrder.Status.PENDING] + status_counts[
         PaperOrder.Status.PARTIALLY_FILLED
     ]
     positions = _positions_for(account)
+    net_adjustments = _money(
+        sum(
+            (
+                entry.amount
+                for entry in ledger_entries
+                if entry.entry_type == PaperLedgerEntry.EntryType.ADJUSTMENT
+            ),
+            Decimal("0"),
+        )
+    )
     return {
         "account_id": str(account.id),
         "name": account.name,
@@ -3602,6 +3769,9 @@ def reconcile_paper_account(account: PaperAccount) -> dict:
         "sell_count": sell_count,
         "order_count": len(orders),
         "event_count": event_count,
+        "ledger_entry_count": len(ledger_entries),
+        "net_adjustments": net_adjustments,
+        "ledger_issues": ledger_issues,
         "pending_orders": open_orders,
         "open_orders": open_orders,
         "partially_filled_orders": status_counts[PaperOrder.Status.PARTIALLY_FILLED],

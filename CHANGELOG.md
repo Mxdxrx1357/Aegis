@@ -7,6 +7,18 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Append-only paper cash ledger (M5). New `PaperLedgerEntry` rows record
+  every cash movement on a simulated account (`initial_deposit`, `trade`
+  or `adjustment`) with a per-account sequence, signed amount, fee, balance
+  after the entry and optional order, fill and reason. Fills, manual cash
+  adjustments, account creation, cloning and reset all write ledger entries
+  in the same transaction as the cash change, and entries cannot be updated.
+  Reconciliation now derives cash from the ledger, adds `ledger_entry_count`,
+  `net_adjustments` and per-entry `ledger_issues`, and reports
+  `missing_ledger` and `ledger_mismatch` categories; migration
+  `paper_trading.0014` reconstructs the ledger for existing accounts. New
+  `GET .../paper/accounts/{account_id}/ledger/` lists entries in order. See
+  ADR 0058.
 - Paper account reconciliation and order recovery (M4). `reconcile_paper_account`
   now checks every order's fills and status against its lifecycle event log
   as well as stored cash versus fills, reports per-order `order_issues`
