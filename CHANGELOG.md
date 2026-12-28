@@ -7,6 +7,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Documented shared proxy limits for multi-worker deployments (Phase 12).
+  The deployment guide's HTTPS reverse proxy section now shows per-IP Nginx
+  rate limits for the auth and API paths, connection caps, request-body caps
+  and proxy timeouts, notes that standard Caddy needs the `rate_limit`
+  module, and explains keeping `X-Forwarded-For` trusted and the frontend
+  port private. The threat model points T-01 and T-18 at it.
 - End-to-end platform acceptance test (Phase 12).
   `backend/tests/test_platform_acceptance.py` drives one clean deployment
   through the central workflow: adapter ingestion with invalid rows rejected,

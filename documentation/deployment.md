@@ -171,6 +171,68 @@ every public URL. If the proxy terminates TLS, forward the original scheme so
 Django sees HTTPS. The frontend server sends API requests to Django on the
 internal network, so it does not need a second public backend host.
 
+### Shared rate limits and request bounds at the proxy
+
+The application throttles (login per IP and per email, signup, password reset,
+candle reads and backtest submissions) are per-process counters: each Gunicorn
+worker or web replica counts on its own, so several workers multiply the
+effective limit. For internet-facing multi-worker deployments, enforce shared
+per-IP limits at the reverse proxy or load balancer as well. Nginx has these
+built in; a starting point:
+
+```nginx
+# http block
+limit_req_zone $binary_remote_addr zone=aegis_auth:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=aegis_api:10m rate=600r/m;
+limit_conn_zone $binary_remote_addr zone=aegis_conn:10m;
+
+server {
+    listen 443 ssl;
+    server_name trade.example.com;
+    # ... TLS settings ...
+    client_max_body_size 1m;
+    limit_conn aegis_conn 20;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+
+    location ~ ^/(api/v1/auth/(login|signup|password)|admin/login) {
+        limit_req zone=aegis_auth burst=10 nodelay;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://127.0.0.1:3000;
+    }
+
+    location / {
+        limit_req zone=aegis_api burst=120 nodelay;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://127.0.0.1:3000;
+    }
+}
+```
+
+Standard Caddy has no built-in rate limiter: plug in the `rate_limit` module
+(`caddy-ratelimit`) or keep Nginx or a cloud load balancer in front. Caddy's
+built-in body-size cap is:
+
+```caddyfile
+trade.example.com {
+    request_body {
+        max_size 1MB
+    }
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+Cloud load balancers and CDNs usually offer per-IP rate rules, body-size
+limits and connection limits; configure at least the auth endpoints
+(`/api/v1/auth/login/`, `/api/v1/auth/signup/`, password reset) and the
+`/api/` paths. 1 MB is well above the JSON API bodies the app accepts (it has
+no file-upload endpoints); lower it if your deployment needs less. Keep the
+frontend port private and let only the proxy set `X-Forwarded-For` so clients
+cannot bypass or spoof the limits. Record the limits you chose with the
+deployment configuration.
+
 ## 6. Sandbox and strategy execution
 
 Only the `runner` service mounts `/var/run/docker.sock`. It exposes a narrow

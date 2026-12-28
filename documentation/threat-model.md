@@ -107,8 +107,9 @@ Throttles cap login attempts per IP (`AUTH_LOGIN_IP_RATE`, default 10/min) and
 per email (`AUTH_LOGIN_EMAIL_RATE`, default 5/min); signup allows 10/hour and
 password reset 5/hour. Passwords use Django's default hasher. Password reset
 tokens are single-use and expire. *Residual:* throttles are per-process cache
-counters, so several web workers multiply the effective limit; put a shared
-rate limit at the proxy for internet-facing deployments. Optional TOTP
+counters, so several web workers multiply the effective limit; the deployment
+guide's HTTPS reverse proxy section shows shared per-IP proxy limits for
+internet-facing deployments. Optional TOTP
 two-factor (`TwoFactorChallenge`, setup/enable/disable/login views) and
 workspace SSO (Google, Microsoft, generic OIDC) reduce the chance a stolen
 password is enough.
@@ -303,8 +304,10 @@ under load, and `scripts/soak.py` polls the health, readiness and metrics
 endpoints over a long window to surface failed checks and memory or thread
 drift in the web process. *Residual:* there is no global WAF, request-body
 cap or per-IP connection limit in this repository; the proxy or ingress must
-provide them. Long-running requests (exports, large candle reads) are bounded
-by throttles.
+provide them, and the deployment guide's HTTPS reverse proxy section gives a
+starting configuration (shared per-IP rate limits, connection caps, body-size
+caps and proxy timeouts). Long-running requests (exports, large candle reads)
+are bounded by throttles.
 
 **T-19 Dependency, image or CI supply chain compromise.**
 The sandbox base image is pinned by digest, frontend dependencies are pinned in
@@ -340,10 +343,11 @@ Phase 11 tracks the controls that are still thin:
 
 1. Make the advisory dependency scan blocking once its baseline is clean and
    add container/base-image scanning in CI (T-19).
-2. Consolidated fault-injection tests: worker crash and lease recovery,
-   network interruption, backup corruption and resource exhaustion.
-3. Shared rate limiting or documented proxy limits for multi-worker
-   deployments (T-01).
+2. Remaining fault-injection tests: network interruption and resource
+   exhaustion. Worker crash recovery and expired job leases are covered by
+   `backend/tests/test_platform_acceptance.py`; atomic backup writes and
+   restore-drill checks are covered by `backend/tests/test_backup_storage_failures.py`
+   and `backend/tests/test_feature_coverage.py`.
 
 Done: `python manage.py verify_integrity` (ADR 0071) runs
 `reconcile_paper_account` across every paper account after a restore, a crash
@@ -352,12 +356,14 @@ per-workspace hash chain and `python manage.py verify_audit_chain`
 (ADR 0072). Long-duration endurance checking is covered by `scripts/soak.py`,
 and key rotation commands and stale-secret alerts are covered by
 `backend/tests/test_secret_rotation.py` and the deployment guide's secrets
-management section. The end-to-end platform acceptance workflow (Phase 12) is
-covered by `backend/tests/test_platform_acceptance.py`: adapter ingestion,
-independent strategy links, risk blocking and recovery, worker interruption
-with stale bar claims and expired job leases, duplicate suppression and
-reconstruction from order events, the ledger, reconciliation and the audit
-hash chain.
+management section. Shared proxy rate limits, connection caps, request-body
+caps and timeouts for multi-worker deployments are documented in the
+deployment guide's "HTTPS reverse proxy" section (T-01, T-18). The end-to-end
+platform acceptance workflow (Phase 12) is covered by
+`backend/tests/test_platform_acceptance.py`: adapter ingestion, independent
+strategy links, risk blocking and recovery, worker interruption with stale bar
+claims and expired job leases, duplicate suppression and reconstruction from
+order events, the ledger, reconciliation and the audit hash chain.
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed
