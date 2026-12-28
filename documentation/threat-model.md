@@ -242,9 +242,12 @@ relies on the broker's prices for execution.
 Candle reads are throttled (60/min), backtest submission 60/hour, Celery
 queues are isolated per workload (default, backtests, maintenance), and
 workers run with `CELERY_WORKER_PREFETCH_MULTIPLIER=1`. Sandbox runs have their
-own CPU, memory and time limits. *Residual:* a single workspace can still
-occupy worker capacity for a long backtest; operator-level queue pause or
-killing the task is the recourse.
+own CPU, memory and time limits. Backtest ranges are capped at
+`MAX_BACKTEST_CANDLES` (5000 candles) for both the main timeframe and the
+`signal_timeframe` range, checked when the run is created and again when the
+worker loads candles; the simulation engine enforces the same cap. *Residual:*
+a single workspace can still occupy worker capacity for a long backtest;
+operator-level queue pause or killing the task is the recourse.
 
 ### 6.5 Operations, data at rest and recovery (repudiation, destruction)
 
@@ -343,11 +346,16 @@ Phase 11 tracks the controls that are still thin:
 
 1. Make the advisory dependency scan blocking once its baseline is clean and
    add container/base-image scanning in CI (T-19).
-2. Remaining fault-injection tests: network interruption and resource
-   exhaustion. Worker crash recovery and expired job leases are covered by
+2. Remaining fault-injection test: a network interruption (market-data
+   provider fallback and real-time stream reconnect). Worker crash recovery
+   and expired job leases are covered by
    `backend/tests/test_platform_acceptance.py`; atomic backup writes and
-   restore-drill checks are covered by `backend/tests/test_backup_storage_failures.py`
-   and `backend/tests/test_feature_coverage.py`.
+   restore-drill checks are covered by
+   `backend/tests/test_backup_storage_failures.py` and
+   `backend/tests/test_feature_coverage.py`; resource exhaustion (backtest
+   range caps, sandbox and paper concurrency) is covered by
+   `backend/tests/test_resource_limits.py` and
+   `backend/tests/test_sandbox_concurrency.py`.
 
 Done: `python manage.py verify_integrity` (ADR 0071) runs
 `reconcile_paper_account` across every paper account after a restore, a crash

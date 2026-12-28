@@ -225,6 +225,22 @@ def _validate_inputs(
                 )
             }
         )
+    if signal_timeframe and signal_timeframe != timeframe:
+        signal_total = Candle.objects.filter(
+            instrument=instrument,
+            timeframe=signal_timeframe,
+            timestamp__gte=start,
+            timestamp__lte=end,
+        ).count()
+        if signal_total > MAX_BACKTEST_CANDLES:
+            raise ValidationError(
+                {
+                    "signal_timeframe": (
+                        f"The signal range has {signal_total} candles. "
+                        f"Limit it to {MAX_BACKTEST_CANDLES} candles."
+                    )
+                }
+            )
     return dict(parameters)
 
 
@@ -493,14 +509,23 @@ def _compute_run(run: BacktestRun, *, runner: StrategyRunner):
             run.save(update_fields=["candle_snapshot", "updated_at"])
     signal_candles = candles
     if run.signal_timeframe and run.signal_timeframe != run.timeframe:
-        signal_candles = list(
-            Candle.objects.filter(
-                instrument=run.instrument,
-                timeframe=run.signal_timeframe,
-                timestamp__gte=run.start,
-                timestamp__lte=run.end,
-            ).order_by("timestamp")
-        )
+        signal_query = Candle.objects.filter(
+            instrument=run.instrument,
+            timeframe=run.signal_timeframe,
+            timestamp__gte=run.start,
+            timestamp__lte=run.end,
+        ).order_by("timestamp")
+        signal_total = signal_query.count()
+        if signal_total > MAX_BACKTEST_CANDLES:
+            raise ValidationError(
+                {
+                    "signal_timeframe": (
+                        f"The signal range has {signal_total} candles. "
+                        f"Limit it to {MAX_BACKTEST_CANDLES} candles."
+                    )
+                }
+            )
+        signal_candles = list(signal_query)
         if len(signal_candles) < 2:
             raise ValidationError(
                 {"candles": "At least two signal candles are needed for this range."}

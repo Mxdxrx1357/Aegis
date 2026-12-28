@@ -7,6 +7,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Resource-limit tests for backtests (Phase 12).
+  `backend/tests/test_resource_limits.py` covers the 5000-candle range cap
+  when a run is created, through the API, and when the worker loads candles
+  for a queued run whose range has grown past the limit (the run fails
+  without calling the strategy runner). It also checks the engine's own cap
+  and the signal-timeframe cap.
 - Documented shared proxy limits for multi-worker deployments (Phase 12).
   The deployment guide's HTTPS reverse proxy section now shows per-IP Nginx
   rate limits for the auth and API paths, connection caps, request-body caps
@@ -506,6 +512,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Changed
 
+- The `signal_timeframe` candle range is now capped at
+  `MAX_BACKTEST_CANDLES` (5000 candles) like the main timeframe. A run with a
+  coarse main timeframe and a fine signal timeframe could previously load an
+  unbounded number of signal candles in the worker. The limit is checked when
+  the run is created (`signal_timeframe` field error) and again before the
+  worker reads the signal candles.
 - `backup_database` now writes to a temporary `.partial` file beside the
   destination and atomically renames it into place after the dump is flushed
   to disk. A failed write (for example a full disk or an unwritable path) raises
