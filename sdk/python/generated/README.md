@@ -249,6 +249,7 @@ Class | Method | HTTP request | Description
 *V1Api* | [**v1_workspaces_paper_portfolio_retrieve**](docs/V1Api.md#v1_workspaces_paper_portfolio_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/portfolio/ | 
 *V1Api* | [**v1_workspaces_paper_portfolio_risk_retrieve**](docs/V1Api.md#v1_workspaces_paper_portfolio_risk_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/portfolio/risk/ | 
 *V1Api* | [**v1_workspaces_paper_portfolio_simulate_create**](docs/V1Api.md#v1_workspaces_paper_portfolio_simulate_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/portfolio/simulate/ | 
+*V1Api* | [**v1_workspaces_paper_risk_decisions_retrieve**](docs/V1Api.md#v1_workspaces_paper_risk_decisions_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/risk-decisions/ | 
 *V1Api* | [**v1_workspaces_reports_create**](docs/V1Api.md#v1_workspaces_reports_create) | **POST** /api/v1/workspaces/{workspace_id}/reports/ | 
 *V1Api* | [**v1_workspaces_reports_destroy**](docs/V1Api.md#v1_workspaces_reports_destroy) | **DELETE** /api/v1/workspaces/{workspace_id}/reports/{report_id}/ | 
 *V1Api* | [**v1_workspaces_reports_export_retrieve**](docs/V1Api.md#v1_workspaces_reports_export_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/reports/export/{section}/ | 
