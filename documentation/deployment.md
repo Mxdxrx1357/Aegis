@@ -64,13 +64,22 @@ Edit `.env` and set at least:
   (default `Aegis`) and `TWO_FACTOR_CHALLENGE_TTL_SECONDS` (default `300`).
 - Market data fallback, repair and cross-check: `MARKET_DATA_FALLBACK_ENABLED`,
   `MARKET_DATA_REPAIR_ENABLED`, `MARKET_DATA_CROSS_CHECK_ENABLED`,
-  `MARKET_DATA_CROSS_CHECK_TOLERANCE` (default `0.02`) and
-  `KRAKEN_API_BASE_URL` (default `https://api.kraken.com`).
+  `MARKET_DATA_CROSS_CHECK_TOLERANCE` (default `0.02`),
+  `KRAKEN_API_BASE_URL` (default `https://api.kraken.com`) and
+  `BINANCE_API_BASE_URL` (default `https://api.binance.com`).
 - Service health, drift and reports: `SERVICE_HEARTBEAT_STALE_SECONDS`,
   `SERVICE_QUEUE_BACKLOG_MINUTES`, `HOSTNAME_FOR_HEARTBEATS`,
   `PAPER_DRIFT_MAX_RETURN_GAP`, `PAPER_DRIFT_MAX_DRAWDOWN_GAP`,
   `PAPER_DRIFT_MIN_TRADES`, `PAPER_DRIFT_AUTO_PAUSE_ENABLED` and
   `REPORTING_MAX_ROWS`.
+
+Binance answers HTTP 451 from regions it does not serve, including some
+cloud and CI regions. Public market data is still available from Binance's
+market-data-only hosts: set `BINANCE_API_BASE_URL=https://data-api.binance.vision`
+and `BINANCE_KLINE_STREAM_URL=wss://data-stream.binance.vision`. Candle syncs
+fall back to Kraken when Binance fails. The real-time stream worker keeps
+retrying, logs a hint and records the HTTP 451 block in its
+`realtime_stream` service heartbeat so it is visible on the health panel.
 
 All of these keys are listed with defaults in `.env.production.example`.
 

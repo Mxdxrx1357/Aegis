@@ -61,6 +61,34 @@ def build_combined_stream_url(
     return f"{base_url.rstrip('/')}/stream?streams={'/'.join(names)}"
 
 
+# Binance answers HTTP 451 from regions it does not serve. Public market data
+# streams are still available from this market-data-only host.
+REGION_BLOCKED_STREAM_HINT = (
+    "Binance stream refused HTTP 451: Binance is not available from this "
+    "server's location. For public market data, set BINANCE_KLINE_STREAM_URL="
+    "wss://data-stream.binance.vision."
+)
+
+
+def websocket_http_status(exc: BaseException) -> int | None:
+    """Return the HTTP status that refused a websocket handshake, if any.
+
+    ``websockets`` raises ``InvalidStatus`` with ``response.status_code`` on
+    current releases and ``InvalidStatusCode`` with ``status_code`` on older
+    ones. Other connection errors carry no HTTP status.
+    """
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status is None:
+        status = getattr(exc, "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def is_region_blocked_error(exc: BaseException) -> bool:
+    """True when the websocket host refused the connection with HTTP 451."""
+    return websocket_http_status(exc) == 451
+
+
 def _ms_to_datetime(milliseconds: int) -> datetime:
     return _EPOCH + timedelta(milliseconds=milliseconds)
 
@@ -312,8 +340,12 @@ async def run_stream_supervisor(
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - reconnect on network or provider errors.
-            last_error = str(exc)[:200]
-            logger.warning("Real-time stream connection failed: %s", exc)
+            if is_region_blocked_error(exc):
+                last_error = REGION_BLOCKED_STREAM_HINT
+                logger.warning(REGION_BLOCKED_STREAM_HINT)
+            else:
+                last_error = str(exc)[:200]
+                logger.warning("Real-time stream connection failed: %s", exc)
             await send_heartbeat()
             await asyncio.sleep(reconnect_seconds)
     return connections

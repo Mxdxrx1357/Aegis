@@ -436,6 +436,11 @@ class BinanceBrokerAdapter:
                 body = response.read()
                 return json.loads(body) if body else {}
         except urllib.error.HTTPError as exc:
+            if exc.code == 451:
+                raise BrokerError(
+                    "Binance returned 451: Binance is not available from this "
+                    "server's location."
+                ) from exc
             detail = ""
             try:
                 body = json.loads(exc.read().decode("utf-8"))
