@@ -283,6 +283,8 @@ Class | Method | HTTP request | Description
 *V1Api* | [**v1_workspaces_strategies_versions_rollback_retrieve**](docs/V1Api.md#v1_workspaces_strategies_versions_rollback_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/rollback/ | 
 *V1Api* | [**v1_workspaces_strategies_versions_run_create**](docs/V1Api.md#v1_workspaces_strategies_versions_run_create) | **POST** /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/run/ | 
 *V1Api* | [**v1_workspaces_strategies_versions_runs_retrieve**](docs/V1Api.md#v1_workspaces_strategies_versions_runs_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/runs/ | 
+*V1Api* | [**v1_workspaces_strategies_versions_state_destroy**](docs/V1Api.md#v1_workspaces_strategies_versions_state_destroy) | **DELETE** /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/state/ | 
+*V1Api* | [**v1_workspaces_strategies_versions_state_retrieve**](docs/V1Api.md#v1_workspaces_strategies_versions_state_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/strategies/{strategy_id}/versions/{version_id}/state/ | 
 *V1Api* | [**v1_workspaces_system_health_retrieve**](docs/V1Api.md#v1_workspaces_system_health_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/system-health/ | 
 *V1Api* | [**v1_workspaces_usage_partial_update**](docs/V1Api.md#v1_workspaces_usage_partial_update) | **PATCH** /api/v1/workspaces/{workspace_id}/usage/ | 
 *V1Api* | [**v1_workspaces_usage_retrieve**](docs/V1Api.md#v1_workspaces_usage_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/usage/ | 
