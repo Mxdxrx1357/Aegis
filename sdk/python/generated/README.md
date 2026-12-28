@@ -243,6 +243,7 @@ Class | Method | HTTP request | Description
 *V1Api* | [**v1_workspaces_paper_bulk_control_create**](docs/V1Api.md#v1_workspaces_paper_bulk_control_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/bulk-control/ | 
 *V1Api* | [**v1_workspaces_paper_control_create**](docs/V1Api.md#v1_workspaces_paper_control_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/control/ | 
 *V1Api* | [**v1_workspaces_paper_control_retrieve**](docs/V1Api.md#v1_workspaces_paper_control_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/control/ | 
+*V1Api* | [**v1_workspaces_paper_execution_anomalies_retrieve**](docs/V1Api.md#v1_workspaces_paper_execution_anomalies_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/execution-anomalies/ | 
 *V1Api* | [**v1_workspaces_paper_incidents_retrieve**](docs/V1Api.md#v1_workspaces_paper_incidents_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/incidents/ | 
 *V1Api* | [**v1_workspaces_paper_portfolio_optimize_create**](docs/V1Api.md#v1_workspaces_paper_portfolio_optimize_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/portfolio/optimize/ | 
 *V1Api* | [**v1_workspaces_paper_portfolio_partial_update**](docs/V1Api.md#v1_workspaces_paper_portfolio_partial_update) | **PATCH** /api/v1/workspaces/{workspace_id}/paper/portfolio/ | 
