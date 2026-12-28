@@ -11,6 +11,8 @@ from pathlib import Path
 
 from kombu import Exchange, Queue
 
+from config.logging_utils import log_format_from_env
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # --- Security -----------------------------------------------------------------
@@ -684,11 +686,16 @@ LOGGING = {
             "format": "{asctime} {levelname} {name} [request_id={request_id}] {message}",
             "style": "{",
         },
+        "json": {
+            "()": "config.logging_utils.JsonFormatter",
+        },
     },
     "handlers": {
         "console": {
             "class": "logging.StreamHandler",
-            "formatter": "plain",
+            # AEGIS_LOG_FORMAT=json emits one JSON object per line for log
+            # collectors; plain (the default) keeps the readable line.
+            "formatter": log_format_from_env(),
             "filters": ["request_id"],
         },
     },

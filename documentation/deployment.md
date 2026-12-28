@@ -311,7 +311,11 @@ pending paper orders with a falling fill rate, and any paper execution
 anomaly.
 
 All services log plain text to standard output. Use `docker compose -f
-docker-compose.prod.yml logs -f --tail=100` or your host log collector. Do not
+docker-compose.prod.yml logs -f --tail=100` or your host log collector. Set
+`AEGIS_LOG_FORMAT=json` to emit one JSON object per line instead, with
+`timestamp` (UTC ISO 8601), `level`, `logger`, `message` and `request_id`,
+plus `exception` when a record carries a traceback and `stack_info` when
+requested. `plain` is the default and unknown values fall back to it. Do not
 log request bodies, passwords or secret settings.
 
 Watch the `/healthz/` endpoint from your monitor. Watch the Operations page

@@ -589,6 +589,7 @@ development only.
 | --- | --- | --- |
 | `DJANGO_SECRET_KEY` | dev-only insecure key | Django secret key. Set it in production. |
 | `DJANGO_DEBUG` | `true` | Set to `false` in production. |
+| `AEGIS_LOG_FORMAT` | `plain` | Log line format: `plain` or `json` (one JSON object per line with `timestamp`, `level`, `logger`, `message`, `request_id` and optional `exception`/`stack_info`). Unknown values fall back to `plain`. |
 | `DJANGO_ALLOWED_HOSTS` | localhost, 127.0.0.1 | Comma-separated allowed hosts. |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | frontend dev origins | Comma-separated trusted origins. |
 | `DJANGO_SECURE_SSL` | `true` | HTTPS redirect when `DJANGO_DEBUG=false`. |

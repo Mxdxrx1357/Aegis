@@ -7,6 +7,10 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Structured JSON logging option (M7). Set `AEGIS_LOG_FORMAT=json` to emit
+  one JSON object per log line with `timestamp`, `level`, `logger`,
+  `message`, `request_id`, plus `exception` and `stack_info` when present;
+  the default remains `plain`. See ADR 0069.
 - Paper order lifecycle and risk-decision metrics (M7). `/metrics/` now
   reports `aegis_paper_orders{status}`, `aegis_paper_risk_decisions_24h{stage,outcome}`,
   `aegis_paper_order_fills_24h`, `aegis_paper_order_fill_latency_seconds_avg`
