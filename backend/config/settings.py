@@ -273,6 +273,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.brokers.tasks.catch_up_broker_strategy_links_task",
         "schedule": 60.0,
     },
+    "reap-stale-sandbox-runs": {
+        "task": "apps.strategies.tasks.reap_stale_sandbox_runs",
+        "schedule": 60.0,
+    },
     "record-paper-equity-snapshots": {
         "task": "apps.paper_trading.tasks.record_paper_equity_snapshots",
         "schedule": 24 * 60 * 60.0,

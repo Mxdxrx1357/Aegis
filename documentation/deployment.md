@@ -209,6 +209,8 @@ Celery Beat schedules:
   healer.
 - Pending paper limit order processing every minute.
 - Automatic strategy link catch-up every minute.
+- Sandbox run recovery every minute: stale `running` run records are failed
+  and expired concurrency slots are deleted.
 - Safety pause evaluation every minute for daily loss and bad market data.
 - Due alert delivery retries and quiet-hour deferred deliveries every minute.
 - Queued transactional email retries every minute.

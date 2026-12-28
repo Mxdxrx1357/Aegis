@@ -7,6 +7,14 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Scheduled sandbox run recovery. `apps.strategies.lifecycle` now owns
+  stale-run expiry and expired slot cleanup; the runner service keeps
+  expiring stale runs for its workspace before quotas, now with
+  `expired: true` in the `sandbox_run.failed` audit metadata. New Celery Beat
+  task `apps.strategies.tasks.reap_stale_sandbox_runs` runs every minute (and
+  in the desktop scheduler): it fails `running` run records older than
+  `SANDBOX_RUNNER_STALE_AFTER_SECONDS`, audits them and deletes expired
+  `SandboxSlot` rows. See ADR 0052.
 - Strategy state persistence across live runs. Strategies may declare
   `generate_signals(prices, parameters, state)` and return
   `{"signals": [...], "state": {...}}`; the state is a JSON object of at

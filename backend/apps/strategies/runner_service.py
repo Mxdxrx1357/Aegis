@@ -29,8 +29,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.workspaces.models import Workspace
-from apps.workspaces.services import record_audit_event
 
+from .lifecycle import audit_sandbox_run, expire_stale_runs, stale_run_cutoff
 from .models import SandboxRunRecord, StrategyVersion
 from .runner import (
     SANDBOX_CONCURRENCY_MESSAGE,
@@ -148,33 +148,6 @@ def _http_error_detail(exc: urllib.error.HTTPError) -> str:
     return ""
 
 
-def _audit_run(workspace, record, *, action: str, extra: dict | None = None) -> None:
-    duration_ms = None
-    if record.finished_at is not None:
-        duration_ms = max(
-            0, int((record.finished_at - record.started_at).total_seconds() * 1000)
-        )
-    metadata = {"status": record.status, "workspace_id": str(workspace.id)}
-    if record.strategy_version_id:
-        metadata["strategy_version_id"] = str(record.strategy_version_id)
-    if record.trigger:
-        metadata["trigger"] = record.trigger
-    if duration_ms is not None:
-        metadata["duration_ms"] = duration_ms
-    if record.error:
-        metadata["error"] = record.error[:200]
-    if extra:
-        metadata.update(extra)
-    record_audit_event(
-        workspace=workspace,
-        action=action,
-        actor=None,
-        target_type="sandbox_run",
-        target_id=str(record.id),
-        metadata=metadata,
-    )
-
-
 def _resolve_version(workspace, strategy_version_id):
     """Return the version named by ``strategy_version_id`` in ``workspace``."""
     if strategy_version_id is None:
@@ -225,7 +198,7 @@ def execute_sandbox_run(
     trigger = validate_trigger(trigger)
 
     now = timezone.now()
-    stale_cutoff = now - timedelta(seconds=settings.SANDBOX_RUNNER_STALE_AFTER_SECONDS)
+    stale_cutoff = stale_run_cutoff(now)
     minute_ago = now - timedelta(minutes=1)
     worker_limit = settings.SANDBOX_MAX_CONCURRENT_RUNS_PER_WORKSPACE
     rate_limit = settings.SANDBOX_RUNNER_MAX_RUNS_PER_MINUTE
@@ -234,19 +207,7 @@ def execute_sandbox_run(
 
     with transaction.atomic():
         locked_workspace = Workspace.objects.select_for_update().get(pk=workspace.pk)
-        stale_runs = list(
-            SandboxRunRecord.objects.select_for_update().filter(
-                workspace=locked_workspace,
-                status=SandboxRunRecord.Status.RUNNING,
-                started_at__lt=stale_cutoff,
-            )
-        )
-        for stale in stale_runs:
-            stale.status = SandboxRunRecord.Status.FAILED
-            stale.error = "Sandbox run expired before it finished."
-            stale.finished_at = now
-            stale.save(update_fields=["status", "error", "finished_at"])
-            _audit_run(locked_workspace, stale, action="sandbox_run.failed")
+        expire_stale_runs(now=now, workspace=locked_workspace)
 
         active_for_workspace = SandboxRunRecord.objects.filter(
             workspace=locked_workspace,
@@ -280,7 +241,7 @@ def execute_sandbox_run(
                 started_at=now,
                 finished_at=now,
             )
-            _audit_run(
+            audit_sandbox_run(
                 locked_workspace,
                 denied,
                 action="sandbox_run.denied",
@@ -296,7 +257,7 @@ def execute_sandbox_run(
                 status=SandboxRunRecord.Status.RUNNING,
                 started_at=now,
             )
-            _audit_run(locked_workspace, run_record, action="sandbox_run.started")
+            audit_sandbox_run(locked_workspace, run_record, action="sandbox_run.started")
 
     if denied_error is not None:
         raise denied_error
@@ -332,7 +293,7 @@ def _finish_run(record: SandboxRunRecord, status: str, error: str) -> None:
         record.error = error[:500]
         record.finished_at = timezone.now()
         record.save(update_fields=["status", "error", "finished_at"])
-        _audit_run(
+        audit_sandbox_run(
             record.workspace,
             record,
             action=(

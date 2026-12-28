@@ -233,6 +233,10 @@ The following items still need work in provider adapters and scheduled jobs:
 - The runner service uses these rows for concurrency and rate quotas. Every
   run also creates workspace audit events `sandbox_run.*` whose metadata
   carries the version id and trigger when set. See ADR 0032 and ADR 0050.
+- Stale `running` rows older than `SANDBOX_RUNNER_STALE_AFTER_SECONDS` are
+  failed with an `expired: true` audit marker by the scheduled reaper and by
+  the next run in the same workspace. Expired `SandboxSlot` rows are deleted
+  by the same reaper. See ADR 0052.
 
 ### `StrategyState` (`strategies`)
 

@@ -122,6 +122,9 @@ process. Aegis separates them:
   `{"signals": [...], "state": {...}}` (max 4096 bytes); manual runs and
   backtests stay isolated. `GET/DELETE .../versions/{id}/state/` reads or
   resets the state, and a reset is audited as `strategy_state.reset`.
+- Stale run recovery every minute: `running` records left by a crashed
+  runner are failed with an `expired` audit marker and expired concurrency
+  slots are deleted, so run history, health and metrics stay truthful.
 
 ### Backtesting
 
