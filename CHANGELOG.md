@@ -7,6 +7,16 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- End-to-end platform acceptance test (Phase 12).
+  `backend/tests/test_platform_acceptance.py` drives one clean deployment
+  through the central workflow: adapter ingestion with invalid rows rejected,
+  two independent strategy links on separate accounts, a risk-limit block and
+  limit increase, fills and exits, a resting limit order with idempotent
+  replay and cancellation, equity snapshots and portfolio exposure,
+  health, metrics, job and service monitoring, a stale bar claim plus expired
+  job lease recovered without duplicate orders, idempotent redelivery, and
+  reconstruction from order events, the cash ledger, account reconciliation
+  and the audit hash chain, plus a repeated multi-cycle run.
 - Secrets management runbook and rotation tests (Phase 11). The deployment
   guide now has a "Secrets management" section covering what each key
   protects, the step-by-step encryption-key rotation procedure, the daily

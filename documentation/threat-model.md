@@ -352,7 +352,12 @@ per-workspace hash chain and `python manage.py verify_audit_chain`
 (ADR 0072). Long-duration endurance checking is covered by `scripts/soak.py`,
 and key rotation commands and stale-secret alerts are covered by
 `backend/tests/test_secret_rotation.py` and the deployment guide's secrets
-management section.
+management section. The end-to-end platform acceptance workflow (Phase 12) is
+covered by `backend/tests/test_platform_acceptance.py`: adapter ingestion,
+independent strategy links, risk blocking and recovery, worker interruption
+with stale bar claims and expired job leases, duplicate suppression and
+reconstruction from order events, the ledger, reconciliation and the audit
+hash chain.
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed

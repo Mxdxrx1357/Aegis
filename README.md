@@ -701,6 +701,15 @@ python manage.py test tests.test_paper_risk_and_reliability tests.test_paper_str
 python manage.py test tests.test_backtesting_api tests.test_backtesting_tasks
 ```
 
+The platform acceptance suite drives the whole paper workflow on one clean
+test database: adapter ingestion, two strategy links, risk blocks and
+limits, fills, snapshots, monitoring, worker interruption, duplicate checks
+and reconstruction from persistent records.
+
+```bash
+python manage.py test tests.test_platform_acceptance
+```
+
 The opt-in Docker test builds the image and runs one real backtest. It is
 skipped unless `AEGIS_TEST_DOCKER=1` is set:
 
