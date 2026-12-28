@@ -17,6 +17,7 @@ from .views import (
     PaperBulkControlView,
     PaperControlView,
     PaperEquityHistoryView,
+    PaperExecutionAnomalyListView,
     PaperIncidentTimelineView,
     PaperOrderCancelView,
     PaperOrderDetailView,
@@ -39,6 +40,11 @@ urlpatterns = [
     path("bulk-control/", PaperBulkControlView.as_view(), name="bulk-control"),
     path("incidents/", PaperIncidentTimelineView.as_view(), name="incidents"),
     path("risk-decisions/", PaperRiskDecisionListView.as_view(), name="risk-decisions"),
+    path(
+        "execution-anomalies/",
+        PaperExecutionAnomalyListView.as_view(),
+        name="execution-anomalies",
+    ),
     path("portfolio/", PaperPortfolioView.as_view(), name="portfolio"),
     path(
         "portfolio/simulate/",

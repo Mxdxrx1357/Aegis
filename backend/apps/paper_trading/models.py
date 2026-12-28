@@ -941,3 +941,105 @@ class PaperRiskDecision(models.Model):
 
     def __str__(self) -> str:
         return f"{self.account_id} {self.stage} {self.outcome}"
+
+
+class PaperExecutionAnomaly(models.Model):
+    """An append-only record of one detected paper execution anomaly."""
+
+    class Code(models.TextChoices):
+        FILL_IN_FUTURE = "fill_in_future", "Fill is in the future"
+        FILL_BEFORE_ORDER = "fill_before_order", "Fill predates its order"
+        FILL_AFTER_CLOSE = "fill_after_close", "Fill recorded after order close"
+        OVERFILL = "overfill", "Filled quantity exceeds order quantity"
+        LIMIT_PRICE_MISMATCH = "limit_price_mismatch", "Limit fill price mismatch"
+        FEE_MISMATCH = "fee_mismatch", "Fill fee mismatch"
+        INCOMPLETE_FILL = "incomplete_fill", "Filled order is not fully filled"
+        NON_POSITIVE_AMOUNT = "non_positive_amount", "Non-positive fill amount"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        PaperAccount,
+        on_delete=models.CASCADE,
+        related_name="execution_anomalies",
+    )
+    source_link = models.ForeignKey(
+        PaperStrategyLink,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="execution_anomalies",
+    )
+    order = models.ForeignKey(
+        PaperOrder,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="execution_anomalies",
+    )
+    fill = models.ForeignKey(
+        PaperFill,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="execution_anomalies",
+    )
+    instrument = models.ForeignKey(
+        "markets.Instrument",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="paper_execution_anomalies",
+    )
+    code = models.CharField(max_length=40, choices=Code.choices)
+    detail = models.TextField(blank=True)
+    context = models.JSONField(
+        default=dict,
+        blank=True,
+        encoder=DjangoJSONEncoder,
+        help_text="Measured values that triggered this anomaly.",
+    )
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(
+                    code__in=[
+                        "fill_in_future",
+                        "fill_before_order",
+                        "fill_after_close",
+                        "overfill",
+                        "limit_price_mismatch",
+                        "fee_mismatch",
+                        "incomplete_fill",
+                        "non_positive_amount",
+                    ]
+                ),
+                name="paper_execution_anomaly_valid_code",
+            ),
+            models.UniqueConstraint(
+                fields=["fill", "code"],
+                condition=Q(fill__isnull=False),
+                name="paper_exec_anomaly_unique_fill_code",
+            ),
+            models.UniqueConstraint(
+                fields=["order", "code"],
+                condition=Q(order__isnull=False, fill__isnull=True),
+                name="paper_exec_anomaly_unique_order_code",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["account", "-created_at"],
+                name="paper_exec_acct_idx",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding is False:
+            raise ValueError("Paper execution anomalies are append-only.")
+        return super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.account_id} {self.code}"

@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 
 from .models import (
     PaperAccount,
+    PaperExecutionAnomaly,
     PaperFill,
     PaperLedgerEntry,
     PaperOrder,
@@ -71,6 +72,30 @@ class PaperRiskDecisionSerializer(serializers.ModelSerializer):
             "reasons",
             "context",
             "created_by_id",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class PaperExecutionAnomalySerializer(serializers.ModelSerializer):
+    account_id = serializers.UUIDField(read_only=True)
+    source_link_id = serializers.UUIDField(read_only=True, allow_null=True)
+    order_id = serializers.UUIDField(read_only=True, allow_null=True)
+    fill_id = serializers.UUIDField(read_only=True, allow_null=True)
+    instrument_id = serializers.UUIDField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = PaperExecutionAnomaly
+        fields = [
+            "id",
+            "account_id",
+            "source_link_id",
+            "order_id",
+            "fill_id",
+            "instrument_id",
+            "code",
+            "detail",
+            "context",
             "created_at",
         ]
         read_only_fields = fields

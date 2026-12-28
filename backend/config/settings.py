@@ -305,6 +305,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.paper_trading.tasks.evaluate_paper_risk_alerts",
         "schedule": 15 * 60.0,
     },
+    "evaluate-paper-execution-anomalies": {
+        "task": "apps.paper_trading.tasks.evaluate_paper_execution_anomalies",
+        "schedule": 5 * 60.0,
+    },
     "monitor-and-repair-market-data": {
         "task": "apps.markets.tasks.monitor_and_repair_market_data",
         "schedule": 30 * 60.0,

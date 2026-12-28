@@ -194,6 +194,12 @@ process. Aegis separates them:
   `blocked` decision with structured reasons and a snapshot of the limits
   and exposures checked. Pending fills re-check the order's link limits, and
   `GET .../paper/risk-decisions/` lists decisions with filters.
+- Execution anomaly detection: a scheduled scan checks recent fills and
+  orders for future or pre-order fills, fills after an order closed, wrong
+  limit prices, fee mismatches, overfills and incomplete fills. New defects
+  are recorded in an append-only log, raise a critical `execution_anomaly`
+  alert and pause the offending strategy link until manually resumed;
+  `GET .../paper/execution-anomalies/` lists them with filters.
 - Per-link paper performance from the link's own fills, including fees,
   slippage cost, total return, turnover and max drawdown. A performance
   endpoint compares it side by side with the matching completed backtest.
@@ -902,6 +908,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/paper/bulk-control/` | Pause or resume many accounts or links (`action`, `scope`) |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/incidents/` | Paper incident timeline. Query: `account_id`, `link_id` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/risk-decisions/` | Recorded paper risk-limit decisions, newest first. Query: `account_id`, `link_id`, `outcome`, `stage`, `limit` |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/execution-anomalies/` | Recorded paper execution anomalies, newest first. Query: `account_id`, `link_id`, `code`, `limit` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/` | Daily equity snapshots, oldest first |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/control/` | Read the kill switch |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links |

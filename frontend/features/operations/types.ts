@@ -14,6 +14,7 @@ export type WorkspaceAlert = {
     | "link_failure"
     | "data_quality"
     | "safety_pause"
+    | "execution_anomaly"
     | "service_health"
     | "backtest_drift"
     | "test"

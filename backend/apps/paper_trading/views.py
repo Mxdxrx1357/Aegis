@@ -27,6 +27,7 @@ from .models import (
     PaperAccount,
     PaperLedgerEntry,
     PaperOrder,
+    PaperExecutionAnomaly,
     PaperRiskDecision,
     PaperStrategyLink,
     PaperTradingControl,
@@ -44,6 +45,7 @@ from .serializers import (
     PaperControlSerializer,
     PaperLedgerEntrySerializer,
     PaperOrderCreateSerializer,
+    PaperExecutionAnomalySerializer,
     PaperRiskDecisionSerializer,
     PaperOrderSerializer,
     PaperStrategyLinkCreateSerializer,
@@ -522,6 +524,43 @@ class PaperRiskDecisionListView(APIView):
             raise DRFValidationError({"limit": "limit must be a whole number."}) from exc
         limit = max(1, min(limit, 500))
         return Response(PaperRiskDecisionSerializer(queryset[:limit], many=True).data)
+
+
+class PaperExecutionAnomalyListView(APIView):
+    """List recorded paper execution anomalies for the workspace."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        queryset = PaperExecutionAnomaly.objects.filter(
+            account__workspace=membership.workspace
+        )
+        for param, field in (("account_id", "account_id"), ("link_id", "source_link_id")):
+            raw = request.query_params.get(param)
+            if not raw:
+                continue
+            try:
+                value = uuid.UUID(str(raw))
+            except ValueError as exc:
+                raise DRFValidationError(
+                    {param: f"{param} must be a valid UUID."}
+                ) from exc
+            queryset = queryset.filter(**{field: value})
+        code = request.query_params.get("code")
+        if code:
+            if code not in PaperExecutionAnomaly.Code.values:
+                raise DRFValidationError(
+                    {"code": "code is not a recognised execution anomaly code."}
+                )
+            queryset = queryset.filter(code=code)
+        raw_limit = request.query_params.get("limit", "100") or "100"
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError) as exc:
+            raise DRFValidationError({"limit": "limit must be a whole number."}) from exc
+        limit = max(1, min(limit, 500))
+        return Response(PaperExecutionAnomalySerializer(queryset[:limit], many=True).data)
 
 
 class PaperAccountControlView(APIView):

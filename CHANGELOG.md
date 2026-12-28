@@ -7,6 +7,17 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Paper execution anomaly detection (M5). A new scheduled scan
+  (`evaluate_paper_execution_anomalies`, every five minutes) checks recent
+  paper fills and orders for future-dated fills, fills before their order
+  existed, fills after the order closed, wrong limit fill prices, fees that
+  differ from the account fee rate, non-positive amounts, overfills and
+  filled orders whose fills do not cover the order quantity. Each defect is
+  recorded once in the append-only `PaperExecutionAnomaly` log, new defects
+  raise a critical `execution_anomaly` alert and an audit event per account,
+  and offending strategy links are auto-paused for manual resume. New
+  read-only `GET .../paper/execution-anomalies/` supports `account_id`,
+  `link_id`, `code` and `limit` filters. See ADR 0061.
 - Paper drawdown monitoring and safety pauses (M5). Paper accounts gain an
   optional `max_drawdown_pct` limit (greater than 0 and at most 100, empty
   means no limit) measured from a flow-adjusted equity high-water mark that

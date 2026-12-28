@@ -11,6 +11,7 @@ from .models import PaperAccount
 from .services import (
     catch_up_strategy_links,
     evaluate_paper_drift as evaluate_paper_drift_service,
+    evaluate_paper_execution_anomalies as evaluate_paper_execution_anomalies_service,
     evaluate_paper_link_lag as evaluate_paper_link_lag_service,
     evaluate_paper_risk_alerts as evaluate_paper_risk_alerts_service,
     evaluate_paper_safety_pauses as evaluate_paper_safety_pauses_service,
@@ -57,6 +58,12 @@ def evaluate_paper_link_lag() -> int:
 def evaluate_paper_risk_alerts() -> int:
     """Scheduled task: raise alerts for material paper risk."""
     return evaluate_paper_risk_alerts_service()
+
+
+@shared_task
+def evaluate_paper_execution_anomalies() -> int:
+    """Scheduled task: scan recent paper fills for execution anomalies."""
+    return evaluate_paper_execution_anomalies_service()
 
 
 @shared_task

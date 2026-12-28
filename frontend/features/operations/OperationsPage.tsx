@@ -46,6 +46,7 @@ function kindLabel(kind: string): string {
   if (kind === "link_failure") return "Link failure";
   if (kind === "data_quality") return "Data quality";
   if (kind === "safety_pause") return "Safety pause";
+  if (kind === "execution_anomaly") return "Execution anomaly";
   if (kind === "test") return "Test alert";
   return kind;
 }

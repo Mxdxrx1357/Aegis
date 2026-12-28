@@ -48,6 +48,7 @@ from .ledger import apply_cash_movement, record_initial_deposit
 from .models import (
     PaperAccount,
     PaperEquitySnapshot,
+    PaperExecutionAnomaly,
     PaperFill,
     PaperLedgerEntry,
     PaperOrder,
@@ -84,6 +85,15 @@ ACCOUNT_AUTO_RESUME_REASONS = (*DAILY_LOSS_PAUSE_REASONS, ACCOUNT_DRAWDOWN_REASO
 DATA_QUALITY_PAUSE_PREFIX = "Paused by data quality: "
 SANDBOX_FAILURE_PAUSE_REASON = "Paused after repeated sandbox failures."
 DRIFT_PAUSE_PREFIX = "Paused by backtest-to-paper drift: "
+EXECUTION_ANOMALY_PAUSE_PREFIX = "Paused by execution anomaly: "
+EXECUTION_ANOMALY_LOOKBACK = timedelta(hours=24)
+EXECUTION_ANOMALY_CLOCK_TOLERANCE = timedelta(seconds=5)
+CLOSED_ORDER_EVENT_TYPES = (
+    PaperOrderEvent.EventType.FILLED,
+    PaperOrderEvent.EventType.REJECTED,
+    PaperOrderEvent.EventType.CANCELLED,
+    PaperOrderEvent.EventType.EXPIRED,
+)
 
 
 def get_runner() -> StrategyRunner:
@@ -649,20 +659,23 @@ def _change_account_auto_pause_reason(
     return True
 
 
-def _mark_link_auto_paused(link: PaperStrategyLink, reason: str, now) -> PaperStrategyLink:
+def _mark_link_auto_paused(
+    link: PaperStrategyLink, reason: str, now, *, replace: bool = False
+) -> PaperStrategyLink:
+    reason = reason[:200]
     with transaction.atomic():
         locked = PaperStrategyLink.objects.select_for_update().select_related(
             "account", "account__workspace"
         ).get(pk=link.pk)
-        if locked.auto_paused:
+        if locked.auto_paused and (not replace or locked.auto_pause_reason == reason):
             return locked
         locked.auto_paused = True
-        locked.auto_pause_reason = reason[:200]
+        locked.auto_pause_reason = reason
         locked.auto_paused_at = now
         locked.processing_candle_at = None
         locked.processing_started_at = None
         locked.retry_count = 0
-        locked.last_error = reason[:200]
+        locked.last_error = reason
         locked.save(
             update_fields=[
                 "auto_paused",
@@ -681,7 +694,7 @@ def _mark_link_auto_paused(link: PaperStrategyLink, reason: str, now) -> PaperSt
             actor=None,
             target_type="paper_strategy_link",
             target_id=str(locked.id),
-            metadata={"reason": reason[:200]},
+            metadata={"reason": reason},
         )
         raise_alert(
             workspace=locked.account.workspace,
@@ -937,6 +950,223 @@ def evaluate_paper_safety_pauses(*, workspace=None, now=None) -> int:
             )
             paused_count += 1
     return paused_count
+
+
+def _record_execution_anomaly(
+    *, order: PaperOrder, fill: PaperFill | None, code: str, detail: str, context: dict
+) -> PaperExecutionAnomaly | None:
+    """Record one execution anomaly once; return the row only when new."""
+    if fill is not None:
+        lookup = {"fill": fill, "code": code}
+    else:
+        lookup = {"order": order, "fill": None, "code": code}
+    anomaly, created = PaperExecutionAnomaly.objects.get_or_create(
+        defaults={
+            "account_id": order.account_id,
+            "source_link_id": order.source_link_id,
+            "order": order,
+            "instrument_id": order.instrument_id,
+            "detail": detail,
+            "context": context,
+        },
+        **lookup,
+    )
+    return anomaly if created else None
+
+
+def evaluate_paper_execution_anomalies(*, workspace=None, account=None, now=None) -> int:
+    """Scan recent paper fills and orders for execution anomalies.
+
+    Fills from the last ``EXECUTION_ANOMALY_LOOKBACK`` (and fills of orders
+    created in that window) are checked for future timestamps, fills before
+    the order existed, fills after the order closed, wrong limit prices,
+    fees that do not match the account fee rate and non-positive amounts.
+    Orders are checked for overfills and for filled orders whose fills do not
+    cover the order quantity. Each defect is stored once in the append-only
+    ``PaperExecutionAnomaly`` log; new defects raise one
+    ``execution_anomaly`` alert and an audit event per account and pause the
+    offending strategy links for manual resume. Returns the number of new
+    anomalies recorded.
+    """
+    now = now or timezone.now()
+    since = now - EXECUTION_ANOMALY_LOOKBACK
+    orders = PaperOrder.objects.select_related(
+        "account", "account__workspace", "source_link", "instrument"
+    )
+    if workspace is not None:
+        orders = orders.filter(account__workspace=workspace)
+    if account is not None:
+        orders = orders.filter(account=account)
+    recent_orders = orders.filter(created_at__gte=since)
+    fills = list(
+        PaperFill.objects.filter(Q(filled_at__gte=since) | Q(order__in=recent_orders))
+        .select_related(
+            "order",
+            "order__account",
+            "order__account__workspace",
+            "order__source_link",
+            "order__instrument",
+        )
+        .order_by("filled_at", "id")
+    )
+    fill_order_ids = [fill.order_id for fill in fills]
+    scanned_orders = list(
+        orders.filter(Q(created_at__gte=since) | Q(pk__in=fill_order_ids)).distinct()
+    )
+    scanned_ids = [order.pk for order in scanned_orders]
+    closed_at: dict = {}
+    for order_id, created_at in (
+        PaperOrderEvent.objects.filter(
+            order_id__in=scanned_ids, event_type__in=CLOSED_ORDER_EVENT_TYPES
+        )
+        .order_by("order_id", "created_at", "sequence")
+        .values_list("order_id", "created_at")
+    ):
+        closed_at.setdefault(order_id, created_at)
+    created: list = []
+
+    def record(order, fill, code, detail, context):
+        anomaly = _record_execution_anomaly(
+            order=order, fill=fill, code=code, detail=detail, context=context
+        )
+        if anomaly is not None:
+            created.append((anomaly, order))
+
+    Code = PaperExecutionAnomaly.Code
+    for fill in fills:
+        order = fill.order
+        acct = order.account
+        if fill.filled_at > now + EXECUTION_ANOMALY_CLOCK_TOLERANCE:
+            record(
+                order,
+                fill,
+                Code.FILL_IN_FUTURE,
+                f"Fill timestamp {fill.filled_at.isoformat()} is after the scan time {now.isoformat()}.",
+                {"filled_at": fill.filled_at, "scanned_at": now},
+            )
+        if fill.filled_at + EXECUTION_ANOMALY_CLOCK_TOLERANCE < order.created_at:
+            record(
+                order,
+                fill,
+                Code.FILL_BEFORE_ORDER,
+                f"Fill timestamp {fill.filled_at.isoformat()} is before the order was created at {order.created_at.isoformat()}.",
+                {"filled_at": fill.filled_at, "order_created_at": order.created_at},
+            )
+        closed = closed_at.get(order.pk)
+        if closed is not None and fill.filled_at > closed + EXECUTION_ANOMALY_CLOCK_TOLERANCE:
+            record(
+                order,
+                fill,
+                Code.FILL_AFTER_CLOSE,
+                f"Fill timestamp {fill.filled_at.isoformat()} is after the order closed at {closed.isoformat()}.",
+                {"filled_at": fill.filled_at, "closed_at": closed},
+            )
+        if (
+            order.order_type == PaperOrder.OrderType.LIMIT
+            and order.limit_price is not None
+            and fill.price != order.limit_price
+        ):
+            record(
+                order,
+                fill,
+                Code.LIMIT_PRICE_MISMATCH,
+                f"Limit fill price {fill.price} differs from the order limit price {order.limit_price}.",
+                {"fill_price": fill.price, "limit_price": order.limit_price},
+            )
+        expected_fee = _money(fill.quantity * fill.price * acct.fee_rate)
+        if fill.fee != expected_fee:
+            record(
+                order,
+                fill,
+                Code.FEE_MISMATCH,
+                f"Fill fee {fill.fee} differs from the expected fee {expected_fee} at fee rate {acct.fee_rate}.",
+                {
+                    "fee": fill.fee,
+                    "expected_fee": expected_fee,
+                    "fee_rate": acct.fee_rate,
+                },
+            )
+        if fill.quantity <= 0 or fill.price <= 0 or fill.fee < 0:
+            record(
+                order,
+                fill,
+                Code.NON_POSITIVE_AMOUNT,
+                f"Fill has quantity {fill.quantity}, price {fill.price} and fee {fill.fee}.",
+                {"quantity": fill.quantity, "price": fill.price, "fee": fill.fee},
+            )
+
+    totals: dict = {}
+    for row in (
+        PaperFill.objects.filter(order_id__in=scanned_ids)
+        .values("order_id")
+        .annotate(total=Sum("quantity"))
+    ):
+        totals[row["order_id"]] = row["total"] or Decimal("0")
+    for order in scanned_orders:
+        total = totals.get(order.pk, Decimal("0"))
+        if total > order.quantity:
+            record(
+                order,
+                None,
+                Code.OVERFILL,
+                f"Fills total {total}, above the order quantity {order.quantity}.",
+                {"filled_quantity": total, "order_quantity": order.quantity},
+            )
+        elif order.status == PaperOrder.Status.FILLED and total < order.quantity:
+            record(
+                order,
+                None,
+                Code.INCOMPLETE_FILL,
+                f"Order is filled but its fills total {total} of {order.quantity}.",
+                {"filled_quantity": total, "order_quantity": order.quantity},
+            )
+
+    if not created:
+        return 0
+
+    by_account: dict = {}
+    by_link: dict = {}
+    for anomaly, order in created:
+        entry = by_account.setdefault(
+            order.account_id, {"account": order.account, "anomalies": []}
+        )
+        entry["anomalies"].append(anomaly)
+        if anomaly.source_link_id:
+            link_entry = by_link.setdefault(
+                anomaly.source_link_id, {"link": order.source_link, "codes": set()}
+            )
+            link_entry["codes"].add(anomaly.code)
+    for entry in by_account.values():
+        acct = entry["account"]
+        rows = entry["anomalies"]
+        codes = sorted({row.code for row in rows})
+        raise_alert(
+            workspace=acct.workspace,
+            kind=Alert.Kind.EXECUTION_ANOMALY,
+            summary=f"Paper execution anomalies detected: {', '.join(codes)}"[:200],
+            detail="\n".join(f"{row.code}: {row.detail}" for row in rows),
+            source_type="paper_account",
+            source_id=str(acct.pk),
+        )
+        record_audit_event(
+            workspace=acct.workspace,
+            action="paper_account.execution_anomaly",
+            actor=None,
+            target_type="paper_account",
+            target_id=str(acct.pk),
+            metadata={"codes": codes, "count": len(rows)},
+        )
+    for entry in by_link.values():
+        link = entry["link"]
+        if link is None:
+            continue
+        _mark_link_auto_paused(
+            link,
+            f"{EXECUTION_ANOMALY_PAUSE_PREFIX}{', '.join(sorted(entry['codes']))}",
+            now,
+            replace=True,
+        )
+    return len(created)
 
 
 def _fill_order_timeframe(order: PaperOrder) -> str:

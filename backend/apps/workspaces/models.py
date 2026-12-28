@@ -232,6 +232,7 @@ class Alert(models.Model):
         WORKER_LAG = "worker_lag", "Worker lag"
         DATA_QUALITY = "data_quality", "Data quality"
         SAFETY_PAUSE = "safety_pause", "Safety pause"
+        EXECUTION_ANOMALY = "execution_anomaly", "Execution anomaly"
         SERVICE_HEALTH = "service_health", "Service health"
         BACKTEST_DRIFT = "backtest_drift", "Backtest drift"
         BROKER_HEALTH = "broker_health", "Broker health"
@@ -252,6 +253,7 @@ class Alert(models.Model):
         "risk_limit": Severity.WARNING,
         "data_quality": Severity.WARNING,
         "safety_pause": Severity.CRITICAL,
+        "execution_anomaly": Severity.CRITICAL,
         "service_health": Severity.CRITICAL,
         "backtest_drift": Severity.WARNING,
         "broker_health": Severity.CRITICAL,
@@ -305,6 +307,7 @@ class Alert(models.Model):
                         "worker_lag",
                         "data_quality",
                         "safety_pause",
+                        "execution_anomaly",
                         "service_health",
                         "backtest_drift",
                         "broker_health",
