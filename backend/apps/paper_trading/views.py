@@ -5,8 +5,9 @@ admins and members can create accounts, place orders and cancel orders.
 Prices come from the latest stored candle close on the server.
 """
 
-import csv
-
+import csv
+import uuid
+
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -26,6 +27,7 @@ from .models import (
     PaperAccount,
     PaperLedgerEntry,
     PaperOrder,
+    PaperRiskDecision,
     PaperStrategyLink,
     PaperTradingControl,
 )
@@ -41,7 +43,8 @@ from .serializers import (
     PaperBulkControlSerializer,
     PaperControlSerializer,
     PaperLedgerEntrySerializer,
-    PaperOrderCreateSerializer,
+    PaperOrderCreateSerializer,
+    PaperRiskDecisionSerializer,
     PaperOrderSerializer,
     PaperStrategyLinkCreateSerializer,
     PaperStrategyLinkSerializer,
@@ -471,7 +474,51 @@ class PaperIncidentTimelineView(APIView):
         )
 
 
-class PaperAccountControlView(APIView):
+class PaperRiskDecisionListView(APIView):
+    """List recorded paper risk-limit decisions for the workspace."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        queryset = PaperRiskDecision.objects.filter(
+            account__workspace=membership.workspace
+        )
+        for param, field in (("account_id", "account_id"), ("link_id", "source_link_id")):
+            raw = request.query_params.get(param)
+            if not raw:
+                continue
+            try:
+                value = uuid.UUID(str(raw))
+            except ValueError as exc:
+                raise DRFValidationError(
+                    {param: f"{param} must be a valid UUID."}
+                ) from exc
+            queryset = queryset.filter(**{field: value})
+        outcome = request.query_params.get("outcome")
+        if outcome:
+            if outcome not in PaperRiskDecision.Outcome.values:
+                raise DRFValidationError(
+                    {"outcome": "outcome must be 'allowed' or 'blocked'."}
+                )
+            queryset = queryset.filter(outcome=outcome)
+        stage = request.query_params.get("stage")
+        if stage:
+            if stage not in PaperRiskDecision.Stage.values:
+                raise DRFValidationError(
+                    {"stage": "stage must be 'placement' or 'fill'."}
+                )
+            queryset = queryset.filter(stage=stage)
+        raw_limit = request.query_params.get("limit", "100") or "100"
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError) as exc:
+            raise DRFValidationError({"limit": "limit must be a whole number."}) from exc
+        limit = max(1, min(limit, 500))
+        return Response(PaperRiskDecisionSerializer(queryset[:limit], many=True).data)
+
+
+class PaperAccountControlView(APIView):
     """Read or set the kill switch and safety pause for one paper account."""
 
     permission_classes = [IsAuthenticated]

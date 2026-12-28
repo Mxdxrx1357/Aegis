@@ -7,6 +7,19 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Paper risk-decision audit trail (M5). New append-only
+  `PaperRiskDecision` rows record every paper-order limit evaluation at
+  placement and fill (`allowed` or `blocked`) with the side, order type,
+  quantity, price, structured `reasons` naming the scope and limit code, and
+  a `context` snapshot of the limits and exposures checked. A single risk
+  gate now evaluates account, strategy-link and workspace portfolio limits
+  together for manual and strategy-runtime orders alike, and pending fills
+  re-check the order's strategy-link limits as well as account and portfolio
+  limits. Blocked placements and rejected fills record their row even when
+  the order transaction rolls back, while a fill that fails for a non-risk
+  reason leaves no fill-stage row. New read-only
+  `GET .../paper/risk-decisions/` supports `account_id`, `link_id`,
+  `outcome`, `stage` and `limit` filters. See ADR 0059.
 - Append-only paper cash ledger (M5). New `PaperLedgerEntry` rows record
   every cash movement on a simulated account (`initial_deposit`, `trade`
   or `adjustment`) with a per-account sequence, signed amount, fee, balance

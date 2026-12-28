@@ -10,6 +10,7 @@ from .models import (
     PaperLedgerEntry,
     PaperOrder,
     PaperOrderEvent,
+    PaperRiskDecision,
     PaperStrategyLink,
 )
 
@@ -40,6 +41,35 @@ class PaperLedgerEntrySerializer(serializers.ModelSerializer):
             "order_id",
             "fill_id",
             "reason",
+            "created_by_id",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
+class PaperRiskDecisionSerializer(serializers.ModelSerializer):
+    account_id = serializers.UUIDField(read_only=True)
+    source_link_id = serializers.UUIDField(read_only=True, allow_null=True)
+    order_id = serializers.UUIDField(read_only=True, allow_null=True)
+    instrument_id = serializers.UUIDField(read_only=True, allow_null=True)
+    created_by_id = serializers.UUIDField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = PaperRiskDecision
+        fields = [
+            "id",
+            "account_id",
+            "source_link_id",
+            "order_id",
+            "instrument_id",
+            "stage",
+            "outcome",
+            "side",
+            "order_type",
+            "quantity",
+            "price",
+            "reasons",
+            "context",
             "created_by_id",
             "created_at",
         ]

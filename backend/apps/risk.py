@@ -48,6 +48,27 @@ def check_order_and_position_limits(
     return errors
 
 
+def strategy_link_risk_limit_errors(
+    *,
+    max_order_value=None,
+    max_position_value=None,
+    quantity,
+    side,
+    price,
+    current_quantity,
+) -> dict:
+    """Return limit errors for one strategy link order; empty means allowed."""
+    return check_order_and_position_limits(
+        quantity=quantity,
+        side=side,
+        price=price,
+        current_quantity=current_quantity,
+        max_order_value=max_order_value,
+        max_position_value=max_position_value,
+        order_label="strategy link",
+    )
+
+
 def check_strategy_link_risk_limits(
     *,
     max_order_value=None,
@@ -58,20 +79,19 @@ def check_strategy_link_risk_limits(
     current_quantity,
 ) -> None:
     """Raise ``ValidationError`` when an order breaks a strategy link risk limit."""
-    errors = check_order_and_position_limits(
+    errors = strategy_link_risk_limit_errors(
+        max_order_value=max_order_value,
+        max_position_value=max_position_value,
         quantity=quantity,
         side=side,
         price=price,
         current_quantity=current_quantity,
-        max_order_value=max_order_value,
-        max_position_value=max_position_value,
-        order_label="strategy link",
     )
     if errors:
         raise ValidationError(errors)
 
 
-def check_account_risk_limits(
+def account_risk_limit_errors(
     *,
     account,
     quantity,
@@ -79,8 +99,8 @@ def check_account_risk_limits(
     price,
     current_quantity,
     daily_loss_reached: bool = False,
-) -> None:
-    """Raise ``ValidationError`` when an order breaks an account risk limit."""
+) -> dict:
+    """Return limit errors for one account order; an empty dict means allowed."""
     errors = check_order_and_position_limits(
         quantity=quantity,
         side=side,
@@ -99,5 +119,26 @@ def check_account_risk_limits(
         errors["daily_loss"] = (
             "Daily loss limit reached. New risk is blocked until the next UTC day."
         )
+    return errors
+
+
+def check_account_risk_limits(
+    *,
+    account,
+    quantity,
+    side,
+    price,
+    current_quantity,
+    daily_loss_reached: bool = False,
+) -> None:
+    """Raise ``ValidationError`` when an order breaks an account risk limit."""
+    errors = account_risk_limit_errors(
+        account=account,
+        quantity=quantity,
+        side=side,
+        price=price,
+        current_quantity=current_quantity,
+        daily_loss_reached=daily_loss_reached,
+    )
     if errors:
         raise ValidationError(errors)

@@ -52,10 +52,12 @@ from .models import (
     PaperLedgerEntry,
     PaperOrder,
     PaperOrderEvent,
+    PaperRiskDecision,
     PaperStrategyLink,
     PaperTradingControl,
 )
 from .oms import open_order_lifecycle, transition_order
+from .risk_log import record_risk_decision
 
 logger = logging.getLogger(__name__)
 MONEY_QUANT = Decimal("0.0000000001")
@@ -817,22 +819,37 @@ def _fill_order_timeframe(order: PaperOrder) -> str:
     return timeframe or Candle.Timeframe.H1
 
 
-def _check_risk_limits(
+class RiskBlocked(ValidationError):
+    """Validation error carrying the risk decision that blocked an order."""
+
+    def __init__(
+        self, errors: dict, *, reasons: list[dict], context: dict, quantity=None, price=None
+    ):
+        super().__init__(errors)
+        self.risk_reasons = reasons
+        self.risk_context = context
+        self.risk_quantity = quantity
+        self.risk_price = price
+
+
+def _account_risk_evaluation(
     account: PaperAccount,
     instrument: Instrument,
     side: str,
     quantity: Decimal,
     price: Decimal,
-) -> None:
-    """Raise ``ValidationError`` when an order breaks an account risk limit."""
-    from apps.risk import check_account_risk_limits
+) -> tuple[dict, dict]:
+    """Return account risk-limit errors and the values they were checked against."""
+    from apps.risk import account_risk_limit_errors
 
     current = held_quantity(account, instrument)
-    daily_loss_reached = (
-        account.daily_loss_limit is not None
-        and _daily_loss(account) >= account.daily_loss_limit
+    daily_loss = (
+        _daily_loss(account) if account.daily_loss_limit is not None else Decimal("0")
     )
-    check_account_risk_limits(
+    daily_loss_reached = (
+        account.daily_loss_limit is not None and daily_loss >= account.daily_loss_limit
+    )
+    errors = account_risk_limit_errors(
         account=account,
         quantity=quantity,
         side=side,
@@ -840,6 +857,45 @@ def _check_risk_limits(
         current_quantity=current,
         daily_loss_reached=daily_loss_reached,
     )
+    context = {
+        "current_quantity": current,
+        "daily_loss": daily_loss,
+        "daily_loss_reached": daily_loss_reached,
+        "limits": {
+            "max_order_value": account.max_order_value,
+            "max_position_value": account.max_position_value,
+            "daily_loss_limit": account.daily_loss_limit,
+        },
+    }
+    return errors, context
+
+
+def _link_risk_evaluation(
+    source_link: PaperStrategyLink,
+    account: PaperAccount,
+    instrument: Instrument,
+    side: str,
+    quantity: Decimal,
+    price: Decimal,
+) -> tuple[dict, dict]:
+    """Return strategy-link risk-limit errors and the limits checked."""
+    from apps.risk import strategy_link_risk_limit_errors
+
+    errors = strategy_link_risk_limit_errors(
+        max_order_value=source_link.max_order_value,
+        max_position_value=source_link.max_position_value,
+        quantity=quantity,
+        side=side,
+        price=price,
+        current_quantity=held_quantity(account, instrument),
+    )
+    context = {
+        "limits": {
+            "max_order_value": source_link.max_order_value,
+            "max_position_value": source_link.max_position_value,
+        },
+    }
+    return errors, context
 
 
 def _workspace_exposure_inputs(workspace_id):
@@ -924,7 +980,7 @@ def _exposure_totals(
     }
 
 
-def _check_portfolio_limits(
+def _portfolio_limit_evaluation(
     account: PaperAccount,
     instrument: Instrument,
     side: str,
@@ -932,13 +988,16 @@ def _check_portfolio_limits(
     price: Decimal,
     *,
     source_link: PaperStrategyLink | None = None,
-) -> None:
-    """Raise ``ValidationError`` when an order breaks a workspace limit."""
+) -> tuple[dict, dict | None]:
+    """Return workspace limit errors and a snapshot; no snapshot means no limits."""
     limits = WorkspacePortfolioLimits.objects.filter(workspace_id=account.workspace_id).first()
     if limits is None or not any(
         getattr(limits, field) is not None for field in PORTFOLIO_LIMIT_FIELDS
     ):
-        return
+        return {}, None
+    limit_snapshot = {
+        field: getattr(limits, field) for field in PORTFOLIO_LIMIT_FIELDS
+    }
     quantities_ai, quantities_li, prices = _workspace_exposure_inputs(account.workspace_id)
     prices = dict(prices)
     prices[instrument.id] = price
@@ -949,7 +1008,7 @@ def _check_portfolio_limits(
     # Position, allocation and exposure limits only block orders that increase
     # risk. Orders that reduce or close a position always pass.
     if abs(new_quantity) <= abs(old_quantity):
-        return
+        return {}, {"risk_reducing": True, "limits": limit_snapshot}
 
     target_link_key = None
     if source_link is not None:
@@ -991,6 +1050,7 @@ def _check_portfolio_limits(
         and after["by_link"].get(source_link.id, Decimal("0")) > limits.max_link_exposure
     ):
         errors["portfolio_link"] = "Order would exceed the workspace link allocation limit."
+    workspace_loss = None
     if limits.max_daily_loss is not None:
         workspace_loss = sum(
             (_daily_loss(item) for item in PaperAccount.objects.filter(workspace_id=account.workspace_id)),
@@ -1000,8 +1060,163 @@ def _check_portfolio_limits(
             errors["portfolio_daily_loss"] = (
                 "Workspace daily loss limit reached. New risk is blocked until the next UTC day."
             )
+    context = {
+        "limits": limit_snapshot,
+        "gross": after["gross"],
+        "net": after["net"],
+        "instrument_exposure": after["by_instrument"].get(instrument.id, Decimal("0")),
+        "account_exposure": after["by_account"].get(account.id, Decimal("0")),
+        "workspace_daily_loss": workspace_loss,
+    }
+    if source_link is not None:
+        context["link_exposure"] = after["by_link"].get(source_link.id, Decimal("0"))
+    return errors, context
+
+
+def _evaluate_order_risk(
+    *,
+    account: PaperAccount,
+    instrument: Instrument,
+    side: str,
+    quantity: Decimal,
+    price: Decimal,
+    source_link: PaperStrategyLink | None = None,
+) -> tuple[dict, list[dict], dict]:
+    """Evaluate account, strategy-link and workspace limits for one order."""
+    errors: dict[str, str] = {}
+    reasons: list[dict] = []
+    context: dict = {}
+
+    def collect(scope: str, scope_errors: dict, snapshot: dict | None) -> None:
+        for code, message in (scope_errors or {}).items():
+            reasons.append({"scope": scope, "code": code, "message": message})
+            errors.setdefault(code, message)
+        if snapshot is not None:
+            context[scope] = snapshot
+
+    account_errors, account_snapshot = _account_risk_evaluation(
+        account, instrument, side, quantity, price
+    )
+    collect("account", account_errors, account_snapshot)
+    if source_link is not None:
+        link_errors, link_snapshot = _link_risk_evaluation(
+            source_link, account, instrument, side, quantity, price
+        )
+        collect("strategy_link", link_errors, link_snapshot)
+    portfolio_errors, portfolio_snapshot = _portfolio_limit_evaluation(
+        account,
+        instrument,
+        side,
+        quantity,
+        price,
+        source_link=source_link,
+    )
+    collect("portfolio", portfolio_errors, portfolio_snapshot)
+    return errors, reasons, context
+
+
+def _enforce_order_risk(
+    *,
+    account: PaperAccount,
+    instrument: Instrument,
+    side: str,
+    quantity: Decimal,
+    price: Decimal,
+    order_type: str,
+    source_link: PaperStrategyLink | None = None,
+    actor=None,
+) -> PaperRiskDecision:
+    """Evaluate limits at placement, append the decision and block on errors."""
+    errors, reasons, context = _evaluate_order_risk(
+        account=account,
+        instrument=instrument,
+        side=side,
+        quantity=quantity,
+        price=price,
+        source_link=source_link,
+    )
+    decision = record_risk_decision(
+        account=account,
+        instrument=instrument,
+        source_link=source_link,
+        order=None,
+        stage=PaperRiskDecision.Stage.PLACEMENT,
+        outcome=(
+            PaperRiskDecision.Outcome.BLOCKED
+            if errors
+            else PaperRiskDecision.Outcome.ALLOWED
+        ),
+        reasons=reasons,
+        context=context,
+        side=side,
+        order_type=order_type,
+        quantity=quantity,
+        price=price,
+        actor=actor,
+    )
     if errors:
-        raise ValidationError(errors)
+        raise RiskBlocked(errors, reasons=reasons, context=context)
+    return decision
+
+
+def _enforce_fill_risk(order: PaperOrder, quantity: Decimal, price: Decimal) -> None:
+    """Evaluate limits before a fill and append the decision when allowed.
+
+    A blocked fill raises ``RiskBlocked`` without writing a row, so the caller
+    can record it once it knows whether the order rejection commits.
+    """
+    errors, reasons, context = _evaluate_order_risk(
+        account=order.account,
+        instrument=order.instrument,
+        side=order.side,
+        quantity=quantity,
+        price=price,
+        source_link=order.source_link,
+    )
+    if errors:
+        raise RiskBlocked(
+            errors,
+            reasons=reasons,
+            context=context,
+            quantity=quantity,
+            price=price,
+        )
+    record_risk_decision(
+        account=order.account,
+        instrument=order.instrument,
+        source_link=order.source_link,
+        order=order,
+        stage=PaperRiskDecision.Stage.FILL,
+        outcome=PaperRiskDecision.Outcome.ALLOWED,
+        reasons=[],
+        context=context,
+        side=order.side,
+        order_type=order.order_type,
+        quantity=quantity,
+        price=price,
+        actor=order.created_by,
+    )
+
+
+def _record_blocked_fill(exc: RiskBlocked, order: PaperOrder) -> PaperRiskDecision:
+    """Append the blocked fill-stage decision carried by ``exc``."""
+    return record_risk_decision(
+        account=order.account,
+        instrument=order.instrument,
+        source_link=order.source_link,
+        order=order,
+        stage=PaperRiskDecision.Stage.FILL,
+        outcome=PaperRiskDecision.Outcome.BLOCKED,
+        reasons=exc.risk_reasons,
+        context=exc.risk_context,
+        side=order.side,
+        order_type=order.order_type,
+        quantity=(
+            exc.risk_quantity if exc.risk_quantity is not None else order.quantity
+        ),
+        price=exc.risk_price,
+        actor=order.created_by,
+    )
 
 
 def portfolio_snapshot(workspace: Workspace) -> dict:
@@ -1519,15 +1734,7 @@ def _fill_order(
     )
     if quality_error:
         raise ValidationError({"data_quality": quality_error})
-    _check_risk_limits(account, order.instrument, order.side, quantity, price)
-    _check_portfolio_limits(
-        account,
-        order.instrument,
-        order.side,
-        quantity,
-        price,
-        source_link=order.source_link,
-    )
+    _enforce_fill_risk(order, quantity, price)
     notional = quantity * price
     fee = _money(notional * account.fee_rate)
     if order.side == PaperOrder.Side.BUY:
@@ -1644,25 +1851,15 @@ def place_order(
         check_price = _slippage_price(account, side, stop_price)
     else:
         check_price = _slippage_price(account, side, market_price)
-    _check_risk_limits(account, instrument, side, quantity, check_price)
-    if source_link is not None:
-        from apps.risk import check_strategy_link_risk_limits
-
-        check_strategy_link_risk_limits(
-            max_order_value=source_link.max_order_value,
-            max_position_value=source_link.max_position_value,
-            quantity=quantity,
-            side=side,
-            price=check_price,
-            current_quantity=held_quantity(source_link.account, instrument),
-        )
-    _check_portfolio_limits(
-        account,
-        instrument,
-        side,
-        quantity,
-        check_price,
+    _enforce_order_risk(
+        account=account,
+        instrument=instrument,
+        side=side,
+        quantity=quantity,
+        price=check_price,
+        order_type=order_type,
         source_link=source_link,
+        actor=created_by,
     )
     check_workspace_quota(workspace=account.workspace, metric="paper_orders", amount=1)
 
@@ -1671,113 +1868,122 @@ def place_order(
     not_before = None
     if order_type == PaperOrder.OrderType.MARKET and account.fill_delay_seconds > 0:
         not_before = now + timedelta(seconds=account.fill_delay_seconds)
-    with transaction.atomic():
-        Workspace.objects.select_for_update().get(pk=account.workspace_id)
-        account = PaperAccount.objects.select_for_update().get(pk=account.pk)
-        if client_order_id:
-            existing = PaperOrder.objects.filter(
-                account=account, client_order_id=client_order_id
-            ).first()
-            if existing is not None:
-                existing.idempotent_replay = True
-                return existing
-        order = PaperOrder.objects.create(
-            account=account,
-            client_order_id=client_order_id,
-            instrument=instrument,
-            side=side,
-            order_type=order_type,
-            quantity=quantity,
-            limit_price=limit_price,
-            stop_price=stop_price,
-            not_before=not_before,
-            expires_at=expires_at,
-            status=PaperOrder.Status.PENDING,
-            source_link=source_link,
-            source_candle_at=source_candle_at,
-            created_by=created_by,
-        )
-        open_order_lifecycle(order, at=now)
-        action = "paper_order.placed"
-        if order_type == PaperOrder.OrderType.MARKET and not_before is None:
-            cap = _capped_fill_quantity(account, instrument, quantity)
-            _fill_order(order, _slippage_price(account, side, market_price), fill_quantity=cap)
-            action = (
-                "paper_order.partially_filled"
-                if order.status == PaperOrder.Status.PARTIALLY_FILLED
-                else "paper_order.filled"
+    try:
+        with transaction.atomic():
+            Workspace.objects.select_for_update().get(pk=account.workspace_id)
+            account = PaperAccount.objects.select_for_update().get(pk=account.pk)
+            if client_order_id:
+                existing = PaperOrder.objects.filter(
+                    account=account, client_order_id=client_order_id
+                ).first()
+                if existing is not None:
+                    existing.idempotent_replay = True
+                    return existing
+            order = PaperOrder.objects.create(
+                account=account,
+                client_order_id=client_order_id,
+                instrument=instrument,
+                side=side,
+                order_type=order_type,
+                quantity=quantity,
+                limit_price=limit_price,
+                stop_price=stop_price,
+                not_before=not_before,
+                expires_at=expires_at,
+                status=PaperOrder.Status.PENDING,
+                source_link=source_link,
+                source_candle_at=source_candle_at,
+                created_by=created_by,
             )
-        elif order_type == PaperOrder.OrderType.LIMIT:
-            crosses = (
-                side == PaperOrder.Side.BUY and market_price <= limit_price
-            ) or (side == PaperOrder.Side.SELL and market_price >= limit_price)
-            if crosses:
-                try:
-                    # A savepoint keeps the rejected order when the fill fails.
-                    with transaction.atomic():
-                        cap = _capped_fill_quantity(account, instrument, quantity)
-                        _fill_order(order, limit_price, fill_quantity=cap)
-                    action = (
-                        "paper_order.partially_filled"
-                        if order.status == PaperOrder.Status.PARTIALLY_FILLED
-                        else "paper_order.filled"
-                    )
-                except ValidationError as exc:
-                    transition_order(
-                        order,
-                        PaperOrder.Status.REJECTED,
-                        reason="Insufficient cash or position at fill time.",
-                        at=now,
-                    )
-                    action = "paper_order.rejected"
-                    failure = exc
-                    _raise_order_alert(
-                        account,
-                        order,
-                        _first_error_message(exc),
-                        "Paper order rejected.",
-                    )
-        elif order_type == PaperOrder.OrderType.STOP:
-            triggered = (
-                side == PaperOrder.Side.BUY and market_price >= stop_price
-            ) or (side == PaperOrder.Side.SELL and market_price <= stop_price)
-            if triggered:
-                try:
-                    with transaction.atomic():
-                        cap = _capped_fill_quantity(account, instrument, quantity)
-                        _fill_order(
-                            order,
-                            _slippage_price(account, side, market_price),
-                            fill_quantity=cap,
+            open_order_lifecycle(order, at=now)
+            action = "paper_order.placed"
+            if order_type == PaperOrder.OrderType.MARKET and not_before is None:
+                cap = _capped_fill_quantity(account, instrument, quantity)
+                _fill_order(order, _slippage_price(account, side, market_price), fill_quantity=cap)
+                action = (
+                    "paper_order.partially_filled"
+                    if order.status == PaperOrder.Status.PARTIALLY_FILLED
+                    else "paper_order.filled"
+                )
+            elif order_type == PaperOrder.OrderType.LIMIT:
+                crosses = (
+                    side == PaperOrder.Side.BUY and market_price <= limit_price
+                ) or (side == PaperOrder.Side.SELL and market_price >= limit_price)
+                if crosses:
+                    try:
+                        # A savepoint keeps the rejected order when the fill fails.
+                        with transaction.atomic():
+                            cap = _capped_fill_quantity(account, instrument, quantity)
+                            _fill_order(order, limit_price, fill_quantity=cap)
+                        action = (
+                            "paper_order.partially_filled"
+                            if order.status == PaperOrder.Status.PARTIALLY_FILLED
+                            else "paper_order.filled"
                         )
-                    action = (
-                        "paper_order.partially_filled"
-                        if order.status == PaperOrder.Status.PARTIALLY_FILLED
-                        else "paper_order.filled"
-                    )
-                except ValidationError as exc:
-                    transition_order(
-                        order,
-                        PaperOrder.Status.REJECTED,
-                        reason=_first_error_message(exc),
-                        at=now,
-                    )
-                    action = "paper_order.rejected"
-                    failure = exc
-                    _raise_order_alert(
-                        account,
-                        order,
-                        _first_error_message(exc),
-                        "Paper stop order rejected.",
-                    )
-        record_audit_event(
-            workspace=account.workspace,
-            action=action,
-            actor=created_by,
-            target_type="paper_order",
-            target_id=str(order.id),
-            metadata={"status": order.status},
-        )
+                    except ValidationError as exc:
+                        if isinstance(exc, RiskBlocked):
+                            _record_blocked_fill(exc, order)
+                        transition_order(
+                            order,
+                            PaperOrder.Status.REJECTED,
+                            reason="Insufficient cash or position at fill time.",
+                            at=now,
+                        )
+                        action = "paper_order.rejected"
+                        failure = exc
+                        _raise_order_alert(
+                            account,
+                            order,
+                            _first_error_message(exc),
+                            "Paper order rejected.",
+                        )
+            elif order_type == PaperOrder.OrderType.STOP:
+                triggered = (
+                    side == PaperOrder.Side.BUY and market_price >= stop_price
+                ) or (side == PaperOrder.Side.SELL and market_price <= stop_price)
+                if triggered:
+                    try:
+                        with transaction.atomic():
+                            cap = _capped_fill_quantity(account, instrument, quantity)
+                            _fill_order(
+                                order,
+                                _slippage_price(account, side, market_price),
+                                fill_quantity=cap,
+                            )
+                        action = (
+                            "paper_order.partially_filled"
+                            if order.status == PaperOrder.Status.PARTIALLY_FILLED
+                            else "paper_order.filled"
+                        )
+                    except ValidationError as exc:
+                        if isinstance(exc, RiskBlocked):
+                            _record_blocked_fill(exc, order)
+                        transition_order(
+                            order,
+                            PaperOrder.Status.REJECTED,
+                            reason=_first_error_message(exc),
+                            at=now,
+                        )
+                        action = "paper_order.rejected"
+                        failure = exc
+                        _raise_order_alert(
+                            account,
+                            order,
+                            _first_error_message(exc),
+                            "Paper stop order rejected.",
+                        )
+            record_audit_event(
+                workspace=account.workspace,
+                action=action,
+                actor=created_by,
+                target_type="paper_order",
+                target_id=str(order.id),
+                metadata={"status": order.status},
+            )
+    except RiskBlocked as exc:
+        # The placement rolled back, so record the fill-stage block afterwards.
+        _record_blocked_fill(exc, order)
+        raise
     if failure is not None:
         raise failure
     increment_workspace_usage(workspace=account.workspace, metric="paper_orders", amount=1)
@@ -1910,6 +2116,8 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
                 if locked_order.status == PaperOrder.Status.PARTIALLY_FILLED:
                     action = "paper_order.partially_filled"
             except ValidationError as exc:
+                if isinstance(exc, RiskBlocked):
+                    _record_blocked_fill(exc, locked_order)
                 rejection_message = _first_error_message(exc)
                 transition_order(
                     locked_order,

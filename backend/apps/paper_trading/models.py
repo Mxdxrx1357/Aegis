@@ -18,6 +18,7 @@ import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 from django.db.models import F, Q
 from django.utils import timezone
@@ -812,3 +813,105 @@ class PaperLedgerEntry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.account_id} #{self.sequence} {self.entry_type} {self.amount}"
+
+
+class PaperRiskDecision(models.Model):
+    """An append-only record of one paper-order risk-limit decision."""
+
+    class Stage(models.TextChoices):
+        PLACEMENT = "placement", "Order placement"
+        FILL = "fill", "Order fill"
+
+    class Outcome(models.TextChoices):
+        ALLOWED = "allowed", "Allowed"
+        BLOCKED = "blocked", "Blocked"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        PaperAccount,
+        on_delete=models.CASCADE,
+        related_name="risk_decisions",
+    )
+    source_link = models.ForeignKey(
+        PaperStrategyLink,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="risk_decisions",
+    )
+    order = models.ForeignKey(
+        PaperOrder,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="risk_decisions",
+    )
+    instrument = models.ForeignKey(
+        "markets.Instrument",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="paper_risk_decisions",
+    )
+    stage = models.CharField(max_length=12, choices=Stage.choices)
+    outcome = models.CharField(max_length=12, choices=Outcome.choices)
+    side = models.CharField(max_length=8, blank=True)
+    order_type = models.CharField(max_length=16, blank=True)
+    quantity = models.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS,
+        decimal_places=QUANTITY_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    price = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    reasons = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Blocking reasons as scope, code and message objects.",
+    )
+    context = models.JSONField(
+        default=dict,
+        blank=True,
+        encoder=DjangoJSONEncoder,
+        help_text="Limits and measured values evaluated for this decision.",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="paper_risk_decisions",
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(stage__in=["placement", "fill"]),
+                name="paper_risk_decision_valid_stage",
+            ),
+            models.CheckConstraint(
+                condition=Q(outcome__in=["allowed", "blocked"]),
+                name="paper_risk_decision_valid_outcome",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["account", "-created_at"],
+                name="paper_risk_acct_idx",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding is False:
+            raise ValueError("Paper risk decisions are append-only.")
+        return super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.account_id} {self.stage} {self.outcome}"

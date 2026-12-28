@@ -135,7 +135,7 @@ EXPECTED_DESKTOP_MIGRATIONS = {
     "brokers": "0008_alter_brokerconnection_provider.py",
     "mailer": "0001_initial.py",
     "markets": "0006_backfill_candle_sources.py",
-    "paper_trading": "0014_paperledgerentry.py",
+    "paper_trading": "0015_paperriskdecision.py",
     "reporting": "0001_initial.py",
     "strategies": "0006_strategystate.py",
     "workspaces": "0027_remove_alert_alert_valid_kind_alter_alert_kind_and_more.py",

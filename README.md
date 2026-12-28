@@ -186,6 +186,11 @@ process. Aegis separates them:
 - Workspace portfolio limits across all paper accounts and strategy links:
   gross exposure, net exposure, instrument exposure, account allocation, link
   allocation and daily loss. Orders that reduce or close a position still pass.
+- Risk-decision audit trail: every account, strategy-link and portfolio limit
+  evaluation at order placement and fill is recorded as an `allowed` or
+  `blocked` decision with structured reasons and a snapshot of the limits
+  and exposures checked. Pending fills re-check the order's link limits, and
+  `GET .../paper/risk-decisions/` lists decisions with filters.
 - Per-link paper performance from the link's own fills, including fees,
   slippage cost, total return, turnover and max drawdown. A performance
   endpoint compares it side by side with the matching completed backtest.
@@ -892,6 +897,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/cash-adjustment/` | Add or remove cash (`amount`, `reason`) |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/bulk-control/` | Pause or resume many accounts or links (`action`, `scope`) |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/incidents/` | Paper incident timeline. Query: `account_id`, `link_id` |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/risk-decisions/` | Recorded paper risk-limit decisions, newest first. Query: `account_id`, `link_id`, `outcome`, `stage`, `limit` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/equity-history/` | Daily equity snapshots, oldest first |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/control/` | Read the kill switch |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/control/` | Pause or resume all automatic links |
