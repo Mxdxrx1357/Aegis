@@ -1,6 +1,8 @@
 """Tests for the event notifier and its Redis pub/sub transport."""
 
 import fnmatch
+import json
+import os
 import queue
 import threading
 import time
@@ -113,7 +115,59 @@ class EventTransportTests(SimpleTestCase):
                 side_effect=lambda url, **kwargs: FakeRedis(server),
             ):
                 events.notify("approval:42")
-        self.assertIn(("aegis:events:approval:42", "approval:42"), server.messages)
+        self.assertEqual(len(server.messages), 1)
+        channel, payload = server.messages[0]
+        self.assertEqual(channel, "aegis:events:approval:42")
+        self.assertEqual(
+            json.loads(payload),
+            {"origin": events.origin_id(), "topic": "approval:42"},
+        )
+        self.assertEqual(events.current_version("approval:42"), 1)
+
+    def _message(self, topic, data, *, channel=None, kind="pmessage"):
+        raw_channel = channel or events.CHANNEL_PREFIX + topic
+        if isinstance(raw_channel, str):
+            raw_channel = raw_channel.encode("utf-8")
+        return {"type": kind, "channel": raw_channel, "data": data}
+
+    def test_own_echo_does_not_bump_topic_again(self):
+        topic = "approval:own-echo"
+        with override_settings(EVENTS_REDIS_URL="memory://"):
+            events.notify(topic)
+        payload = events._encode_payload(topic).encode("utf-8")
+        events._handle_message(self._message(topic, payload))
+        self.assertEqual(events.current_version(topic), 1)
+
+    def test_other_process_payload_bumps_topic_once(self):
+        topic = "approval:other-process"
+        payload = json.dumps({"origin": "1234-other", "topic": topic}).encode("utf-8")
+        events._handle_message(self._message(topic, payload))
+        self.assertEqual(events.current_version(topic), 1)
+
+    def test_legacy_plain_topic_payload_is_treated_as_remote(self):
+        topic = "approval:legacy"
+        events._handle_message(self._message(topic, topic.encode("utf-8")))
+        self.assertEqual(events.current_version(topic), 1)
+
+    def test_non_message_and_unrelated_channels_are_ignored(self):
+        topic = "approval:ignored"
+        payload = json.dumps({"origin": "1234-other", "topic": topic}).encode("utf-8")
+        events._handle_message(self._message(topic, payload, kind="subscribe"))
+        events._handle_message(
+            self._message(topic, payload, channel=b"other:approval:ignored")
+        )
+        events._handle_message(None)
+        self.assertEqual(events.current_version(topic), 0)
+
+    def test_origin_is_regenerated_when_process_id_changes(self):
+        first = events.origin_id()
+        self.assertTrue(first.startswith(f"{os.getpid()}-"))
+        self.assertEqual(events.origin_id(), first)
+        with mock.patch.object(events.os, "getpid", return_value=os.getpid() + 100000):
+            forked = events.origin_id()
+        self.assertNotEqual(forked, first)
+        self.assertTrue(forked.startswith(f"{os.getpid() + 100000}-"))
+        self.assertNotEqual(events.origin_id(), forked)
 
     def test_remote_message_wakes_waiter(self):
         server = FakeEventServer()

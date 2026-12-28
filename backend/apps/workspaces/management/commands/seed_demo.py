@@ -17,6 +17,7 @@ from apps.backtesting.engine import Bar, simulate
 from apps.backtesting.models import BacktestRun
 from apps.markets.ingestion import CandleRecord, ingest_candles
 from apps.markets.models import Candle, Instrument
+from apps.markets.provenance import SEED_SOURCE
 from apps.paper_trading.models import PaperAccount
 from apps.paper_trading.services import (
     create_account,
@@ -180,6 +181,7 @@ class Command(BaseCommand):
                     instrument=instrument,
                     timeframe=Candle.Timeframe.H1,
                     records=records,
+                    source=SEED_SOURCE,
                 )
             has_daily = Candle.objects.filter(
                 instrument=instrument, timeframe=Candle.Timeframe.D1
@@ -196,6 +198,7 @@ class Command(BaseCommand):
                     instrument=instrument,
                     timeframe=Candle.Timeframe.D1,
                     records=records,
+                    source=SEED_SOURCE,
                 )
             instruments.append(instrument)
         return instruments

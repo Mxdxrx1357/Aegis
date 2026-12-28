@@ -23,6 +23,14 @@ All notable changes to Project Aegis are listed here. The format follows
   lines. New `python manage.py replay_market_data` command supports summary or
   JSONL output, UUID or `EXCHANGE:SYMBOL` instruments, inclusive start/end
   and source filters, and `--fail-on-gaps`. See ADR 0049.
+- Legacy candle source backfill. Migration `markets.0006` labels blank
+  sources on rows stored before provenance existed when the instrument
+  exchange maps to one known writer (`binance`, `kraken`, `stooq`, `aegis`);
+  other exchanges stay blank and revisions are unchanged. New
+  `python manage.py backfill_candle_sources` command repeats the backfill on
+  demand (`--dry-run`, `--exchange`). `seed_demo` labels its generated candles
+  `seed`, and the Compose verification link labels its synthetic candles
+  `aegis`.
 - Real-time stream event anomaly detection. Closed kline events are classified
   as out-of-order (bar older than the newest stored bar), duplicate (identical
   redelivery, no new revision) or delayed (arriving more than two bar lengths
@@ -265,6 +273,12 @@ All notable changes to Project Aegis are listed here. The format follows
 - `LICENSE`, `CONTRIBUTING.md`, issue templates and pull request template.
 
 ### Changed
+
+- Event notifier no longer bumps a topic version twice for one `notify`.
+  Redis wake payloads now carry a per-process origin (`{"origin": ..., "topic": ...}`),
+  and the listener skips the echo of its own publish because `notify` already
+  bumped the local version. Publishes from other processes still wake the
+  stream immediately; a bare topic from an older process is treated as remote.
 
 - Paper safety pauses now auto-resume once their cause clears. Accounts
   auto-paused by the daily loss limit resume on the next UTC day or when the

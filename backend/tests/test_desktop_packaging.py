@@ -134,7 +134,7 @@ EXPECTED_DESKTOP_MIGRATIONS = {
     "backtesting": "0010_backtestrun_limit_offset_bps_and_more.py",
     "brokers": "0008_alter_brokerconnection_provider.py",
     "mailer": "0001_initial.py",
-    "markets": "0005_candlerevision_candle_revision_candle_source_and_more.py",
+    "markets": "0006_backfill_candle_sources.py",
     "paper_trading": "0011_paperstrategylink_lag_count.py",
     "reporting": "0001_initial.py",
     "strategies": "0004_strategyversionapproval.py",

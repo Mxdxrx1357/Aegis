@@ -22,6 +22,7 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.markets.ingestion import CandleRecord, ingest_candles
 from apps.markets.models import Candle, Instrument
+from apps.markets.provenance import AEGIS_SOURCE
 from apps.paper_trading.models import PaperOrder, PaperStrategyLink
 from apps.paper_trading.services import create_account, create_strategy_link
 from apps.strategies.services import add_strategy_version, create_strategy
@@ -117,6 +118,7 @@ class Command(BaseCommand):
                     low=price,
                     close=price,
                     volume=Decimal("10"),
+                    source=AEGIS_SOURCE,
                 )
                 for index, price in enumerate(prices)
             ]
@@ -151,6 +153,7 @@ class Command(BaseCommand):
                     volume=Decimal("10"),
                 )
             ],
+            source=AEGIS_SOURCE,
         )
 
         deadline = time.monotonic() + timeout

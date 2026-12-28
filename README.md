@@ -497,7 +497,7 @@ development only.
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `aegis` / `aegis` | Database credentials. |
 | `POSTGRES_HOST` / `POSTGRES_PORT` | `127.0.0.1` / `5432` | Database address. |
 | `CELERY_BROKER_URL` | `redis://127.0.0.1:6379/0` | Celery broker. |
-| `EVENTS_REDIS_URL` | `CELERY_BROKER_URL` | Redis pub/sub URL for event wakes. Set empty to keep notifications in one process. A Redis failure logs a warning and shows as degraded in the service health panel. |
+| `EVENTS_REDIS_URL` | `CELERY_BROKER_URL` | Redis pub/sub URL for event wakes. Set empty to keep notifications in one process. Published payloads carry a per-process origin so a process ignores its own echo and bumps a topic version once per change; a plain topic payload from an older process still wakes it. A Redis failure logs a warning and shows as degraded in the service health panel. |
 | `AEGIS_SESSION_IDLE_TIMEOUT_MINUTES` | `30` | End an idle browser session after this many minutes. Set 0 to disable. |
 | `AEGIS_SESSION_BIND_USER_AGENT` | `true` | End a session when the browser user-agent string changes. Set false to keep it. |
 | `AEGIS_SESSION_BIND_IP` | `false` | End a session when the client IP address changes. Off by default because mobile networks change IP addresses. |
@@ -909,6 +909,15 @@ provider or a corrected bar can be audited without losing the original data.
 `ingest_candles` accepts `source=`; `ingest_from_adapter` uses the adapter's
 `provider_name` unless a source is passed. `GET .../candles/` includes
 `source` and `revision` on each bar.
+
+Candles stored before provenance existed have a blank source. Migration
+`markets.0006` backfills them where the instrument exchange maps to one known
+writer (`BINANCE` to `binance`, `KRAKEN` to `kraken`, `STOOQ` to `stooq`, and
+the synthetic `AEGIS` exchange to `aegis`); rows on other exchanges stay blank
+because the writer cannot be inferred. Revision numbers are not changed.
+`python manage.py backfill_candle_sources` runs the same backfill again (for
+example after restoring an old backup), with `--dry-run` and `--exchange`.
+`seed_demo` labels its generated bars `seed`.
 
 ### Deterministic market-data replay
 

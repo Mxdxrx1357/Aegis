@@ -41,6 +41,19 @@ adjustment cannot be audited or compared against the original data.
    - The candle list API includes `source` and `revision` on each bar.
    - Django admin lists both fields and exposes the revision history.
 
+## Legacy backfill
+
+Rows stored before this decision have a blank `source`. Migration
+`markets.0006` fills blanks only where the instrument exchange maps to one
+known writer (`BINANCE` -> `binance`, `KRAKEN` -> `kraken`, `STOOQ` ->
+`stooq`, synthetic `AEGIS` rows -> `aegis`). Rows on other exchanges stay
+blank because the writer is unknown and guessing would make replay filters
+untrustworthy. The backfill does not change OHLCV values or `revision`.
+`python manage.py backfill_candle_sources [--dry-run] [--exchange NAME]`
+runs the same mapping again. `seed_demo` writes `seed` and the Compose
+verification link writes `aegis` so generated rows are never labeled as a
+real provider.
+
 ## Consequences
 
 - A repeated sync from the same provider is still one upsert and one row.

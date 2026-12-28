@@ -6,16 +6,23 @@ that counter and wake as soon as the topic changes.
 ``notify`` also publishes the topic to Redis pub/sub when a Redis URL is
 configured. Every process that waits on a stream subscribes to the wildcard
 channel, so a change made by a Celery worker or another web process wakes the
-stream at once. When Redis is not configured (for example ``memory://`` in
-tests) or cannot be reached, notifications stay inside the process and the
-stream fallback poll still picks up the change. A Redis failure logs a warning
-and shows as ``degraded`` in ``transport_status()``.
+stream at once. The published payload carries a per-process origin id; the
+listener ignores the echo of its own publish because ``notify`` already
+bumped the local version, and bumps once for every other process. A plain
+topic payload from an older process is treated as remote. When Redis is not
+configured (for example ``memory://`` in tests) or cannot be reached,
+notifications stay inside the process and the stream fallback poll still picks
+up the change. A Redis failure logs a warning and shows as ``degraded`` in
+``transport_status()``.
 """
 
 import contextlib
+import json
 import logging
+import os
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
@@ -30,6 +37,9 @@ _versions: dict[str, int] = {}
 _publisher = None
 _publisher_lock = threading.Lock()
 _unavailable_until = 0.0
+_origin = ""
+_origin_pid: int | None = None
+_origin_lock = threading.Lock()
 _listener = None
 _listener_lock = threading.Lock()
 _stop_listener = threading.Event()
@@ -83,8 +93,52 @@ def _bump(topic: str) -> None:
         _condition.notify_all()
 
 
+def origin_id() -> str:
+    """Return this process's publish origin, regenerated after a fork."""
+    global _origin, _origin_pid
+    pid = os.getpid()
+    if _origin and _origin_pid == pid:
+        return _origin
+    with _origin_lock:
+        if not _origin or _origin_pid != pid:
+            _origin = f"{pid}-{uuid.uuid4().hex}"
+            _origin_pid = pid
+        return _origin
+
+
+def _encode_payload(topic: str) -> str:
+    return json.dumps(
+        {"origin": origin_id(), "topic": topic},
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+
+
+def _decode_text(value) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value if isinstance(value, str) else ""
+
+
+def _is_own_echo(data) -> bool:
+    """Return True when ``data`` was published by this process."""
+    text = _decode_text(data)
+    if not text:
+        return False
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        # Older processes publish the bare topic; treat that as remote.
+        return False
+    return isinstance(payload, dict) and payload.get("origin") == origin_id()
+
+
 def notify(topic: str) -> None:
-    """Publish a change on ``topic`` and wake waiters in every process."""
+    """Publish a change on ``topic`` and wake waiters in every process.
+
+    The local version is bumped once here. The Redis listener skips this
+    process's own echo, so a Redis round trip does not bump the topic again.
+    """
     _bump(topic)
     _publish(topic)
 
@@ -102,7 +156,7 @@ def _publish(topic: str) -> None:
                 _publisher = _redis_from_url(
                     url, socket_connect_timeout=0.25, socket_timeout=0.25
                 )
-            _publisher.publish(CHANNEL_PREFIX + topic, topic)
+            _publisher.publish(CHANNEL_PREFIX + topic, _encode_payload(topic))
         except Exception as exc:  # noqa: BLE001 - Redis is an optional wake path
             _close(_publisher)
             _publisher = None
@@ -128,11 +182,12 @@ def _publish(topic: str) -> None:
 def _handle_message(message) -> None:
     if not message or message.get("type") not in ("message", "pmessage"):
         return
-    channel = message.get("channel") or ""
-    if isinstance(channel, bytes):
-        channel = channel.decode("utf-8", "replace")
-    if channel.startswith(CHANNEL_PREFIX):
-        _bump(channel[len(CHANNEL_PREFIX):])
+    channel = _decode_text(message.get("channel"))
+    if not channel.startswith(CHANNEL_PREFIX):
+        return
+    if _is_own_echo(message.get("data")):
+        return
+    _bump(channel[len(CHANNEL_PREFIX):])
 
 
 def _set_listener_connected(connected: bool) -> None:

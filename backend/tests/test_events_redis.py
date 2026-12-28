@@ -5,6 +5,7 @@ tests. CI starts a Redis 7 service container. Without the variable the tests
 are skipped so the unit suite needs no Redis.
 """
 
+import json
 import os
 import threading
 import time
@@ -55,20 +56,53 @@ class RedisEventTransportTests(SimpleTestCase):
         return thread, done, result
 
     def test_real_redis_pubsub_wakes_waiter(self):
+        import redis
+
         topic = "redis-integration:1"
         with override_settings(EVENTS_REDIS_URL=REDIS_TEST_URL):
+            probe = redis.Redis.from_url(REDIS_TEST_URL, socket_timeout=2.0)
+            self.addCleanup(probe.close)
+            probe_pubsub = probe.pubsub(ignore_subscribe_messages=True)
+            self.addCleanup(probe_pubsub.close)
+            probe_pubsub.subscribe(events.CHANNEL_PREFIX + topic)
+            probe_pubsub.get_message(timeout=1.0)
+
             thread, done, result = self._start_waiter(topic)
             publish = time.monotonic()
             events.notify(topic)
             self.assertTrue(done.wait(3.0), "waiter did not wake from Redis publish")
             self.assertLess(time.monotonic() - publish, 2.0)
             thread.join(2.0)
-            # A notify bumps once locally and again when the Redis echo arrives.
-            self.assertGreaterEqual(result["version"], 1)
+            # The local notify bumps once; our own Redis echo must not bump again.
+            self.assertEqual(result["version"], 1)
+            message = probe_pubsub.get_message(timeout=2.0)
+            self.assertIsNotNone(message)
+            payload = json.loads(message["data"].decode("utf-8"))
+            self.assertEqual(payload["origin"], events.origin_id())
+            self.assertEqual(payload["topic"], topic)
+            time.sleep(0.3)
+            self.assertEqual(events.current_version(topic), 1)
             status = events.transport_status()
             self.assertTrue(status["configured"])
             self.assertFalse(status["degraded"])
             self.assertTrue(status["realtime_wakes"])
+
+    def test_publish_from_another_origin_wakes_local_waiter(self):
+        import redis
+
+        topic = "redis-integration:remote"
+        with override_settings(EVENTS_REDIS_URL=REDIS_TEST_URL):
+            client = redis.Redis.from_url(REDIS_TEST_URL, socket_timeout=2.0)
+            self.addCleanup(client.close)
+            thread, done, result = self._start_waiter(topic)
+            payload = json.dumps({"origin": "another-process", "topic": topic})
+            client.publish(events.CHANNEL_PREFIX + topic, payload)
+            self.assertTrue(
+                done.wait(3.0), "waiter did not wake from another origin's publish"
+            )
+            thread.join(2.0)
+            self.assertEqual(result["version"], 1)
+            self.assertEqual(events.current_version(topic), 1)
 
     def test_listener_reconnects_after_connection_drop(self):
         import redis
@@ -107,8 +141,8 @@ class RedisEventTransportTests(SimpleTestCase):
             events.notify(topic)
             self.assertTrue(done.wait(3.0), "waiter did not wake after reconnect")
             second_thread.join(2.0)
-            # Either bump (local or Redis echo) is enough to wake the waiter.
-            self.assertGreater(second["version"], current)
+            # The local bump wakes the waiter; the Redis echo is skipped.
+            self.assertEqual(second["version"], current + 1)
 
     def test_notify_publishes_on_real_redis_channel(self):
         import redis
@@ -124,7 +158,5 @@ class RedisEventTransportTests(SimpleTestCase):
             events.notify(topic)
             message = pubsub.get_message(timeout=2.0)
             self.assertIsNotNone(message)
-            self.assertEqual(
-                message["data"].decode("utf-8"),
-                topic,
-            )
+            payload = json.loads(message["data"].decode("utf-8"))
+            self.assertEqual(payload, {"origin": events.origin_id(), "topic": topic})
