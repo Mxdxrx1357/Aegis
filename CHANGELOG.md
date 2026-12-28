@@ -7,6 +7,14 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Market-data provenance and revision history. `Candle` now stores the
+  writing `source` (for example `binance`, `kraken`, `stooq`, `csv` or
+  `binance:stream`) and a `revision` number. When a later delivery changes
+  OHLCV values, the superseded values are kept in `CandleRevision` with their
+  source and the replacement source; identical redelivery creates no history
+  row. Adapters publish `provider_name`, `ingest_candles` and
+  `ingest_from_adapter` accept a source, and the candle API returns
+  `source` and `revision` on each bar. See ADR 0048.
 - Catch-up recovery regression tests in `backend/tests/test_catch_up_recovery.py`.
   They cover the `MAX_CATCH_UP_CANDLES` limit resuming on the next run, a
   failing link not blocking other links (and auto-pausing only itself), earlier

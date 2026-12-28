@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Candle, CorporateAction, Instrument
+from .models import Candle, CandleRevision, CorporateAction, Instrument
 
 
 @admin.register(Instrument)
@@ -21,8 +21,46 @@ class CorporateActionAdmin(admin.ModelAdmin):
 
 @admin.register(Candle)
 class CandleAdmin(admin.ModelAdmin):
-    list_display = ("instrument", "timeframe", "timestamp", "open", "high", "low", "close", "volume")
-    list_filter = ("timeframe", "instrument__market")
+    list_display = (
+        "instrument",
+        "timeframe",
+        "timestamp",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "source",
+        "revision",
+    )
+    list_filter = ("timeframe", "source", "instrument__market")
     search_fields = ("instrument__symbol",)
     readonly_fields = ("created_at", "updated_at")
     list_select_related = ("instrument",)
+
+
+@admin.register(CandleRevision)
+class CandleRevisionAdmin(admin.ModelAdmin):
+    list_display = (
+        "candle",
+        "revision",
+        "source",
+        "close",
+        "replaced_by_source",
+        "replaced_at",
+    )
+    list_filter = ("source", "replaced_by_source")
+    search_fields = ("candle__instrument__symbol",)
+    readonly_fields = (
+        "candle",
+        "revision",
+        "source",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "replaced_by_source",
+        "replaced_at",
+    )
+    list_select_related = ("candle", "candle__instrument")

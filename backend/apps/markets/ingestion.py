@@ -24,7 +24,7 @@ from typing import Iterable, Protocol
 from django.db import transaction
 from django.dispatch import Signal
 
-from .models import Candle, Instrument
+from .models import Candle, CandleRevision, Instrument
 
 # Sent after a transaction commits with newly inserted candles. Receivers get
 # ``instrument_id``, ``timeframe`` and ``timestamps``.
@@ -68,6 +68,7 @@ class RejectedRow:
 class IngestionResult:
     inserted: int = 0
     updated: int = 0
+    revised: int = 0
     rejected: list[RejectedRow] = field(default_factory=list)
 
     @property
@@ -170,6 +171,21 @@ def validate_record(record: CandleRecord, timeframe: str) -> str | None:
     return None
 
 
+def _clean_source(value) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()[:80]
+
+
+def adapter_source(adapter) -> str:
+    """Return the provider label an adapter publishes, if any.
+
+    Adapters may set ``provider_name`` (for example ``binance`` or ``kraken``).
+    Adapters without one store an empty source unless the caller passes one.
+    """
+    return _clean_source(getattr(adapter, "provider_name", ""))
+
+
 def ingest_candles(
     *,
     instrument: Instrument,
@@ -177,6 +193,7 @@ def ingest_candles(
     records: Iterable[CandleRecord],
     corporate_actions=None,
     apply_adjustments: bool = True,
+    source: str = "",
 ) -> IngestionResult:
     """Validate and upsert candles for one instrument and timeframe.
 
@@ -187,10 +204,15 @@ def ingest_candles(
       wins.
     - A row that matches an existing ``(instrument, timeframe, timestamp)``
       updates the existing row instead of inserting a new one.
+    - ``source`` labels the writer, for example ``binance`` or
+      ``binance:stream``. When new values replace existing values, the old
+      values are copied to ``CandleRevision`` and ``Candle.revision``
+      increments. Re-delivering identical values creates no revision row.
     """
     if timeframe not in Candle.Timeframe.values:
         raise ValueError(f"Unknown timeframe: {timeframe!r}")
 
+    source = _clean_source(source)
     records = list(records)
 
     # Corporate actions change the meaning of prices recorded before the
@@ -229,38 +251,110 @@ def ingest_candles(
     if not unique:
         return result
 
-    existing = set(
-        Candle.objects.filter(
+    existing = {
+        row["timestamp"]: row
+        for row in Candle.objects.filter(
             instrument=instrument,
             timeframe=timeframe,
             timestamp__in=list(unique),
-        ).values_list("timestamp", flat=True)
-    )
-
-    objects = [
-        Candle(
-            instrument=instrument,
-            timeframe=timeframe,
-            timestamp=timestamp,
-            open=record.open,
-            high=record.high,
-            low=record.low,
-            close=record.close,
-            volume=record.volume,
+        ).values(
+            "id",
+            "timestamp",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "source",
+            "revision",
         )
-        for timestamp, record in sorted(unique.items())
-    ]
+    }
+
+    objects = []
+    revisions = []
+    revised = 0
+    for timestamp, record in sorted(unique.items()):
+        current = existing.get(timestamp)
+        if current is None:
+            objects.append(
+                Candle(
+                    instrument=instrument,
+                    timeframe=timeframe,
+                    timestamp=timestamp,
+                    open=record.open,
+                    high=record.high,
+                    low=record.low,
+                    close=record.close,
+                    volume=record.volume,
+                    source=source,
+                    revision=1,
+                )
+            )
+            continue
+
+        values = {
+            "open": record.open,
+            "high": record.high,
+            "low": record.low,
+            "close": record.close,
+            "volume": record.volume,
+        }
+        changed = any(current[name] != value for name, value in values.items())
+        if changed:
+            row_source = source or current["source"]
+            revised += 1
+            revision = current["revision"] + 1
+            revisions.append(
+                CandleRevision(
+                    candle_id=current["id"],
+                    revision=current["revision"],
+                    source=current["source"],
+                    open=current["open"],
+                    high=current["high"],
+                    low=current["low"],
+                    close=current["close"],
+                    volume=current["volume"],
+                    replaced_by_source=row_source,
+                )
+            )
+        else:
+            # Identical values keep the original provenance; a blank legacy
+            # source is filled in without counting as a data revision.
+            row_source = current["source"] or source
+            revision = current["revision"]
+        objects.append(
+            Candle(
+                instrument=instrument,
+                timeframe=timeframe,
+                timestamp=timestamp,
+                source=row_source,
+                revision=revision,
+                **values,
+            )
+        )
 
     with transaction.atomic():
         Candle.objects.bulk_create(
             objects,
             update_conflicts=True,
             unique_fields=["instrument", "timeframe", "timestamp"],
-            update_fields=["open", "high", "low", "close", "volume", "updated_at"],
+            update_fields=[
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+                "source",
+                "revision",
+                "updated_at",
+            ],
         )
+        if revisions:
+            CandleRevision.objects.bulk_create(revisions)
 
     result.inserted = sum(1 for ts in unique if ts not in existing)
     result.updated = len(unique) - result.inserted
+    result.revised = revised
     new_timestamps = sorted(ts for ts in unique if ts not in existing)
     if new_timestamps:
         instrument_id = instrument.id
@@ -285,8 +379,13 @@ def ingest_from_adapter(
     end: datetime,
     corporate_actions=None,
     apply_adjustments: bool = True,
+    source: str | None = None,
 ) -> IngestionResult:
-    """Fetch candles from ``adapter`` and ingest them."""
+    """Fetch candles from ``adapter`` and ingest them.
+
+    The stored source is ``source`` when given, else the adapter's
+    ``provider_name``, else empty.
+    """
     records = adapter.fetch_candles(
         instrument=instrument,
         timeframe=timeframe,
@@ -299,6 +398,7 @@ def ingest_from_adapter(
         records=records,
         corporate_actions=corporate_actions,
         apply_adjustments=apply_adjustments,
+        source=adapter_source(adapter) if source is None else source,
     )
 
 
@@ -315,6 +415,7 @@ class CandleCSVAdapter:
 
     COLUMNS = ("timestamp", "open", "high", "low", "close")
     OPTIONAL_COLUMNS = ("volume",)
+    provider_name = "csv"
 
     def __init__(self, csv_text: str, *, delimiter: str = ","):
         self.csv_text = csv_text

@@ -63,5 +63,7 @@ class CandleSerializer(serializers.ModelSerializer):
             "low",
             "close",
             "volume",
+            "source",
+            "revision",
         ]
         read_only_fields = fields

@@ -193,6 +193,20 @@ class Candle(TimestampedModel):
         default=Decimal("0"),
         validators=[MinValueValidator(Decimal("0"))],
     )
+    source = models.CharField(
+        max_length=80,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text=(
+            "Provider or feed that wrote this row, for example binance, "
+            "kraken, stooq, csv or binance:stream."
+        ),
+    )
+    revision = models.PositiveIntegerField(
+        default=1,
+        help_text="Incremented each time the stored OHLCV values change.",
+    )
 
     class Meta:
         ordering = ["timestamp"]
@@ -200,6 +214,10 @@ class Candle(TimestampedModel):
             models.UniqueConstraint(
                 fields=["instrument", "timeframe", "timestamp"],
                 name="candle_unique_instrument_timeframe_timestamp",
+            ),
+            models.CheckConstraint(
+                condition=Q(revision__gte=1),
+                name="candle_positive_revision",
             ),
             models.CheckConstraint(
                 condition=(
@@ -257,6 +275,66 @@ class Candle(TimestampedModel):
 
     def __str__(self):
         return f"{self.instrument.symbol} {self.timeframe} {self.timestamp:%Y-%m-%d %H:%M}"
+
+
+class CandleRevision(models.Model):
+    """A superseded version of a stored candle.
+
+    A row is written only when a repeated delivery changes the OHLCV values of
+    an existing candle. It keeps the old values, the source that wrote them and
+    the revision number they belonged to. The current values stay on ``Candle``,
+    so an append-only feed creates no revision rows.
+    """
+
+    candle = models.ForeignKey(
+        Candle,
+        on_delete=models.CASCADE,
+        related_name="revisions",
+    )
+    revision = models.PositiveIntegerField(
+        help_text="Revision number of the superseded candle values.",
+    )
+    source = models.CharField(
+        max_length=80,
+        blank=True,
+        default="",
+        help_text="Source that wrote the superseded values.",
+    )
+    open = models.DecimalField(max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES)
+    high = models.DecimalField(max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES)
+    low = models.DecimalField(max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES)
+    close = models.DecimalField(max_digits=PRICE_MAX_DIGITS, decimal_places=PRICE_DECIMAL_PLACES)
+    volume = models.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS,
+        decimal_places=QUANTITY_DECIMAL_PLACES,
+    )
+    replaced_by_source = models.CharField(
+        max_length=80,
+        blank=True,
+        default="",
+        help_text="Source that supplied the replacement values.",
+    )
+    replaced_at = models.DateTimeField(
+        auto_now_add=True,
+        db_index=True,
+        help_text="When these values were superseded.",
+    )
+
+    class Meta:
+        ordering = ["candle", "-revision"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["candle", "revision"],
+                name="candle_revision_unique_candle_revision",
+            ),
+            models.CheckConstraint(
+                condition=Q(revision__gte=1),
+                name="candle_revision_positive_revision",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.candle_id} revision {self.revision}"
 
 
 class MarketQualityIncident(models.Model):

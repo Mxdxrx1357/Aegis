@@ -63,6 +63,8 @@ def _http_get_text(url: str, *, timeout: float = 15.0) -> str:
 class StooqDailyAdapter:
     """Market data adapter for Stooq end-of-day CSV feeds."""
 
+    provider_name = "stooq"
+
     def __init__(
         self,
         *,

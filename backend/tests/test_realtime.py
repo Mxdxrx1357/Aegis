@@ -125,6 +125,9 @@ class RealtimeIngestionTests(TestCase):
 
         self.assertEqual(inserted, 1)
         self.assertEqual(Candle.objects.filter(instrument=self.instrument).count(), 1)
+        candle = Candle.objects.get()
+        self.assertEqual(candle.source, "binance:stream")
+        self.assertEqual(candle.revision, 1)
         delay.assert_called_once()
         self.assertEqual(delay.call_args.args[1], "1m")
 
@@ -141,10 +144,13 @@ class RealtimeIngestionTests(TestCase):
         updated = parse_kline_message(make_payload(close="106"))
         self.assertEqual(ingest_kline_event(updated), 0)
         self.assertEqual(Candle.objects.count(), 1)
-        self.assertEqual(
-            Candle.objects.get().close,
-            Decimal("106"),
-        )
+        candle = Candle.objects.get()
+        self.assertEqual(candle.close, Decimal("106"))
+        self.assertEqual(candle.source, "binance:stream")
+        self.assertEqual(candle.revision, 2)
+        revision = candle.revisions.get()
+        self.assertEqual(revision.close, Decimal("105"))
+        self.assertEqual(revision.source, "binance:stream")
 
 
 class PaperStreamDiscoveryTests(TestCase):

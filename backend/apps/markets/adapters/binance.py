@@ -111,6 +111,8 @@ class BinanceSpotAdapter:
     is covered.
     """
 
+    provider_name = "binance"
+
     def __init__(
         self,
         *,

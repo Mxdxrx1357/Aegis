@@ -190,6 +190,18 @@ class CandleApiTests(MarketsApiTestCase):
         self.assertEqual(Decimal(candle["open"]), Decimal("100"))
         self.assertEqual(Decimal(candle["volume"]), Decimal("12.5"))
 
+    def test_candle_response_includes_source_and_revision(self):
+        make_candle(self.btc, utc(1, 15), source="binance", revision=3)
+
+        response = self.client.get(self.url, {"timeframe": "1h"})
+
+        by_timestamp = {item["timestamp"]: item for item in response.data}
+        row = by_timestamp["2025-01-01T15:00:00Z"]
+        self.assertEqual(row["source"], "binance")
+        self.assertEqual(row["revision"], 3)
+        self.assertEqual(response.data[0]["source"], "")
+        self.assertEqual(response.data[0]["revision"], 1)
+
     def test_start_and_end_filter_range(self):
         response = self.client.get(
             self.url,

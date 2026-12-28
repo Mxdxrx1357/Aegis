@@ -10,7 +10,7 @@ from django.db.models import ProtectedError
 from django.test import TestCase
 from django.utils import timezone
 
-from apps.markets.models import Candle, CorporateAction, Instrument
+from apps.markets.models import Candle, CandleRevision, CorporateAction, Instrument
 
 
 def make_instrument(**overrides):
@@ -111,6 +111,52 @@ class CandleModelTests(TestCase):
         self.assertEqual(candle.timeframe, "1h")
         self.assertEqual(candle.open, Decimal("100.00"))
         self.assertEqual(candle.volume, Decimal("12.5"))
+        self.assertEqual(candle.source, "")
+        self.assertEqual(candle.revision, 1)
+
+    def test_candle_revision_must_be_positive(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            make_candle(self.instrument, revision=0)
+
+    def test_candle_revisions_are_unique_per_candle_and_cascade_on_delete(self):
+        candle = make_candle(self.instrument)
+        revision = CandleRevision.objects.create(
+            candle=candle,
+            revision=1,
+            source="binance",
+            open=Decimal("100"),
+            high=Decimal("110"),
+            low=Decimal("95"),
+            close=Decimal("105"),
+            volume=Decimal("12.5"),
+            replaced_by_source="kraken",
+        )
+        self.assertEqual(candle.revisions.get(), revision)
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CandleRevision.objects.create(
+                candle=candle,
+                revision=1,
+                open=Decimal("100"),
+                high=Decimal("110"),
+                low=Decimal("95"),
+                close=Decimal("105"),
+                volume=Decimal("12.5"),
+            )
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CandleRevision.objects.create(
+                candle=candle,
+                revision=0,
+                open=Decimal("100"),
+                high=Decimal("110"),
+                low=Decimal("95"),
+                close=Decimal("105"),
+                volume=Decimal("12.5"),
+            )
+
+        candle.delete()
+        self.assertEqual(CandleRevision.objects.count(), 0)
 
     def test_decimal_precision_is_preserved(self):
         candle = make_candle(

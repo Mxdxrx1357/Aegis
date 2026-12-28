@@ -155,6 +155,7 @@ def ingest_kline_event(event: KlineEvent) -> int:
         instrument=instrument,
         timeframe=event.timeframe,
         records=[event.record],
+        source="binance:stream",
     )
     if result.rejected:
         logger.warning(

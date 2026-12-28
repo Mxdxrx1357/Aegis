@@ -321,3 +321,120 @@ class CandleCSVAdapterTests(TestCase):
 
         self.assertEqual(result.inserted, 2)
         self.assertEqual(Candle.objects.count(), 2)
+
+
+class CandleProvenanceTests(TestCase):
+    def setUp(self):
+        self.instrument = make_instrument()
+        self.timestamp = utc(2025, 1, 1, 12)
+
+    def ingest(self, **overrides):
+        source = overrides.pop("source", "binance")
+        record = make_record(timestamp=self.timestamp, **overrides)
+        return ingest_candles(
+            instrument=self.instrument,
+            timeframe="1h",
+            records=[record],
+            source=source,
+        )
+
+    def test_new_candle_records_source_and_revision_one(self):
+        result = self.ingest(source=" binance ")
+
+        candle = Candle.objects.get()
+        self.assertEqual(result.inserted, 1)
+        self.assertEqual(result.revised, 0)
+        self.assertEqual(candle.source, "binance")
+        self.assertEqual(candle.revision, 1)
+        self.assertEqual(candle.revisions.count(), 0)
+
+    def test_changed_values_keep_the_previous_version_in_history(self):
+        self.ingest(close=Decimal("105"), source="binance")
+
+        result = self.ingest(close=Decimal("107"), source="kraken")
+
+        candle = Candle.objects.get()
+        self.assertEqual(result.inserted, 0)
+        self.assertEqual(result.updated, 1)
+        self.assertEqual(result.revised, 1)
+        self.assertEqual(candle.close, Decimal("107"))
+        self.assertEqual(candle.source, "kraken")
+        self.assertEqual(candle.revision, 2)
+
+        revision = candle.revisions.get()
+        self.assertEqual(revision.revision, 1)
+        self.assertEqual(revision.source, "binance")
+        self.assertEqual(revision.close, Decimal("105"))
+        self.assertEqual(revision.replaced_by_source, "kraken")
+
+    def test_identical_redelivery_does_not_bump_revision_or_add_history(self):
+        self.ingest(source="binance")
+
+        result = self.ingest(source="kraken")
+
+        candle = Candle.objects.get()
+        self.assertEqual(result.updated, 1)
+        self.assertEqual(result.revised, 0)
+        self.assertEqual(candle.revision, 1)
+        # The original source stays: the values did not come from Kraken.
+        self.assertEqual(candle.source, "binance")
+        self.assertEqual(candle.revisions.count(), 0)
+
+    def test_blank_source_keeps_previous_source_and_backfills_legacy_rows(self):
+        self.ingest(source="")
+        result = self.ingest(close=Decimal("106"), source="")
+
+        candle = Candle.objects.get()
+        self.assertEqual(result.revised, 1)
+        self.assertEqual(candle.revision, 2)
+        self.assertEqual(candle.source, "")
+        revision = candle.revisions.get()
+        self.assertEqual(revision.source, "")
+        self.assertEqual(revision.replaced_by_source, "")
+
+        # Filling a blank legacy source is provenance metadata, not a data revision.
+        result = self.ingest(close=Decimal("106"), source="binance")
+
+        candle.refresh_from_db()
+        self.assertEqual(result.revised, 0)
+        self.assertEqual(candle.source, "binance")
+        self.assertEqual(candle.revision, 2)
+        self.assertEqual(candle.revisions.count(), 1)
+
+    def test_ingest_from_adapter_uses_provider_name_and_allows_override(self):
+        class NamedAdapter:
+            provider_name = "kraken"
+
+            def fetch_candles(self, *, instrument, timeframe, start, end):
+                return [make_record(timestamp=utc(2025, 1, 1, 12))]
+
+        result = ingest_from_adapter(
+            adapter=NamedAdapter(),
+            instrument=self.instrument,
+            timeframe="1h",
+            start=utc(2025, 1, 1, 0),
+            end=utc(2025, 1, 2, 0),
+        )
+        self.assertEqual(result.inserted, 1)
+        self.assertEqual(Candle.objects.get().source, "kraken")
+
+        result = ingest_from_adapter(
+            adapter=CandleCSVAdapter(CSV_TEXT),
+            instrument=self.instrument,
+            timeframe="1h",
+            start=utc(2025, 1, 1, 0),
+            end=utc(2025, 1, 2, 0),
+            source="manual-backfill",
+        )
+        self.assertEqual(result.inserted, 2)
+        self.assertEqual(result.updated, 1)
+        self.assertEqual(
+            Candle.objects.get(timestamp=utc(2025, 1, 1, 13)).source,
+            "manual-backfill",
+        )
+        # The matching bar from Kraken keeps its original source.
+        self.assertEqual(
+            Candle.objects.get(timestamp=utc(2025, 1, 1, 12)).source,
+            "kraken",
+        )
+

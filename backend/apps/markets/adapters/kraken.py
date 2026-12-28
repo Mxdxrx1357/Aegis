@@ -65,6 +65,7 @@ def _http_get_json(url: str, *, timeout: float = 15.0) -> object:
 class KrakenSpotAdapter:
     """Second market data provider for crypto instruments."""
 
+    provider_name = "kraken"
     supports_failover = True
 
     def __init__(

@@ -61,15 +61,34 @@ PostgreSQL is the production database. SQLite is used only for schema tests.
   `timestamp` (start of bar, UTC).
 - `open`, `high`, `low`, `close`: `Decimal(28,10)`, greater than zero.
 - `volume`: `Decimal(36,12)`, greater than or equal to zero.
+- `source`: provider or feed that wrote the current values, for example
+  `binance`, `kraken`, `stooq`, `csv`, `binance:stream` or a caller-supplied
+  label. Blank for legacy rows and unknown adapters.
+- `revision`: positive integer, starts at `1` and increments only when a
+  re-delivery changes OHLCV values. Identical redelivery keeps the original
+  revision and source.
 - Unique constraint: `(instrument, timeframe, timestamp)`.
 - Check constraint `candle_valid_ohlc`:
   `low <= open`, `low <= close`, `low <= high`, `high >= open`, `high >= close`,
   all prices `> 0`.
 - Check constraint `candle_non_negative_volume`.
-- Index on `(timeframe, timestamp)` for cross-market scans.
+- Check constraint `candle_positive_revision` (`revision >= 1`).
+- Index on `(timeframe, timestamp)` for cross-market scans and on `source`.
 - Python-level `clean()` repeats the OHLCV checks and rejects naive
   timestamps, so admin and forms give friendly errors. The database constraint
   is the final authority.
+
+### `CandleRevision`
+
+- `candle` FK, `revision` (the superseded revision number), `source` (who
+  wrote the superseded values), superseded OHLCV, `replaced_by_source` (who
+  supplied the replacement), `replaced_at`.
+- Written by ingestion only when an existing candle's OHLCV values change.
+  Append-only feeds and identical redelivery create no revision rows, so the
+  history stays proportional to actual corrections.
+- Unique constraint `(candle, revision)`; check constraint
+  `candle_revision_positive_revision` (`revision >= 1`). Deleting a candle
+  cascades to its revisions.
 
 ### Data-quality checks in ingestion (milestone 4)
 

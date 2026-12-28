@@ -77,6 +77,10 @@ process. Aegis separates them:
 
 - Provider-independent instrument registry and historical OHLCV candles.
 - Candles are unique on `(instrument, timeframe, timestamp)`.
+- Source provenance and data revisions: every candle stores the writing
+  `source` and a `revision` number. When a re-delivery changes OHLCV values,
+  the superseded values are kept in `CandleRevision` with their source and
+  the replacement source. Identical redelivery creates no history row.
 - Binance Spot adapter for public klines, tested against saved fixtures.
 - Scheduled Celery Beat sync for the latest `1h` and `1d` candles.
 - Real-time Binance kline websocket stream for closed candles used by active
@@ -890,6 +894,15 @@ result = ingest_from_adapter(
 Ingestion is a service call, not an HTTP endpoint. Load initial history for a
 new instrument by hand; Beat keeps recent candles fresh after that.
 
+Each stored candle carries the `source` that wrote it (`binance`, `kraken`,
+`stooq`, `csv`, `binance:stream`, or an explicit `source=...` argument) and a
+`revision` number. When a later delivery changes OHLCV values, the previous
+values are copied to `CandleRevision` before the row is updated, so a fallback
+provider or a corrected bar can be audited without losing the original data.
+`ingest_candles` accepts `source=`; `ingest_from_adapter` uses the adapter's
+`provider_name` unless a source is passed. `GET .../candles/` includes
+`source` and `revision` on each bar.
+
 ## Project structure
 
 ```
@@ -965,6 +978,7 @@ Key decisions to read first:
 | [0036](documentation/decisions/0036-market-data-quality-monitor-and-fill-gate.md) | Market data quality monitor and fill gate |
 | [0037](documentation/decisions/0037-paper-safety-pauses-and-kill-switches.md) | Paper safety pauses and kill switches |
 | [0038](documentation/decisions/0038-operations-and-paper-dashboard-controls.md) | Operations and paper dashboard controls |
+| [0048](documentation/decisions/0048-market-data-provenance-and-revisions.md) | Market-data provenance and revision history |
 
 ## Roadmap
 
