@@ -7,7 +7,7 @@ stores pending limit orders. Pending limit orders fill later through
 """
 
 import logging
-from datetime import timedelta, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 
 from django.conf import settings
@@ -52,6 +52,7 @@ from .models import (
     PaperStrategyLink,
     PaperTradingControl,
 )
+from .oms import open_order_lifecycle, transition_order
 
 logger = logging.getLogger(__name__)
 MONEY_QUANT = Decimal("0.0000000001")
@@ -1521,21 +1522,29 @@ def _fill_order(
         # Selling can reduce a long, open a short or grow a short.
         account.cash = _money(account.cash + notional - fee)
     account.save(update_fields=["cash", "updated_at"])
-    order.status = (
-        PaperOrder.Status.PARTIALLY_FILLED
-        if quantity < remaining
-        else PaperOrder.Status.FILLED
-    )
     order.filled_at = now
-    order.reject_reason = ""
-    order.save(update_fields=["status", "filled_at", "reject_reason", "updated_at"])
-    return PaperFill.objects.create(
+    fill = PaperFill.objects.create(
         order=order,
         quantity=quantity,
         price=price,
         fee=fee,
         filled_at=now,
     )
+    new_status = (
+        PaperOrder.Status.PARTIALLY_FILLED
+        if quantity < remaining
+        else PaperOrder.Status.FILLED
+    )
+    transition_order(
+        order,
+        new_status,
+        fill_quantity=quantity,
+        price=price,
+        fee=fee,
+        at=now,
+        extra_update_fields=("filled_at",),
+    )
+    return fill
 
 
 def place_order(
@@ -1551,6 +1560,7 @@ def place_order(
     source_link: PaperStrategyLink | None = None,
     source_candle_at=None,
     client_order_id=None,
+    expires_at=None,
 ) -> PaperOrder:
     """Validate and place a paper order.
 
@@ -1569,6 +1579,16 @@ def place_order(
         if existing is not None:
             existing.idempotent_replay = True
             return existing
+    if expires_at is not None:
+        if not isinstance(expires_at, datetime):
+            raise ValidationError({"expires_at": "Order expiry must be a date-time."})
+        if timezone.is_naive(expires_at):
+            raise ValidationError(
+                {"expires_at": "Order expiry must include a timezone."}
+            )
+        if expires_at <= timezone.now():
+            raise ValidationError({"expires_at": "Order expiry must be in the future."})
+        expires_at = expires_at.astimezone(dt_timezone.utc)
     quantity, limit_price, stop_price = _validate_order_inputs(
         account=account,
         instrument=instrument,
@@ -1644,11 +1664,13 @@ def place_order(
             limit_price=limit_price,
             stop_price=stop_price,
             not_before=not_before,
+            expires_at=expires_at,
             status=PaperOrder.Status.PENDING,
             source_link=source_link,
             source_candle_at=source_candle_at,
             created_by=created_by,
         )
+        open_order_lifecycle(order, at=now)
         action = "paper_order.placed"
         if order_type == PaperOrder.OrderType.MARKET and not_before is None:
             cap = _capped_fill_quantity(account, instrument, quantity)
@@ -1674,9 +1696,12 @@ def place_order(
                         else "paper_order.filled"
                     )
                 except ValidationError as exc:
-                    order.status = PaperOrder.Status.REJECTED
-                    order.reject_reason = "Insufficient cash or position at fill time."
-                    order.save(update_fields=["status", "reject_reason", "updated_at"])
+                    transition_order(
+                        order,
+                        PaperOrder.Status.REJECTED,
+                        reason="Insufficient cash or position at fill time.",
+                        at=now,
+                    )
                     action = "paper_order.rejected"
                     failure = exc
                     _raise_order_alert(
@@ -1704,9 +1729,12 @@ def place_order(
                         else "paper_order.filled"
                     )
                 except ValidationError as exc:
-                    order.status = PaperOrder.Status.REJECTED
-                    order.reject_reason = _first_error_message(exc)[:200]
-                    order.save(update_fields=["status", "reject_reason", "updated_at"])
+                    transition_order(
+                        order,
+                        PaperOrder.Status.REJECTED,
+                        reason=_first_error_message(exc),
+                        at=now,
+                    )
                     action = "paper_order.rejected"
                     failure = exc
                     _raise_order_alert(
@@ -1731,17 +1759,21 @@ def place_order(
 
 
 def cancel_order(*, account: PaperAccount, order: PaperOrder, actor=None) -> PaperOrder:
-    """Cancel a pending order. Non-pending orders raise ``ValidationError``."""
+    """Cancel an open order, including the unfilled remainder of a partial fill."""
     if order.account_id != account.id:
         raise ValidationError({"order": "Order does not belong to this account."})
     with transaction.atomic():
         locked = PaperOrder.objects.select_for_update().filter(pk=order.pk).first()
         if locked is None:
             raise ValidationError({"order": "Order does not exist."})
-        if locked.status != PaperOrder.Status.PENDING:
-            raise ValidationError({"status": "Only pending orders can be cancelled."})
-        locked.status = PaperOrder.Status.CANCELLED
-        locked.save(update_fields=["status", "updated_at"])
+        if locked.status not in (
+            PaperOrder.Status.PENDING,
+            PaperOrder.Status.PARTIALLY_FILLED,
+        ):
+            raise ValidationError(
+                {"status": "Only pending or partially filled orders can be cancelled."}
+            )
+        transition_order(locked, PaperOrder.Status.CANCELLED)
         record_audit_event(
             workspace=account.workspace,
             action="paper_order.cancelled",
@@ -1782,6 +1814,23 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
             locked_order.account = locked_account
             if locked_account.archived_at is not None or not locked_account.is_active:
                 continue
+            if locked_order.expires_at is not None and locked_order.expires_at <= now:
+                transition_order(
+                    locked_order,
+                    PaperOrder.Status.EXPIRED,
+                    reason="expires_at",
+                    at=now,
+                )
+                record_audit_event(
+                    workspace=locked_account.workspace,
+                    action="paper_order.expired",
+                    actor=None,
+                    target_type="paper_order",
+                    target_id=str(locked_order.id),
+                    metadata={"status": locked_order.status},
+                )
+                changed += 1
+                continue
             if locked_order.not_before is not None and locked_order.not_before > now:
                 continue
             price = latest_price(locked_order.instrument)
@@ -1791,8 +1840,12 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
             order_label = "Paper limit order rejected."
             remaining = _order_remaining(locked_order)
             if remaining <= 0:
-                locked_order.status = PaperOrder.Status.FILLED
-                locked_order.save(update_fields=["status", "updated_at"])
+                transition_order(
+                    locked_order,
+                    PaperOrder.Status.FILLED,
+                    reason="remaining_zero",
+                    at=now,
+                )
                 changed += 1
                 continue
             if locked_order.order_type == PaperOrder.OrderType.MARKET:
@@ -1831,10 +1884,11 @@ def process_pending_orders(*, account: PaperAccount | None = None) -> int:
                     action = "paper_order.partially_filled"
             except ValidationError as exc:
                 rejection_message = _first_error_message(exc)
-                locked_order.status = PaperOrder.Status.REJECTED
-                locked_order.reject_reason = rejection_message[:200]
-                locked_order.save(
-                    update_fields=["status", "reject_reason", "updated_at"]
+                transition_order(
+                    locked_order,
+                    PaperOrder.Status.REJECTED,
+                    reason=rejection_message,
+                    at=now,
                 )
                 action = "paper_order.rejected"
                 _raise_order_alert(

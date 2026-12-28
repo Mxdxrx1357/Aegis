@@ -570,7 +570,9 @@ class PaperOrderListCreateView(APIView):
     def get(self, request, workspace_id, account_id):
         get_membership_or_404(request.user, workspace_id)
         account = _get_account_or_404(workspace_id, account_id)
-        orders = account.orders.select_related("instrument").prefetch_related("fills")
+        orders = account.orders.select_related("instrument").prefetch_related(
+            "fills", "events"
+        )
         return Response(PaperOrderSerializer(orders, many=True).data)
 
     def post(self, request, workspace_id, account_id):
@@ -591,18 +593,19 @@ class PaperOrderListCreateView(APIView):
                 order_type=data.get("order_type", PaperOrder.OrderType.MARKET),
                 quantity=data["quantity"],
                 limit_price=data.get("limit_price"),
-                stop_price=data.get("stop_price"),
-                created_by=request.user,
-                client_order_id=data.get("client_order_id"),
-            )
-        except DjangoValidationError as exc:
-            raise _to_drf_error(exc) from exc
-        replay = bool(getattr(order, "idempotent_replay", False))
-        order = (
-            PaperOrder.objects.filter(pk=order.pk)
-            .select_related("instrument")
-            .prefetch_related("fills")
-            .first()
+                stop_price=data.get("stop_price"),
+                created_by=request.user,
+                client_order_id=data.get("client_order_id"),
+                expires_at=data.get("expires_at"),
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        replay = bool(getattr(order, "idempotent_replay", False))
+        order = (
+            PaperOrder.objects.filter(pk=order.pk)
+            .select_related("instrument")
+            .prefetch_related("fills", "events")
+            .first()
         )
         order.idempotent_replay = replay
         return Response(
@@ -843,11 +846,30 @@ class PaperPortfolioSimulationView(APIView):
         return Response(payload)
 
 
-class PaperOrderCancelView(APIView):
-    """Cancel a pending paper order."""
-
-    permission_classes = [IsAuthenticated]
-
+class PaperOrderDetailView(APIView):
+    """Return one paper order with its fills and lifecycle events."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, account_id, order_id):
+        get_membership_or_404(request.user, workspace_id)
+        account = _get_account_or_404(workspace_id, account_id)
+        order = (
+            account.orders.filter(pk=order_id)
+            .select_related("instrument")
+            .prefetch_related("fills", "events")
+            .first()
+        )
+        if order is None:
+            raise NotFound("Paper order not found.")
+        return Response(PaperOrderSerializer(order).data)
+
+
+class PaperOrderCancelView(APIView):
+    """Cancel an open paper order."""
+
+    permission_classes = [IsAuthenticated]
+
     def post(self, request, workspace_id, account_id, order_id):
         membership = get_membership_or_404(request.user, workspace_id)
         require_write_role(membership)

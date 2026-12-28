@@ -162,6 +162,12 @@ process. Aegis separates them:
   positions and equity.
 - Fees and optional slippage on market fills, matching backtest costs more
   closely. Limit orders fill at their limit price.
+- Simulated order lifecycle: every order records ordered `events`
+  (`created`, `validated`, `submitted`, `acknowledged`, partial or
+  full fills, `rejected`, `cancelled`, `expired`). Terminal orders
+  cannot change, the unfilled remainder of a partial fill can be cancelled,
+  and an optional `expires_at` expires open orders automatically. Replays
+  with the same `client_order_id` never duplicate fills or events.
 - Daily equity snapshots, shown as a chart on `/paper` and served by a history
   endpoint.
 - Three optional per-account risk limits: maximum order value, maximum
@@ -883,9 +889,10 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/paper/portfolio/` | Read workspace portfolio limits and exposures |
 | PATCH | `/api/v1/workspaces/{workspace_id}/paper/portfolio/` | Set workspace portfolio limits |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/portfolio/simulate/` | Simulate target weights and report limit breaches without placing orders |
-| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List orders with fills |
-| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order |
-| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/` | Cancel a pending order |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | List orders with fills and lifecycle events |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/` | Place a paper order. Optional `client_order_id` and `expires_at` |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/` | One order with fills and lifecycle events |
+| POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/orders/{order_id}/cancel/` | Cancel a pending order or a partially filled order's remainder |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/` | List strategy links |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/` | Link a strategy version |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/strategies/{link_id}/` | One strategy link |

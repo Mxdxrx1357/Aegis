@@ -18,6 +18,7 @@ from .views import (
     PaperEquityHistoryView,
     PaperIncidentTimelineView,
     PaperOrderCancelView,
+    PaperOrderDetailView,
     PaperOrderListCreateView,
     PaperPortfolioOptimizeView,
     PaperPortfolioSimulationView,
@@ -112,6 +113,11 @@ urlpatterns = [
         "accounts/<uuid:account_id>/orders/",
         PaperOrderListCreateView.as_view(),
         name="order-list-create",
+    ),
+    path(
+        "accounts/<uuid:account_id>/orders/<uuid:order_id>/",
+        PaperOrderDetailView.as_view(),
+        name="order-detail",
     ),
     path(
         "accounts/<uuid:account_id>/orders/<uuid:order_id>/cancel/",

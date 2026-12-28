@@ -7,6 +7,18 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Simulated order-management lifecycle for paper trading (M4). New
+  append-only `PaperOrderEvent` rows record every order step
+  (`created`, `validated`, `submitted`, `acknowledged`,
+  `partially_filled`, `filled`, `rejected`, `cancelled`,
+  `expired`) with sequence, status transition, reason and fill details.
+  `apps.paper_trading.oms` validates transitions, terminal statuses are
+  immutable, partial-fill remainders can be cancelled, and orders accept an
+  optional `expires_at` after which the worker expires them with an audit
+  entry. Order responses include `events`, and new
+  `GET .../orders/{order_id}/` returns one order with fills and lifecycle
+  history. Replays and retries do not duplicate events or fills. See
+  ADR 0056.
 - Engine selection for stored backtest runs (M3). `BacktestRun` now has an
   `engine` field (`bar`, the default, or `event`) and
   `order_time_to_live_bars`; the backtest API and parameter sweeps /

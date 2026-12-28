@@ -20,6 +20,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
+from django.utils import timezone
 
 from apps.markets.models import (
     PRICE_DECIMAL_PLACES,
@@ -221,6 +222,7 @@ class PaperOrder(models.Model):
         FILLED = "filled", "Filled"
         CANCELLED = "cancelled", "Cancelled"
         REJECTED = "rejected", "Rejected"
+        EXPIRED = "expired", "Expired"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     account = models.ForeignKey(
@@ -254,6 +256,11 @@ class PaperOrder(models.Model):
         null=True,
         blank=True,
         help_text="Earliest time this pending order can fill.",
+    )
+    expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Time after which any unfilled quantity is expired.",
     )
     client_order_id = models.CharField(
         max_length=120,
@@ -304,7 +311,16 @@ class PaperOrder(models.Model):
                 name="paper_order_valid_type",
             ),
             models.CheckConstraint(
-                condition=Q(status__in=["pending", "partially_filled", "filled", "cancelled", "rejected"]),
+                condition=Q(
+                    status__in=[
+                        "pending",
+                        "partially_filled",
+                        "filled",
+                        "cancelled",
+                        "rejected",
+                        "expired",
+                    ]
+                ),
                 name="paper_order_valid_status",
             ),
             models.CheckConstraint(
@@ -357,6 +373,99 @@ class PaperOrder(models.Model):
 
     def __str__(self) -> str:
         return f"{self.side} {self.quantity} {self.instrument_id} ({self.status})"
+
+
+class PaperOrderEvent(models.Model):
+    """An append-only lifecycle event for a simulated order."""
+
+    class EventType(models.TextChoices):
+        CREATED = "created", "Created"
+        VALIDATED = "validated", "Validated"
+        SUBMITTED = "submitted", "Submitted"
+        ACKNOWLEDGED = "acknowledged", "Acknowledged"
+        PARTIALLY_FILLED = "partially_filled", "Partially filled"
+        FILLED = "filled", "Filled"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+        EXPIRED = "expired", "Expired"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    order = models.ForeignKey(
+        PaperOrder,
+        on_delete=models.CASCADE,
+        related_name="events",
+    )
+    sequence = models.PositiveIntegerField(help_text="1-based position in this order's lifecycle.")
+    event_type = models.CharField(max_length=20, choices=EventType.choices)
+    from_status = models.CharField(max_length=16, blank=True)
+    to_status = models.CharField(max_length=16, blank=True)
+    reason = models.CharField(max_length=200, blank=True)
+    fill_quantity = models.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS,
+        decimal_places=QUANTITY_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    price = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    fee = models.DecimalField(
+        max_digits=PRICE_MAX_DIGITS,
+        decimal_places=PRICE_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["order", "sequence"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["order", "sequence"],
+                name="paper_order_event_unique_sequence",
+            ),
+            models.CheckConstraint(
+                condition=Q(sequence__gt=0),
+                name="paper_order_event_positive_sequence",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    event_type__in=[
+                        "created",
+                        "validated",
+                        "submitted",
+                        "acknowledged",
+                        "partially_filled",
+                        "filled",
+                        "rejected",
+                        "cancelled",
+                        "expired",
+                    ]
+                ),
+                name="paper_order_event_valid_type",
+            ),
+            models.CheckConstraint(
+                condition=Q(fill_quantity__isnull=True) | Q(fill_quantity__gt=0),
+                name="paper_order_event_positive_fill_quantity",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["order", "sequence"],
+                name="paper_event_order_seq_idx",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self._state.adding is False:
+            raise ValueError("Paper order events are append-only.")
+        return super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"{self.order_id} #{self.sequence} {self.event_type}"
 
 
 class PaperStrategyLink(models.Model):

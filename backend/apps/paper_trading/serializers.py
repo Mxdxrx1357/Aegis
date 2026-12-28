@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 
-from .models import PaperAccount, PaperFill, PaperOrder, PaperStrategyLink
+from .models import PaperAccount, PaperFill, PaperOrder, PaperOrderEvent, PaperStrategyLink
 
 
 class PaperFillSerializer(serializers.ModelSerializer):
@@ -14,10 +14,29 @@ class PaperFillSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class PaperOrderEventSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PaperOrderEvent
+        fields = [
+            "id",
+            "sequence",
+            "event_type",
+            "from_status",
+            "to_status",
+            "reason",
+            "fill_quantity",
+            "price",
+            "fee",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
 class PaperOrderSerializer(serializers.ModelSerializer):
     instrument_id = serializers.UUIDField(read_only=True)
     instrument_symbol = serializers.CharField(source="instrument.symbol", read_only=True)
     fills = PaperFillSerializer(many=True, read_only=True)
+    events = PaperOrderEventSerializer(many=True, read_only=True)
     idempotent_replay = serializers.SerializerMethodField()
 
     def get_idempotent_replay(self, obj) -> bool:
@@ -38,10 +57,12 @@ class PaperOrderSerializer(serializers.ModelSerializer):
             "limit_price",
             "stop_price",
             "not_before",
+            "expires_at",
             "status",
             "reject_reason",
             "filled_at",
             "fills",
+            "events",
             "created_by_id",
             "created_at",
             "updated_at",
@@ -266,6 +287,7 @@ class PaperOrderCreateSerializer(serializers.Serializer):
     client_order_id = serializers.CharField(
         max_length=120, required=False, allow_blank=True
     )
+    expires_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
 
 
 class PaperAccountCloneSerializer(serializers.Serializer):
