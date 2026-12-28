@@ -105,6 +105,11 @@ process. Aegis separates them:
   bar-by-bar backtest rules for fees and slippage without participation caps,
   market impact or limit orders, and evaluates many parameter combinations in
   one pass.
+- Event-driven simulation engine (`apps.backtesting.event_engine`):
+  `simulate_events` turns signals into orders with an explicit lifecycle,
+  partial fills, rejections, resting/expiring limit orders, market impact,
+  portfolio snapshots and a deterministic sequence-numbered event log that
+  `replay_fills` can replay. Baseline market orders match the bar engine.
 
 ### Strategies and sandbox
 

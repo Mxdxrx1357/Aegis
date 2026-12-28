@@ -92,8 +92,12 @@ Both simulation models share `apps.analytics.execution` (execution
 assumptions and timeframe calendars). The vectorized research engine
 (`apps.analytics.vectorized`) evaluates target-position signals over
 open/close arrays in float64 and explores parameter grids in one pass; it
-mirrors the bar engine's rules for fees and slippage. The bar engine stays
-the Decimal authoritative backtester for stored runs.
+mirrors the bar engine's rules for fees and slippage. The event-driven
+simulation engine (`apps.backtesting.event_engine`) processes bars
+chronologically and turns signals into orders with an explicit lifecycle
+(partial fills, rejections, cancellations, expiry), portfolio snapshots and
+a deterministic event log that can be replayed. The bar engine stays the
+Decimal authoritative backtester for stored runs.
 
 ### Strategy execution isolation
 

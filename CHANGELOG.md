@@ -7,6 +7,17 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Event-driven simulation engine for the quantitative engine (M3).
+  `apps.backtesting.event_engine.simulate_events` runs signals as explicit
+  orders through a `created -> validated -> submitted -> acknowledged ->
+  partially_filled -> filled` lifecycle with `rejected`, `cancelled` and
+  `expired` terminal states, partial fills under a participation cap, limit
+  orders offset from the bar open with a time-to-live, market impact, fees
+  and slippage from the shared `ExecutionAssumptions`, portfolio snapshots
+  (cash, position, equity, realized PnL), and a sequence-numbered event log.
+  Identical inputs always produce identical logs and fills
+  (`replay_fills` reproduces the final balances), and baseline market orders
+  match the bar engine and vectorized engine. See ADR 0054.
 - Shared execution model and vectorized research engine for the
   quantitative engine (M3). `apps.analytics.execution` now holds
   `ExecutionAssumptions` (capital, fee rate, slippage) and the
