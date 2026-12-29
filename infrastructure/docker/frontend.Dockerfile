@@ -14,6 +14,11 @@ COPY frontend ./
 RUN bun run build
 
 FROM oven/bun:1-slim
+# Apply Debian security updates so the runtime image does not ship fixable OS
+# vulnerabilities found by the container image scan (CI container-scan job).
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+    && rm -rf /var/lib/apt/lists/*
 ARG AEGIS_API_URL=http://backend:8000
 ENV NODE_ENV=production \
     AEGIS_API_URL=${AEGIS_API_URL}

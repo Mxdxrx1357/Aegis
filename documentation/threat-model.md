@@ -323,11 +323,17 @@ vulnerabilities. `bun audit --audit-level=high` runs in an advisory
 triaged. The `container-scan` job builds the backend, runner and frontend
 images and scans them with Trivy (`aquasecurity/trivy-action` pinned to the
 v0.36.0 commit) for fixable HIGH/CRITICAL OS and library vulnerabilities; any
-finding fails the job. *Residual:* the frontend dependency audit is still
-advisory, so a known frontend advisory does not block a merge. Treat its
-output as a release check and bump affected dependencies; making it blocking
-is a follow-up. A base-image OS finding in `container-scan` needs a base
-image bump or a dated ignore entry, not a permanent suppression.
+finding fails the job. Local Trivy validation of the three images found
+fixable Debian OS packages in the frontend runtime (`oven/bun:1-slim`) and
+Go standard-library findings in the old `docker:27-cli` binary copied into
+the runner, while the backend image was clean. The frontend runtime stage now
+applies Debian security updates, and the runner copies `docker:29.10-cli`
+pinned by digest; the rebuilt images scan clean locally. *Residual:* the
+frontend dependency audit is still advisory, so a known frontend advisory
+does not block a merge. Treat its output as a release check and bump affected
+dependencies; making it blocking is a follow-up. A base-image OS finding in
+`container-scan` needs a base image bump or a dated ignore entry, not a
+permanent suppression.
 
 ## 7. Accepted limitations
 
@@ -351,7 +357,8 @@ Phase 11 tracks the controls that are still thin:
 
 1. Triage the advisory `bun audit` output on CI and make the frontend
    `frontend-audit` job blocking too (T-19). The backend `dependency-audit`
-   job and the Trivy `container-scan` job are blocking.
+   job and the Trivy `container-scan` job are blocking; the three images
+   scan clean locally with the same Trivy flags.
 
 Done: `python manage.py verify_integrity` (ADR 0071) runs
 `reconcile_paper_account` across every paper account after a restore, a crash
@@ -381,8 +388,10 @@ errors, with both providers failing and the disabled switch
 stream-list changes, region blocks and heartbeat reporting
 (`backend/tests/test_realtime.py`). Dependency and image scanning
 (T-19): the backend `pip-audit` job is blocking and the `container-scan` job
-scans the backend, runner and frontend images with Trivy; only the frontend
-`bun audit` remains advisory.
+scans the backend, runner and frontend images with Trivy; the frontend image
+applies Debian security updates and the runner pins `docker:29.10-cli`, with
+all three images clean under a local scan; only the frontend `bun audit`
+remains advisory.
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed

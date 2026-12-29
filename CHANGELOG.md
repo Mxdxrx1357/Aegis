@@ -15,6 +15,13 @@ All notable changes to Project Aegis are listed here. The format follows
   backend, runner and frontend images and scans them with Trivy
   (`aquasecurity/trivy-action` pinned to the v0.36.0 commit) for fixable
   HIGH/CRITICAL OS and library vulnerabilities.
+- Hardened the backend/runner/frontend images for the image scan (Phase 12).
+  A local Trivy run with the same flags as CI found fixable HIGH/CRITICAL
+  findings in the frontend runtime's Debian packages (`oven/bun:1-slim`)
+  and in the Go standard library of the `docker:27-cli` binary copied into
+  the runner; the backend image scanned clean. The frontend runtime stage
+  now applies Debian security updates, the runner copies `docker:29.10-cli`
+  pinned by digest, and the rebuilt images scan clean.
 - Provider fallback and network-interruption tests (Phase 12).
   `backend/tests/test_markets_tasks.py` now covers the scheduled Binance
   sync falling back to Kraken when the primary provider errors (same window,
