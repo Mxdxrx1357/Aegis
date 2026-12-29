@@ -7,6 +7,18 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Scheduled-job liveness alerting (Phase 12 follow-up, autonomous paper
+  operation). `check_scheduled_job_liveness` in `apps/workspaces/jobs.py`
+  (ADR 0080) compares each Beat-scheduled task that has run at least once
+  against its interval from `CELERY_BEAT_SCHEDULE` and raises one
+  `service_health` alert per active workspace when the job's last recorded
+  activity is older than three intervals (configurable with
+  `SCHEDULED_JOB_OVERDUE_FACTOR`), skipping runs that are still live and
+  dead-lettered jobs. Alerts live under their own
+  `scheduled_job_overdue` source type and resolve automatically when the job
+  runs again. `maintain_scheduled_jobs` now returns
+  `{"recovered", "dead_letter", "overdue"}`. Proof tests are in
+  `backend/tests/test_scheduled_job_liveness.py`.
 - Independent paper risk engine (Phase 12 follow-up, autonomous paper
   operation). The paper order risk gate (account, strategy-link and workspace
   portfolio limits, order and fill enforcement) now lives in

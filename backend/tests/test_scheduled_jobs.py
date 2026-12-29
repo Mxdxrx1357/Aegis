@@ -281,8 +281,11 @@ class ScheduledJobRunnerTests(TestCase):
         )
         self.assertEqual(run.status, SUCCEEDED)
         summary = maintain_task()
-        self.assertEqual(summary, {"recovered": 0, "dead_letter": 0})
-        self.assertEqual(maintain_scheduled_jobs(), {"recovered": 0, "dead_letter": 0})
+        self.assertEqual(summary, {"recovered": 0, "dead_letter": 0, "overdue": 0})
+        self.assertEqual(
+            maintain_scheduled_jobs(),
+            {"recovered": 0, "dead_letter": 0, "overdue": 0},
+        )
 
     def test_health_lists_latest_runs_and_stale_flag(self):
         make_run("demo.stale", now=self.now, lease=10)

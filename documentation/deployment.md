@@ -411,7 +411,10 @@ stored candles.
 A task that runs longer than the grace period is still killed by Docker. The
 scheduled job ledger marks a killed periodic run `abandoned` and retries it on
 the next tick, and the paper link catch-up task retries a bar whose worker
-stopped before it finished. Duplicate candle deliveries and replays never
+stopped before it finished. If a Beat-scheduled job then records no activity
+for three of its scheduled intervals, the maintenance sweep raises a
+`service_health` alert in each active workspace (source type
+`scheduled_job_overdue`) and resolves it once the job runs again (ADR 0080). Duplicate candle deliveries and replays never
 place a second order because ingestion is idempotent and orders are unique
 per strategy link and candle.
 

@@ -414,7 +414,13 @@ orders without a `filled_at` and ledger entries with a negative balance
 or strategy code and receives held quantity, daily loss and drawdown through
 an injected metrics adapter, so limit evaluation is proven with plain stubs
 (`backend/tests/test_risk_engine_independence.py`) and a service-layer
-refactor cannot silently change it. Further fault injection is
+refactor cannot silently change it. Scheduled-job supervision (ADR 0080)
+raises a `service_health` alert in every active workspace when a
+Beat-scheduled job with recorded runs shows no activity for three of its
+intervals, and resolves it when the job runs again
+(`backend/tests/test_scheduled_job_liveness.py`), so a periodic paper task
+that silently stops being scheduled is visible even while Beat and workers
+otherwise look healthy. Further fault injection is
 covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and

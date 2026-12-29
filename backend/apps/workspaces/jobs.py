@@ -27,6 +27,11 @@ ABANDONED = ScheduledJobRun.Status.ABANDONED
 DEAD_LETTER = ScheduledJobRun.Status.DEAD_LETTER
 ACKNOWLEDGED = ScheduledJobRun.Status.ACKNOWLEDGED
 
+# Alert source type for jobs that stopped running on schedule. It is separate
+# from the dead-letter source type ("scheduled_job") so resolving one kind of
+# alert never clears the other.
+OVERDUE_SOURCE_TYPE = "scheduled_job_overdue"
+
 
 def _lease_seconds() -> int:
     return max(1, int(getattr(settings, "SCHEDULED_JOB_LEASE_SECONDS", 300)))
@@ -255,6 +260,122 @@ def check_scheduled_job_dead_letters(*, now=None) -> int:
     return len(dead)
 
 
+def _beat_job_intervals() -> dict[str, float]:
+    """Return the expected interval in seconds for every scheduled task.
+
+    Entries come from ``settings.CELERY_BEAT_SCHEDULE`` keyed by task name,
+    which is the name ``@scheduled_job`` records in the ledger. Entries
+    whose schedule is not a number of seconds or a ``timedelta`` (for
+    example crontab expressions) are skipped.
+    """
+    schedule = getattr(settings, "CELERY_BEAT_SCHEDULE", {}) or {}
+    intervals: dict[str, float] = {}
+    for entry in schedule.values():
+        if not isinstance(entry, dict):
+            continue
+        task = entry.get("task")
+        raw = entry.get("schedule")
+        seconds = None
+        if isinstance(raw, timedelta):
+            seconds = raw.total_seconds()
+        elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            seconds = float(raw)
+        if task and seconds is not None and seconds > 0:
+            intervals[str(task)] = seconds
+    return intervals
+
+
+def _overdue_factor() -> float:
+    try:
+        factor = float(getattr(settings, "SCHEDULED_JOB_OVERDUE_FACTOR", 3))
+    except (TypeError, ValueError):
+        factor = 3.0
+    return max(1.0, factor)
+
+
+def _last_activity(run: ScheduledJobRun):
+    """Return the latest timestamp at which ``run`` showed activity."""
+    return max(
+        stamp
+        for stamp in (run.started_at, run.heartbeat_at, run.finished_at)
+        if stamp is not None
+    )
+
+
+def check_scheduled_job_liveness(*, now=None) -> int:
+    """Raise or resolve service-health alerts for scheduled jobs that stalled.
+
+    A job listed in ``CELERY_BEAT_SCHEDULE`` that has run at least once is
+    overdue when its last activity (start, heartbeat or finish of its latest
+    attempt) is older than the overdue factor (three by default) times its
+    scheduled interval, unless that attempt is still running with a live
+    lease. Dead-lettered jobs are skipped because they already raise their own
+    alert. One alert per active workspace and overdue job is kept open under
+    the ``scheduled_job_overdue`` source type and resolved automatically
+    once the job runs again.
+    """
+    from .models import Alert, Workspace
+    from .services import raise_alert, resolve_alerts
+
+    now = now or timezone.now()
+    intervals = _beat_job_intervals()
+    if not intervals:
+        return 0
+    factor = _overdue_factor()
+    latest: dict[str, ScheduledJobRun] = {}
+    for run in ScheduledJobRun.objects.filter(name__in=list(intervals)).order_by(
+        "name", "-started_at", "-created_at"
+    ):
+        latest.setdefault(run.name, run)
+
+    overdue: dict[str, tuple[ScheduledJobRun, float, float, object]] = {}
+    for name, run in latest.items():
+        if run.status == DEAD_LETTER:
+            continue
+        interval = intervals[name]
+        threshold = interval * factor
+        if run.status == RUNNING and run.lease_expires_at >= now:
+            continue
+        activity = _last_activity(run)
+        age = (now - activity).total_seconds()
+        if age > threshold:
+            overdue[name] = (run, interval, threshold, activity)
+
+    overdue_source_ids = {_dead_letter_source_id(name) for name in overdue}
+    for workspace in Workspace.objects.filter(is_active=True):
+        open_alerts = Alert.objects.filter(
+            workspace=workspace,
+            kind=Alert.Kind.SERVICE_HEALTH,
+            source_type=OVERDUE_SOURCE_TYPE,
+            is_resolved=False,
+        )
+        for alert in open_alerts:
+            if alert.source_id not in overdue_source_ids:
+                resolve_alerts(
+                    workspace=workspace,
+                    source_type=OVERDUE_SOURCE_TYPE,
+                    source_id=alert.source_id,
+                    kind=Alert.Kind.SERVICE_HEALTH,
+                )
+        for name in sorted(overdue):
+            run, interval, threshold, activity = overdue[name]
+            age = int((now - activity).total_seconds())
+            raise_alert(
+                workspace=workspace,
+                kind=Alert.Kind.SERVICE_HEALTH,
+                summary=f"Background job overdue: {name}"[:200],
+                detail=(
+                    f"Job {name} is scheduled every {interval:g}s but its last "
+                    f"recorded activity was at {activity.isoformat()} ({age}s ago, "
+                    f"overdue after {threshold:g}s without a run). Check that "
+                    "Celery Beat schedules it and a worker is consuming its queue."
+                ),
+                source_type=OVERDUE_SOURCE_TYPE,
+                source_id=_dead_letter_source_id(name),
+            )
+    return len(overdue)
+
+
 def scheduled_job_health(*, now=None, history: int = 5) -> list[dict]:
     """Return the latest attempt and recent history for every recorded job."""
     now = now or timezone.now()
@@ -335,8 +456,9 @@ def acknowledge_scheduled_job_dead_letter(
 
 
 def maintain_scheduled_jobs(*, now=None) -> dict:
-    """Reap expired leases and refresh dead-letter alerts."""
+    """Reap expired leases and refresh dead-letter and overdue alerts."""
     now = now or timezone.now()
     recovered = recover_stale_scheduled_jobs(now=now)
     dead = check_scheduled_job_dead_letters(now=now)
-    return {"recovered": recovered, "dead_letter": dead}
+    overdue = check_scheduled_job_liveness(now=now)
+    return {"recovered": recovered, "dead_letter": dead, "overdue": overdue}
