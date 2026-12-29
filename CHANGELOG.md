@@ -7,6 +7,11 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Workflow lint in CI (Phase 12 follow-up). A `workflow-lint` job in CI
+  runs `actionlint` (`1.7.12`, downloaded from the official release and
+  verified against its sha256 checksum) on every push and pull request, so
+  syntax errors and invalid expressions in `.github/workflows/*.yml` fail
+  before merge.
 - Automated dependency and pin maintenance (Phase 12 follow-up).
   `.github/dependabot.yml` opens weekly update pull requests for the root
   `requirements.txt` (the pip entry previously pointed at a non-existent
