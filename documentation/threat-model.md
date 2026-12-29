@@ -332,9 +332,14 @@ pinned by digest; the rebuilt images scan clean locally. The same three checks
 also run nightly in `.github/workflows/security-scan.yml` (04:23 UTC, see ADR
 0074), so an advisory published against unchanged dependencies or base images
 is caught within a day and opens or updates an issue labeled `security-scan`.
-*Residual:* a new advisory in either ecosystem fails the audit jobs and needs
-a dependency bump. A base-image OS finding in `container-scan` needs a base
-image bump or a dated ignore entry, not a permanent suppression.
+`.github/dependabot.yml` opens weekly update pull requests for the root
+`requirements.txt`, the frontend and desktop Bun lockfiles, the Dockerfiles in
+`infrastructure/docker` (including digest-pinned base images), the Compose
+base images and GitHub Actions, so dependency and pin bumps do not depend on
+someone noticing a scan result. *Residual:* a new advisory in either ecosystem
+fails the audit jobs and needs a dependency bump. A base-image OS finding in
+`container-scan` needs a base image bump or a dated ignore entry, not a
+permanent suppression.
 
 ## 7. Accepted limitations
 

@@ -1,13 +1,35 @@
 version: 2
+
 updates:
+  # Python dependencies live in requirements.txt at the repository root.
   - package-ecosystem: "pip"
-    directory: "/backend"
+    directory: "/"
     schedule:
       interval: "weekly"
-  - package-ecosystem: "npm"
+
+  - package-ecosystem: "bun"
     directory: "/frontend"
     schedule:
       interval: "weekly"
+
+  - package-ecosystem: "bun"
+    directory: "/desktop"
+    schedule:
+      interval: "weekly"
+
+  # Dockerfiles: backend.Dockerfile, worker.Dockerfile, frontend.Dockerfile
+  # and sandbox/Dockerfile (including digest-pinned base images).
+  - package-ecosystem: "docker"
+    directory: "/infrastructure/docker"
+    schedule:
+      interval: "weekly"
+
+  # docker-compose.yml and docker-compose.prod.yml base images.
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

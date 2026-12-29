@@ -7,6 +7,13 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Automated dependency and pin maintenance (Phase 12 follow-up).
+  `.github/dependabot.yml` opens weekly update pull requests for the root
+  `requirements.txt` (the pip entry previously pointed at a non-existent
+  `/backend`), the frontend and desktop Bun lockfiles (`bun` ecosystem,
+  previously `npm`), the Dockerfiles in `infrastructure/docker` including
+  digest-pinned base images, the Compose base images in `docker-compose.yml`
+  and `docker-compose.prod.yml`, and GitHub Actions.
 - Nightly security scan (Phase 12 follow-up). The new
   `.github/workflows/security-scan.yml` runs `pip-audit`, `bun audit` and
   the Trivy scan of the backend, runner and frontend images every day at 04:23
