@@ -598,6 +598,10 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Fixed
 
+- `tests.test_api_token_rate_limit` no longer flakes when the two requests
+  cross a minute boundary. The limiter uses fixed one-minute windows, so the
+  test now pins the middleware's clock inside a single window instead of
+  relying on both requests landing in the same minute.
 - The scheduled Production verification workflow now sets `DOCKER_GID` to the
   host Docker socket's group id instead of `0`. On GitHub's Linux runners the
   socket is owned by the `docker` group, so the non-root Compose runner got
