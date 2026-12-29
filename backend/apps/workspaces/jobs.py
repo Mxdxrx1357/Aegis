@@ -302,6 +302,48 @@ def _last_activity(run: ScheduledJobRun):
     )
 
 
+def overdue_scheduled_jobs(*, now=None) -> dict[str, dict]:
+    """Return read-only details for each Beat-scheduled job that is overdue.
+
+    The rule matches ``check_scheduled_job_liveness``: jobs that have run
+    at least once, are listed in ``CELERY_BEAT_SCHEDULE``, are not
+    dead-lettered and are not running with a live lease are overdue when their
+    last activity is older than the overdue factor times their interval. Keys
+    are task names; values hold the interval, threshold, last activity, age
+    and last run status. Nothing is written.
+    """
+    now = now or timezone.now()
+    intervals = _beat_job_intervals()
+    if not intervals:
+        return {}
+    factor = _overdue_factor()
+    latest: dict[str, ScheduledJobRun] = {}
+    for run in ScheduledJobRun.objects.filter(name__in=list(intervals)).order_by(
+        "name", "-started_at", "-created_at"
+    ):
+        latest.setdefault(run.name, run)
+    overdue: dict[str, dict] = {}
+    for name, run in latest.items():
+        if run.status == DEAD_LETTER:
+            continue
+        interval = intervals[name]
+        threshold = interval * factor
+        if run.status == RUNNING and run.lease_expires_at >= now:
+            continue
+        activity = _last_activity(run)
+        age = (now - activity).total_seconds()
+        if age > threshold:
+            overdue[name] = {
+                "name": name,
+                "status": run.status,
+                "interval_seconds": interval,
+                "threshold_seconds": threshold,
+                "last_activity_at": activity,
+                "age_seconds": int(age),
+            }
+    return overdue
+
+
 def check_scheduled_job_liveness(*, now=None) -> int:
     """Raise or resolve service-health alerts for scheduled jobs that stalled.
 
@@ -318,29 +360,7 @@ def check_scheduled_job_liveness(*, now=None) -> int:
     from .services import raise_alert, resolve_alerts
 
     now = now or timezone.now()
-    intervals = _beat_job_intervals()
-    if not intervals:
-        return 0
-    factor = _overdue_factor()
-    latest: dict[str, ScheduledJobRun] = {}
-    for run in ScheduledJobRun.objects.filter(name__in=list(intervals)).order_by(
-        "name", "-started_at", "-created_at"
-    ):
-        latest.setdefault(run.name, run)
-
-    overdue: dict[str, tuple[ScheduledJobRun, float, float, object]] = {}
-    for name, run in latest.items():
-        if run.status == DEAD_LETTER:
-            continue
-        interval = intervals[name]
-        threshold = interval * factor
-        if run.status == RUNNING and run.lease_expires_at >= now:
-            continue
-        activity = _last_activity(run)
-        age = (now - activity).total_seconds()
-        if age > threshold:
-            overdue[name] = (run, interval, threshold, activity)
-
+    overdue = overdue_scheduled_jobs(now=now)
     overdue_source_ids = {_dead_letter_source_id(name) for name in overdue}
     for workspace in Workspace.objects.filter(is_active=True):
         open_alerts = Alert.objects.filter(
@@ -358,16 +378,17 @@ def check_scheduled_job_liveness(*, now=None) -> int:
                     kind=Alert.Kind.SERVICE_HEALTH,
                 )
         for name in sorted(overdue):
-            run, interval, threshold, activity = overdue[name]
-            age = int((now - activity).total_seconds())
+            item = overdue[name]
             raise_alert(
                 workspace=workspace,
                 kind=Alert.Kind.SERVICE_HEALTH,
                 summary=f"Background job overdue: {name}"[:200],
                 detail=(
-                    f"Job {name} is scheduled every {interval:g}s but its last "
-                    f"recorded activity was at {activity.isoformat()} ({age}s ago, "
-                    f"overdue after {threshold:g}s without a run). Check that "
+                    f"Job {name} is scheduled every {item['interval_seconds']:g}s "
+                    f"but its last recorded activity was at "
+                    f"{item['last_activity_at'].isoformat()} "
+                    f"({item['age_seconds']}s ago, overdue after "
+                    f"{item['threshold_seconds']:g}s without a run). Check that "
                     "Celery Beat schedules it and a worker is consuming its queue."
                 ),
                 source_type=OVERDUE_SOURCE_TYPE,

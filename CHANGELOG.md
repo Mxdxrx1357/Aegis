@@ -7,6 +7,21 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Read-only autonomous paper-operation status (Phase 12 follow-up).
+  `apps.paper_trading.operations_status.paper_operations_status(workspace,
+  now=None)` (ADR 0081) aggregates the workspace kill switch, account pause
+  kinds and reasons (manual, reconciliation or other automatic safety
+  pause), active link auto-pauses, errors, lag and stale processing claims,
+  open orders, open alerts by severity, the nine tracked paper scheduled
+  jobs (overdue, dead-letter, stale) and reconciliation state into one
+  snapshot with `status` `ok`, `degraded` or `halted` and a coded `issues`
+  list. It never writes, raises alerts or runs reconciliation. Exposed as
+  `GET /api/v1/workspaces/{workspace_id}/paper/operations/status/`
+  (`paper_trading:operations-status`). To share the overdue rule,
+  `overdue_scheduled_jobs(now)` was extracted from
+  `check_scheduled_job_liveness` as a read-only query with unchanged
+  behaviour. Proof tests are in
+  `backend/tests/test_paper_operations_status.py`.
 - Scheduled-job liveness alerting (Phase 12 follow-up, autonomous paper
   operation). `check_scheduled_job_liveness` in `apps/workspaces/jobs.py`
   (ADR 0080) compares each Beat-scheduled task that has run at least once

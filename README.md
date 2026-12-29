@@ -231,6 +231,13 @@ process. Aegis separates them:
   with their mean time to fill, and execution anomalies over 24 hours. The
   web process reports its own CPU seconds, live thread count and resident
   memory.
+- Autonomous paper status: `GET .../paper/operations/status/` returns one
+  read-only snapshot for operators - overall `ok`, `degraded` or `halted`
+  state, coded issues (intentional pauses as warnings, protective halts,
+  dead-lettered or overdue paper jobs and open critical alerts as critical),
+  account pause reasons, link lag and errors, open orders, open alerts, the
+  paper scheduled jobs and reconciliation state. It never writes or raises
+  alerts.
 - Paper incident timeline: `GET .../paper/incidents/` merges safety-pause,
   data-quality, link-failure, backtest-drift, risk-limit and
   execution-anomaly alerts with paper audit events, newest first. Filtering
@@ -983,6 +990,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/archive/` | Archive or restore an account (`archived`) |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/cash-adjustment/` | Add or remove cash (`amount`, `reason`) |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/bulk-control/` | Pause or resume many accounts or links (`action`, `scope`) |
+| GET | `/api/v1/workspaces/{workspace_id}/paper/operations/status/` | Read-only autonomous paper-operation status: `ok`/`degraded`/`halted`, coded issues, accounts and pause reasons, links, open orders, open alerts, paper job liveness and reconciliation state |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/incidents/` | Paper incident timeline (safety, data, link, drift, risk-limit and execution-anomaly alerts plus audits). Query: `account_id`, `link_id`, `limit` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/risk-decisions/` | Recorded paper risk-limit decisions, newest first. Query: `account_id`, `link_id`, `outcome`, `stage`, `limit` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/execution-anomalies/` | Recorded paper execution anomalies, newest first. Query: `account_id`, `link_id`, `code`, `limit` |

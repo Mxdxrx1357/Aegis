@@ -19,6 +19,7 @@ from .views import (
     PaperEquityHistoryView,
     PaperExecutionAnomalyListView,
     PaperIncidentTimelineView,
+    PaperOperationsStatusView,
     PaperOrderCancelView,
     PaperOrderDetailView,
     PaperOrderListCreateView,
@@ -38,6 +39,11 @@ app_name = "paper_trading"
 urlpatterns = [
     path("control/", PaperControlView.as_view(), name="control"),
     path("bulk-control/", PaperBulkControlView.as_view(), name="bulk-control"),
+    path(
+        "operations/status/",
+        PaperOperationsStatusView.as_view(),
+        name="operations-status",
+    ),
     path("incidents/", PaperIncidentTimelineView.as_view(), name="incidents"),
     path("risk-decisions/", PaperRiskDecisionListView.as_view(), name="risk-decisions"),
     path(

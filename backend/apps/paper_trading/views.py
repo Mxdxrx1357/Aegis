@@ -32,6 +32,7 @@ from .models import (
     PaperStrategyLink,
     PaperTradingControl,
 )
+from .operations_status import paper_operations_status
 from .performance import link_performance, performance_attribution
 from .serializers import (
     PaperAccountArchiveSerializer,
@@ -463,7 +464,17 @@ class PaperBulkControlView(APIView):
         return Response(result)
 
 
-class PaperIncidentTimelineView(APIView):
+class PaperOperationsStatusView(APIView):
+    """Return read-only health of autonomous paper operation for the workspace."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        return Response(paper_operations_status(membership.workspace))
+
+
+class PaperIncidentTimelineView(APIView):
     """Return alerts and audit events for paper account incidents."""
 
     permission_classes = [IsAuthenticated]

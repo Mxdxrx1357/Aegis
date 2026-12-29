@@ -420,7 +420,12 @@ Beat-scheduled job with recorded runs shows no activity for three of its
 intervals, and resolves it when the job runs again
 (`backend/tests/test_scheduled_job_liveness.py`), so a periodic paper task
 that silently stops being scheduled is visible even while Beat and workers
-otherwise look healthy. Further fault injection is
+otherwise look healthy. Operators get a read-only snapshot of autonomous
+paper operation per workspace from `paper_operations_status` (ADR 0081,
+`GET .../paper/operations/status/`), which reports pause kinds and reasons,
+link lag, overdue or dead-lettered paper jobs and open alerts without
+writing or clearing anything
+(`backend/tests/test_paper_operations_status.py`). Further fault injection is
 covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and
