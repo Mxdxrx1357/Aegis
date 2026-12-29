@@ -347,3 +347,67 @@ class PortfolioBacktest(models.Model):
 
     def __str__(self) -> str:
         return self.name or f"Portfolio backtest {self.id}"
+
+class Experiment(models.Model):
+    """A research experiment pinned to its definition, data and result.
+
+    The registry is keyed by ``(workspace, fingerprint)``, where the
+    fingerprint is a SHA-256 hash of the backtest run's definition (strategy
+    version, instrument, window, execution settings, parameters, engine
+    version and candle data hash). See ``apps.backtesting.experiments``.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE, related_name="experiments"
+    )
+    name = models.CharField(max_length=160)
+    hypothesis = models.TextField(blank=True)
+    fingerprint = models.CharField(max_length=64, editable=False, db_index=True)
+    definition = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Readable snapshot of the run definition used for the fingerprint.",
+    )
+    data_hash = models.CharField(max_length=64, blank=True, default="")
+    engine_version = models.CharField(max_length=64, blank=True, default="")
+    run = models.ForeignKey(
+        BacktestRun,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="experiments",
+        help_text="Completed backtest run pinned as the experiment's result.",
+    )
+    metrics = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Result metrics at registration time.",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_experiments",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "fingerprint"],
+                name="experiment_unique_fingerprint_per_workspace",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["workspace", "-created_at"],
+                name="experiment_ws_created_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name or f"Experiment {self.fingerprint[:12]}"

@@ -158,6 +158,15 @@ process. Aegis separates them:
   request, stores a `pending` run and returns `202`; the worker stores the
   result. If the queue is down, the run is stored as failed and the API
   returns `503`.
+- Research experiment registry: `POST .../backtests/experiments/` pins a
+  completed run under a deterministic fingerprint of its definition (strategy
+  version, instrument, window, execution settings, parameters, engine version
+  and candle data hash), so registering the same run or an equivalent rerun
+  returns the existing record. `GET .../experiments/{id}/` returns the
+  readable definition and the result metrics captured at registration, and
+  `POST .../experiments/{id}/verify/` reruns the pinned backtest and reports
+  whether the result reproduces or the data, engine version or stored result
+  changed.
 
 ### Paper trading
 
@@ -990,6 +999,10 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/portfolio/{portfolio_id}/` | One portfolio backtest with legs and combined equity |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/` | One run with metrics, equity curve and trades |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/trades.csv/` | Download trades as CSV |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/` | List registered research experiments |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/` | Register a completed run (`run_id`, optional `name`, `hypothesis`). An existing fingerprint returns the experiment with `created: false` (`200`) instead of a duplicate |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/` | One experiment with its definition, hashes and metrics snapshot |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verify/` | Rerun the pinned backtest and report whether the experiment reproduces |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account. Optional `slippage_bps`, `spread_bps`, `fill_delay_seconds`, `volume_limit_pct` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One account with positions |

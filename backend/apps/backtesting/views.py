@@ -28,7 +28,8 @@ from .batches import (
     create_portfolio_backtest,
     create_walk_forward,
 )
-from .models import BacktestBatch, BacktestRun, PortfolioBacktest
+from .experiments import register_experiment, verify_experiment
+from .models import BacktestBatch, BacktestRun, Experiment, PortfolioBacktest
 from .serializers import (
     BacktestBatchSerializer,
     BacktestCreateSerializer,
@@ -36,6 +37,8 @@ from .serializers import (
     BacktestRunListSerializer,
     BacktestSweepCreateSerializer,
     BacktestWalkForwardCreateSerializer,
+    ExperimentRegisterSerializer,
+    ExperimentSerializer,
     PortfolioBacktestCreateSerializer,
     PortfolioBacktestSerializer,
 )
@@ -486,3 +489,89 @@ class BacktestDataQualityView(APIView):
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(report)
+
+
+class ExperimentListCreateView(APIView):
+    """List registered research experiments and register a completed run."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        experiments = Experiment.objects.filter(workspace_id=workspace_id)
+        return Response(ExperimentSerializer(experiments, many=True).data)
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        serializer = ExperimentRegisterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        run = (
+            BacktestRun.objects.filter(pk=data["run_id"])
+            .select_related("strategy_version__strategy", "instrument", "workspace")
+            .first()
+        )
+        if run is None or run.workspace_id != workspace_id:
+            raise NotFound("Backtest run not found.")
+        try:
+            experiment, created = register_experiment(
+                workspace=membership.workspace,
+                run=run,
+                name=data.get("name", ""),
+                hypothesis=data.get("hypothesis", ""),
+                created_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        payload = ExperimentSerializer(experiment).data
+        payload["created"] = created
+        return Response(
+            payload,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class ExperimentDetailView(APIView):
+    """One registered experiment with its definition, hashes and metrics."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, experiment_id):
+        get_membership_or_404(request.user, workspace_id)
+        experiment = Experiment.objects.filter(
+            workspace_id=workspace_id, pk=experiment_id
+        ).first()
+        if experiment is None:
+            raise NotFound("Experiment not found.")
+        return Response(ExperimentSerializer(experiment).data)
+
+
+class ExperimentVerifyView(APIView):
+    """Rerun an experiment's pinned backtest and report reproducibility."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, experiment_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        experiment = (
+            Experiment.objects.filter(workspace_id=workspace_id, pk=experiment_id)
+            .select_related(
+                "workspace",
+                "run__strategy_version__strategy",
+                "run__instrument",
+            )
+            .first()
+        )
+        if experiment is None:
+            raise NotFound("Experiment not found.")
+        from .tasks import get_runner
+
+        try:
+            result = verify_experiment(experiment, runner=get_runner())
+        except BacktestExecutionError as exc:
+            raise DRFValidationError({"detail": str(exc)}) from exc
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(result)

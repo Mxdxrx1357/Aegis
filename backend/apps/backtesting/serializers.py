@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from apps.markets.models import Candle
 
-from .models import BacktestBatch, BacktestRun, PortfolioBacktest
+from .models import BacktestBatch, BacktestRun, Experiment, PortfolioBacktest
 
 
 class BacktestRunListSerializer(serializers.ModelSerializer):
@@ -272,3 +272,33 @@ class PortfolioBacktestSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = fields
+
+class ExperimentSerializer(serializers.ModelSerializer):
+    """A registered research experiment with its pinned definition and result."""
+
+    class Meta:
+        model = Experiment
+        fields = [
+            "id",
+            "workspace_id",
+            "name",
+            "hypothesis",
+            "fingerprint",
+            "definition",
+            "data_hash",
+            "engine_version",
+            "run_id",
+            "metrics",
+            "created_by_id",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class ExperimentRegisterSerializer(serializers.Serializer):
+    """Input for registering a completed backtest run as an experiment."""
+
+    run_id = serializers.UUIDField()
+    name = serializers.CharField(max_length=160, required=False, allow_blank=True)
+    hypothesis = serializers.CharField(required=False, allow_blank=True)

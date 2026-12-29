@@ -10,6 +10,9 @@ from .views import (
     BacktestSweepListCreateView,
     BacktestTradesExportView,
     BacktestVerifyView,
+    ExperimentDetailView,
+    ExperimentListCreateView,
+    ExperimentVerifyView,
     PortfolioBacktestDetailView,
     PortfolioBacktestListCreateView,
 )
@@ -22,6 +25,17 @@ urlpatterns = [
     path("data-quality/", BacktestDataQualityView.as_view(), name="data-quality"),
     path("sweeps/", BacktestSweepListCreateView.as_view(), name="sweeps"),
     path("sweeps/<uuid:batch_id>/", BacktestBatchDetailView.as_view(), name="batch-detail"),
+    path("experiments/", ExperimentListCreateView.as_view(), name="experiments"),
+    path(
+        "experiments/<uuid:experiment_id>/",
+        ExperimentDetailView.as_view(),
+        name="experiment-detail",
+    ),
+    path(
+        "experiments/<uuid:experiment_id>/verify/",
+        ExperimentVerifyView.as_view(),
+        name="experiment-verify",
+    ),
     path("portfolio/", PortfolioBacktestListCreateView.as_view(), name="portfolio"),
     path(
         "portfolio/<uuid:portfolio_id>/",

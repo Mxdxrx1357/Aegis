@@ -433,7 +433,13 @@ every stage: a healthy loop, a worker dying mid-catch-up and recovering
 without duplicates, a tampered account halted by reconciliation and resumed
 after repair without trading the halted bars, a stalled catch-up worker
 degrading to link auto-pause until an operator resume, and the kill switch
-skipping the paused window. Further fault injection is
+skipping the paused window. Research results are pinned in a workspace-scoped
+experiment registry (ADR 0083): a completed backtest run is registered under a
+deterministic fingerprint of its definition, data hash and engine version, so
+duplicates collapse to the existing record, and verification reruns the
+pinned backtest and reports data changes, engine-version changes, definition
+drift and result drift separately
+(`backend/tests/test_experiment_registry.py`). Further fault injection is
 covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and

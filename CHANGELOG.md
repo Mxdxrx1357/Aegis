@@ -7,6 +7,18 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Research experiment registry (Phase 12 follow-up). A workspace-scoped
+  `Experiment` model (migration 0012) and `apps.backtesting.experiments`
+  (ADR 0083) pin a completed backtest run by a deterministic fingerprint of
+  its definition (strategy version, instrument, window, execution settings,
+  parameters, engine version and candle data hash). Registering the same run
+  or an equivalent rerun returns the existing experiment without a duplicate;
+  verification reruns the pinned backtest and reports whether the result
+  reproduces or the data, engine version, definition or stored result
+  changed. API: `GET/POST .../backtests/experiments/`,
+  `GET .../experiments/{id}/` and `POST .../experiments/{id}/verify/`
+  (viewers read; writes need a write role);
+  `backend/tests/test_experiment_registry.py`.
 - Autonomous paper acceptance suite (Phase 12 follow-up).
   `backend/tests/test_paper_autonomous_acceptance.py` (ADR 0082) drives the
   full autonomous loop only through the nine scheduled paper tasks and the
