@@ -7,6 +7,19 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Fault-injection matrix and endurance recovery-equivalence suite (Phase 12
+  follow-up, tests only). `backend/tests/test_fault_injection_endurance.py`
+  breaks the journal write of each order-chain event in turn and proves the
+  order transaction rolls back completely, one retry succeeds and replay,
+  journal comparison and reconciliation stay clean; runs a 36-bar endurance
+  comparison between a reference environment and a fault-injected one
+  (separate workspaces, accounts and instruments) that injects a sandbox
+  error, a signal-journal failure, a crash around `place_order`, a crash
+  after the order committed and a fill-journal failure, and requires the two
+  environments to match bar for bar in orders, fills, ledger, cash, risk
+  decisions and journal event counts; and proves a scheduled catch-up job
+  that fails halfway backs off, skips an early rerun and completes only the
+  remaining account without duplicates (ADR 0077).
 - Scheduled paper reconciliation guard (Phase 12 follow-up). A new Celery
   Beat task `reconcile_paper_accounts` runs every five minutes on the
   trading queue and checks every active paper account with

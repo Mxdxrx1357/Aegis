@@ -391,8 +391,19 @@ platform acceptance workflow (Phase 12) is covered by
 `backend/tests/test_platform_acceptance.py`: adapter ingestion, independent
 strategy links, risk blocking and recovery, worker interruption with stale bar
 claims and expired job leases, duplicate suppression and reconstruction from
-order events, the ledger, reconciliation and the audit hash chain. Fault
-injection is covered by: worker crash recovery and expired job leases
+order events, the ledger, reconciliation and the audit hash chain. Journal
+and order-path fault injection is covered by
+`backend/tests/test_fault_injection_endurance.py` (ADR 0077): each
+order-chain journal write fails in turn and the transaction must roll back
+completely with one clean retry; a 36-bar endurance run drives a reference
+environment and a fault-injected environment (two workspaces, accounts and
+instruments) through sandbox, signal-journal, place-order, finish-link and
+fill-journal faults and requires identical orders, fills, ledger, cash, risk
+decisions and journal event counts bar for bar, with reconciliation, journal
+comparison and deterministic replay clean at the end; and a scheduled
+catch-up job that fails halfway backs off and retries only the unfinished
+account without duplicates. Further fault injection is covered by: worker
+crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and
 restore-drill checks (`backend/tests/test_backup_storage_failures.py`,
 `backend/tests/test_feature_coverage.py`); resource exhaustion, including
