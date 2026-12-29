@@ -260,10 +260,18 @@ and its own `entry_hash`, the chain head and pruned boundary live in
 `AuditChainState`, and `python manage.py verify_audit_chain` reports
 modified entries, broken links, sequence gaps, missing tail or prefix entries
 and anchor mismatches. Model-level immutability and the admin's read-only view
-remain as before. *Residual:* an attacker who can write to both `AuditLog`
+remain as before. Alongside the audit log, the unified event journal
+(ADR 0075) records market-data batches, strategy signals, risk decisions,
+order lifecycle events, fills, ledger entries and account resets in one
+append-only, ordered stream with deterministic ids and correlation ids;
+`python manage.py replay_journal --verify` derives order and account state
+from the journal and reports any difference from the stored paper tables.
+*Residual:* an attacker who can write to both `AuditLog`
 and `AuditChainState` can recompute a consistent chain; the chain detects
 tampering unless the attacker also rebuilds it or holds a copy of the anchor
-outside those tables. Signed exports remain a follow-up.
+outside those tables. Signed exports remain a follow-up. The journal is
+append-only at the model layer only and has no external anchor, so direct SQL
+access can still rewrite rows.
 
 **T-16 Backup loss, corruption or leakage.**
 `backup_database` dumps application data to JSON, `verify_backup` checks that a
@@ -351,7 +359,9 @@ permanent suppression.
   deployment responsibility.
 - `/metrics/` and health endpoints are unauthenticated for scraping.
 - The audit log is append-only at the model layer and tamper-evident through a
-  per-workspace hash chain; pruning is an operator command.
+  per-workspace hash chain; pruning is an operator command. The unified event
+  journal is append-only at the model layer and verified by deterministic
+  replay; it has no retention command yet.
 - Backups are plain JSON and are only as safe as the storage the operator
   chooses.
 - The desktop packaging and local Docker defaults are for development, not for

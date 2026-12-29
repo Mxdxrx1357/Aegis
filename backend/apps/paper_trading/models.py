@@ -311,6 +311,12 @@ class PaperOrder(models.Model):
         blank=True,
         help_text="Candle timestamp that triggered this automatic order.",
     )
+    correlation_id = models.UUIDField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Links this order to the strategy decision, fills and ledger entries it came from.",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

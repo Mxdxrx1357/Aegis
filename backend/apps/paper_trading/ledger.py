@@ -38,7 +38,7 @@ def record_initial_deposit(account, *, actor=None, at=None) -> PaperLedgerEntry:
         raise ValueError(
             "Account cash must equal initial cash before the opening ledger entry."
         )
-    return PaperLedgerEntry.objects.create(
+    entry = PaperLedgerEntry.objects.create(
         account=account,
         sequence=_next_sequence(account),
         entry_type=PaperLedgerEntry.EntryType.INITIAL_DEPOSIT,
@@ -48,6 +48,8 @@ def record_initial_deposit(account, *, actor=None, at=None) -> PaperLedgerEntry:
         created_by=actor,
         created_at=at or timezone.now(),
     )
+    _record_ledger_journal_entry(account, entry)
+    return entry
 
 
 def apply_cash_movement(
@@ -75,7 +77,7 @@ def apply_cash_movement(
         )
     account.cash = new_balance
     account.save(update_fields=["cash", "updated_at"])
-    return PaperLedgerEntry.objects.create(
+    entry = PaperLedgerEntry.objects.create(
         account=account,
         sequence=_next_sequence(account),
         entry_type=entry_type,
@@ -89,4 +91,37 @@ def apply_cash_movement(
         reason=(reason or "")[:200],
         created_by=actor,
         created_at=at or timezone.now(),
+    )
+    _record_ledger_journal_entry(account, entry, order=order)
+    return entry
+
+
+def _record_ledger_journal_entry(account, entry, *, order=None) -> None:
+    """Mirror one ledger entry into the unified journal (idempotent)."""
+    from apps.journal.services import record_event
+
+    correlation_id = getattr(order, "correlation_id", None) if order is not None else None
+    record_event(
+        event_type="ledger.entry.recorded",
+        source="paper_trading",
+        event_key=f"ledger:{entry.id}",
+        occurred_at=entry.created_at,
+        correlation_id=correlation_id,
+        aggregate_type="paper_account",
+        aggregate_id=str(account.id),
+        workspace_id=account.workspace_id,
+        payload={
+            "entry_id": str(entry.id),
+            "account_id": str(account.id),
+            "sequence": entry.sequence,
+            "entry_type": entry.entry_type,
+            "amount": entry.amount,
+            "balance_after": entry.balance_after,
+            "fee": entry.fee,
+            "quantity": entry.quantity,
+            "price": entry.price,
+            "order_id": str(entry.order_id) if entry.order_id else None,
+            "fill_id": str(entry.fill_id) if entry.fill_id else None,
+            "reason": entry.reason,
+        },
     )

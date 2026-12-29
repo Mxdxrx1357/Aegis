@@ -7,6 +7,17 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Unified event journal and deterministic replay (Phase 12 follow-up). The new
+  `apps.journal` app stores an append-only, ordered stream of market-data
+  ingestion batches, strategy signals, risk decisions, order lifecycle
+  events, fills, ledger entries and account resets. Each event has a stable
+  public id (deterministic when a writer supplies an idempotency key) and a
+  correlation id that ties a strategy signal to the risk decisions, orders,
+  fills and ledger entries it caused; `PaperOrder` gains `correlation_id`.
+  `python manage.py replay_journal` replays events in insertion order into a
+  canonical SHA-256 digest and derived order/account state and, with
+  `--verify`, reports any difference against the stored paper tables and
+  exits non-zero (ADR 0075).
 - Reproducible local production Compose check (Phase 12 follow-up).
   `docker-compose.verify.yml` overlays `docker-compose.prod.yml` with the
   project name `aegis-verify`, isolated image tags (`aegis-verify-backend`,

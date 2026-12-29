@@ -15,7 +15,9 @@ All timestamps are timezone-aware UTC and mark the start of the bar.
 """
 
 import csv
+import hashlib
 import io
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
@@ -272,6 +274,7 @@ def ingest_candles(
 
     objects = []
     revisions = []
+    journal_bars = []
     revised = 0
     for timestamp, record in sorted(unique.items()):
         current = existing.get(timestamp)
@@ -289,6 +292,19 @@ def ingest_candles(
                     source=source,
                     revision=1,
                 )
+            )
+            journal_bars.append(
+                {
+                    "timestamp": timestamp,
+                    "open": record.open,
+                    "high": record.high,
+                    "low": record.low,
+                    "close": record.close,
+                    "volume": record.volume,
+                    "source": source,
+                    "revision": 1,
+                    "action": "inserted",
+                }
             )
             continue
 
@@ -332,6 +348,19 @@ def ingest_candles(
                 **values,
             )
         )
+        journal_bars.append(
+            {
+                "timestamp": timestamp,
+                "open": record.open,
+                "high": record.high,
+                "low": record.low,
+                "close": record.close,
+                "volume": record.volume,
+                "source": row_source,
+                "revision": revision,
+                "action": "revised" if changed else "unchanged",
+            }
+        )
 
     with transaction.atomic():
         Candle.objects.bulk_create(
@@ -351,6 +380,36 @@ def ingest_candles(
         )
         if revisions:
             CandleRevision.objects.bulk_create(revisions)
+        inserted_count = sum(1 for ts in unique if ts not in existing)
+        if inserted_count or revised:
+            # Journal what Aegis saw: one event per effective batch, keyed by
+            # its canonical content so an identical redelivery is a no-op.
+            from apps.journal.services import json_safe, record_event
+
+            journal_payload = {
+                "instrument_id": str(instrument.id),
+                "exchange": instrument.exchange,
+                "symbol": instrument.symbol,
+                "timeframe": timeframe,
+                "bars": journal_bars,
+                "inserted": inserted_count,
+                "revised": revised,
+                "received": len(unique),
+            }
+            key_digest = hashlib.sha256(
+                json.dumps(
+                    json_safe(journal_payload), sort_keys=True, separators=(",", ":")
+                ).encode("utf-8")
+            ).hexdigest()[:32]
+            record_event(
+                event_type="market.candles.ingested",
+                source="markets",
+                event_key=f"candles:{instrument.id}:{timeframe}:{key_digest}",
+                occurred_at=max(unique),
+                aggregate_type="market_instrument",
+                aggregate_id=str(instrument.id),
+                payload=journal_payload,
+            )
 
     result.inserted = sum(1 for ts in unique if ts not in existing)
     result.updated = len(unique) - result.inserted

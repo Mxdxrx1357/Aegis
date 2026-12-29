@@ -71,6 +71,7 @@ INSTALLED_APPS = [
     "apps.strategies.apps.StrategiesConfig",
     "apps.backtesting.apps.BacktestingConfig",
     "apps.paper_trading.apps.PaperTradingConfig",
+    "apps.journal.apps.JournalConfig",
     "apps.brokers.apps.BrokersConfig",
     "apps.reporting.apps.ReportingConfig",
     "apps.mailer.apps.MailerConfig",

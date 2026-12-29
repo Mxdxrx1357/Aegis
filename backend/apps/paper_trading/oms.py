@@ -70,7 +70,7 @@ def record_order_event(
         )["last"]
         or 0
     )
-    return PaperOrderEvent.objects.create(
+    event = PaperOrderEvent.objects.create(
         order=order,
         sequence=last_sequence + 1,
         event_type=event_type,
@@ -81,6 +81,45 @@ def record_order_event(
         price=price,
         fee=fee,
         created_at=at or timezone.now(),
+    )
+    _record_order_journal_event(order, event)
+    return event
+
+
+def _record_order_journal_event(order: PaperOrder, event: PaperOrderEvent) -> None:
+    """Mirror one lifecycle event into the unified journal (idempotent)."""
+    from apps.journal.services import record_event
+
+    account = order.account
+    record_event(
+        event_type=f"order.{event.event_type}",
+        source="paper_trading",
+        event_key=f"order:{order.id}:event:{event.sequence}",
+        occurred_at=event.created_at,
+        correlation_id=order.correlation_id,
+        aggregate_type="paper_order",
+        aggregate_id=str(order.id),
+        workspace_id=account.workspace_id if account is not None else None,
+        payload={
+            "order_id": str(order.id),
+            "account_id": str(order.account_id),
+            "instrument_id": str(order.instrument_id),
+            "side": order.side,
+            "order_type": order.order_type,
+            "quantity": order.quantity,
+            "from_status": event.from_status,
+            "to_status": event.to_status,
+            "reason": event.reason,
+            "fill_quantity": event.fill_quantity,
+            "price": event.price,
+            "fee": event.fee,
+            "sequence": event.sequence,
+            "source_link_id": (
+                str(order.source_link_id) if order.source_link_id else None
+            ),
+            "source_candle_at": order.source_candle_at,
+            "client_order_id": order.client_order_id,
+        },
     )
 
 

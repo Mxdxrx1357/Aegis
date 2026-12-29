@@ -1497,6 +1497,7 @@ def _enforce_order_risk(
     order_type: str,
     source_link: PaperStrategyLink | None = None,
     actor=None,
+    correlation_id=None,
 ) -> PaperRiskDecision:
     """Evaluate limits at placement, append the decision and block on errors."""
     errors, reasons, context = _evaluate_order_risk(
@@ -1525,6 +1526,7 @@ def _enforce_order_risk(
         quantity=quantity,
         price=price,
         actor=actor,
+        correlation_id=correlation_id,
     )
     if errors:
         raise RiskBlocked(errors, reasons=reasons, context=context)
@@ -2136,6 +2138,29 @@ def _fill_order(
         fill=fill,
         at=now,
     )
+    from apps.journal.services import record_event
+
+    record_event(
+        event_type="fill.recorded",
+        source="paper_trading",
+        event_key=f"fill:{fill.id}",
+        occurred_at=now,
+        correlation_id=order.correlation_id,
+        aggregate_type="paper_order",
+        aggregate_id=str(order.id),
+        workspace_id=account.workspace_id,
+        payload={
+            "fill_id": str(fill.id),
+            "order_id": str(order.id),
+            "account_id": str(account.id),
+            "instrument_id": str(order.instrument_id),
+            "side": order.side,
+            "quantity": quantity,
+            "price": price,
+            "fee": fee,
+            "cash_delta": cash_delta,
+        },
+    )
     new_status = (
         PaperOrder.Status.PARTIALLY_FILLED
         if quantity < remaining
@@ -2166,6 +2191,7 @@ def place_order(
     source_link: PaperStrategyLink | None = None,
     source_candle_at=None,
     client_order_id=None,
+    correlation_id=None,
     expires_at=None,
 ) -> PaperOrder:
     """Validate and place a paper order.
@@ -2174,7 +2200,20 @@ def place_order(
     unless the account sets a fill delay. Limit orders fill at their limit
     when the market crosses it. Stop orders trigger when the market crosses
     the stop price. Account volume limits can produce partial fills.
+
+    The order is the OMS-owned record of a proposal; callers cannot set its
+    status or fills. A supplied correlation_id links the order (and the fill
+    and ledger events it causes) to the decision that proposed it.
     """
+    if correlation_id is None:
+        correlation_id = uuid.uuid4()
+    else:
+        try:
+            correlation_id = uuid.UUID(str(correlation_id))
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise ValidationError(
+                {"correlation_id": "Correlation id must be a UUID."}
+            ) from exc
     client_order_id = str(client_order_id or "").strip()
     if len(client_order_id) > 120:
         raise ValidationError({"client_order_id": "Client order id must be 120 characters or less."})
@@ -2232,6 +2271,7 @@ def place_order(
         order_type=order_type,
         source_link=source_link,
         actor=created_by,
+        correlation_id=correlation_id,
     )
     check_workspace_quota(workspace=account.workspace, metric="paper_orders", amount=1)
 
@@ -2265,6 +2305,7 @@ def place_order(
                 status=PaperOrder.Status.PENDING,
                 source_link=source_link,
                 source_candle_at=source_candle_at,
+                correlation_id=correlation_id,
                 created_by=created_by,
             )
             open_order_lifecycle(order, at=now)
@@ -2981,6 +3022,39 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
     # Signals are target positions: 1 long, 0 flat, -1 short.
     target = locked.quantity * Decimal(signal)
     error = ""
+    held = held_quantity(locked.account, locked.instrument)
+    from apps.journal.services import correlation_id_for, record_event
+
+    # One deterministic correlation id per link and candle: retries of the
+    # same bar share it, so replay can tie the signal to its order and fills.
+    correlation_id = correlation_id_for(
+        "paper-link", locked.pk, candle_timestamp.isoformat()
+    )
+    record_event(
+        event_type="strategy.signal",
+        source="strategies",
+        event_key=f"link:{locked.pk}:candle:{candle_timestamp.isoformat()}",
+        occurred_at=candle_timestamp,
+        correlation_id=correlation_id,
+        aggregate_type="paper_strategy_link",
+        aggregate_id=str(locked.pk),
+        workspace_id=locked.account.workspace_id,
+        payload={
+            "link_id": str(locked.pk),
+            "account_id": str(locked.account_id),
+            "strategy_version_id": str(locked.strategy_version_id),
+            "instrument_id": str(locked.instrument_id),
+            "timeframe": locked.timeframe,
+            "candle_at": candle_timestamp,
+            "signal": int(signal),
+            "target_quantity": target,
+            "held_quantity": held,
+            "parameters": locked.parameters or {},
+            "route": locked.route,
+            "candle_count": len(prices),
+            "last_price": prices[-1] if prices else None,
+        },
+    )
     if locked.route == PaperStrategyLink.ROUTE_BROKER:
         connection = locked.broker_connection
         if connection is None or not connection.is_active:
@@ -3008,7 +3082,6 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
             except Exception as exc:  # noqa: BLE001 - broker error must not fail the link.
                 error = str(exc)[:200]
     else:
-        held = held_quantity(locked.account, locked.instrument)
         try:
             if target > held:
                 place_order(
@@ -3019,6 +3092,7 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
                     created_by=None,
                     source_link=locked,
                     source_candle_at=candle_timestamp,
+                    correlation_id=correlation_id,
                 )
             elif target < held:
                 place_order(
@@ -3029,6 +3103,7 @@ def _process_link_candle(link: PaperStrategyLink, candle_timestamp, runner) -> b
                     created_by=None,
                     source_link=locked,
                     source_candle_at=candle_timestamp,
+                    correlation_id=correlation_id,
                 )
         except ValidationError as exc:
             error = _first_error_message(exc)[:200]
@@ -3314,6 +3389,20 @@ def reset_account(*, account: PaperAccount, actor=None) -> PaperAccount:
                 "auto_paused_at",
                 "updated_at",
             ]
+        )
+        from apps.journal.services import record_event
+
+        record_event(
+            event_type="account.reset",
+            source="paper_trading",
+            occurred_at=timezone.now(),
+            aggregate_type="paper_account",
+            aggregate_id=str(locked.id),
+            workspace_id=locked.workspace_id,
+            payload={
+                "account_id": str(locked.id),
+                "initial_cash": locked.initial_cash,
+            },
         )
         record_initial_deposit(locked, actor=actor)
         record_audit_event(

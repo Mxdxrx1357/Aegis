@@ -732,6 +732,20 @@ check; it never repairs data automatically. `backup_database`, `verify_backup`
 and `restore_drill` remain available for the JSON dump backup and restore
 exercise.
 
+Replay the append-only event journal (ADR 0075) to derive order and account
+state from the recorded events alone and compare it with the paper tables:
+
+```bash
+python manage.py replay_journal --account <paper-account-uuid> --verify
+python manage.py replay_journal --correlation <correlation-uuid> --json
+```
+
+The replay prints a SHA-256 digest of the canonical event lines and the derived
+order and account state; `--verify` reports any difference against the
+stored orders, fills, ledger and cash and exits with status 1. It never writes
+to the database. Accounts and orders created before the journal existed are
+reported as not journaled; that is expected for old development data.
+
 Also check the audit log's tamper-evident hash chain after a restore or an
 incident:
 

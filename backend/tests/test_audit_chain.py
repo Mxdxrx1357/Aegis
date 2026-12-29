@@ -202,8 +202,11 @@ class AuditHashChainTests(AuditHashChainBaseTests):
 class AuditChainBackfillMigrationTests(TransactionTestCase):
     def test_existing_audit_rows_are_chained_by_the_data_migration(self):
         before = [("workspaces", "0029_scheduledjobrun")]
-        after = [("workspaces", "0030_audit_log_hash_chain")]
         executor = MigrationExecutor(connection)
+        # Reversing workspaces 0030 also reverses migrations that depend on it
+        # (for example journal.0001), so migrate all the way back to the
+        # current leaf nodes afterwards to leave the schema complete.
+        leaves = executor.loader.graph.leaf_nodes()
         executor.migrate(before)
         old_apps = executor.loader.project_state(before).apps
         OldWorkspace = old_apps.get_model("workspaces", "Workspace")
@@ -224,7 +227,7 @@ class AuditChainBackfillMigrationTests(TransactionTestCase):
         )
 
         executor = MigrationExecutor(connection)
-        executor.migrate(after)
+        executor.migrate(leaves)
 
         rows = list(
             AuditLog.objects.filter(workspace_id=workspace.pk).order_by("sequence")
