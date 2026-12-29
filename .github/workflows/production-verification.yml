@@ -55,7 +55,9 @@ jobs:
       - name: Prepare production environment
         run: |
           cp .env.production.example .env
-          sed -i 's/^DOCKER_GID=.*/DOCKER_GID=0/' .env
+          # Give the runner container the host socket's group so the non-root
+          # runner user can connect to the mounted Docker socket.
+          sed -i "s/^DOCKER_GID=.*/DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)/" .env
           sed -i 's/^SANDBOX_RUNNER_TOKEN=.*/SANDBOX_RUNNER_TOKEN=ci-runner-token-change-me/' .env
           echo "AEGIS_FRONTEND_PORT=3100" >> .env
 

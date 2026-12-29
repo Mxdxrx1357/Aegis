@@ -24,7 +24,8 @@ order from the normal worker task. It does not use a fake runner.
 
 ## Consequences
 
-Scheduled failures show a broken external dependency or production wiring
-early. The Compose job takes several minutes and needs a Docker daemon on the
-runner. Credentials stay in the workflow environment and a temporary `.env`
-that is never committed.
+The job sets `DOCKER_GID` to the host Docker socket's group id so the
+non-root Compose runner can use the mounted socket. Scheduled failures show a
+broken external dependency or production wiring early. The Compose job takes
+several minutes and needs a Docker daemon on the runner. Credentials stay in
+the workflow environment and a temporary `.env` that is never committed.

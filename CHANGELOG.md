@@ -573,6 +573,14 @@ All notable changes to Project Aegis are listed here. The format follows
   adapter explains the block, and the opt-in live stream test skips on HTTP 451
   while the scheduled CI job uses the market-data-only stream host.
 
+### Fixed
+
+- The scheduled Production verification workflow now sets `DOCKER_GID` to the
+  host Docker socket's group id instead of `0`. On GitHub's Linux runners the
+  socket is owned by the `docker` group, so the non-root Compose runner got
+  `permission denied` on `/var/run/docker.sock` and the worker-to-sandbox check
+  failed every night.
+
 ## Earlier milestones
 
 - Background backtests through Celery with safe queue failure handling.
