@@ -7,6 +7,25 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- OMS state ownership and database integrity (Phase 12 follow-up).
+  \`PaperOrder.save()\` now refuses to update an existing order unless the
+  write comes from \`transition_order\`, which is limited to the OMS state
+  columns \`status\`, \`reject_reason\`, \`filled_at\` and \`updated_at\`;
+  \`PaperFill\` rows are append-only (ADR 0078). \`place_order\` treats
+  \`client_order_id\` as a true idempotency key: an identical retry still
+  returns the original order (HTTP 200, \`idempotent_replay\`), but reusing
+  the key with a different instrument, side, order type, quantity, limit or
+  stop price, or expiry returns a validation error (HTTP 400) in both the
+  early lookup and the locked re-check instead of silently returning an
+  unrelated order. Two new database check constraints,
+  \`paper_order_filled_at_required\` and
+  \`paper_ledger_non_negative_balance\`, are added by migration
+  \`0019_paper_trading_integrity_constraints\` (legacy filled orders are
+  backfilled with a fill time first), and \`transition_order\` stamps
+  \`filled_at\` on the first fill-phase transition. Proof tests are in
+  \`backend/tests/test_paper_oms_ownership.py\` and
+  \`backend/tests/test_paper_db_integrity.py\` (the latter also runs on
+  PostgreSQL 16 in CI).
 - Fault-injection matrix and endurance recovery-equivalence suite (Phase 12
   follow-up, tests only). `backend/tests/test_fault_injection_endurance.py`
   breaks the journal write of each order-chain event in turn and proves the

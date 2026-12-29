@@ -2178,6 +2178,64 @@ def _fill_order(
     return fill
 
 
+def _order_term_decimal(value):
+    """Canonical numeric form of one order term for idempotency comparison."""
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except (ArithmeticError, TypeError, ValueError):
+        return value
+
+
+def _idempotent_replay_or_conflict(
+    existing: PaperOrder,
+    *,
+    instrument: Instrument,
+    side: str,
+    order_type: str,
+    quantity,
+    limit_price,
+    stop_price,
+    expires_at=None,
+) -> PaperOrder:
+    """Return the original order for an identical retry, else raise a conflict.
+
+    A client_order_id is an idempotency key: replaying the same order request
+    returns the stored order marked ``idempotent_replay``, while reusing the
+    key with different order terms is a client error rather than a silent
+    replay of an unrelated order.
+    """
+    instrument_id = getattr(instrument, "pk", instrument)
+    same = (
+        existing.instrument_id == instrument_id
+        and existing.side == side
+        and existing.order_type == order_type
+        and _order_term_decimal(existing.quantity) == _order_term_decimal(quantity)
+        and _order_term_decimal(existing.limit_price)
+        == _order_term_decimal(limit_price)
+        and _order_term_decimal(existing.stop_price)
+        == _order_term_decimal(stop_price)
+    )
+    if same:
+        if expires_at is None:
+            same = existing.expires_at is None
+        elif isinstance(expires_at, datetime) and not timezone.is_naive(expires_at):
+            same = existing.expires_at == expires_at.astimezone(dt_timezone.utc)
+        else:
+            same = False
+    if not same:
+        raise ValidationError(
+            {
+                "client_order_id": (
+                    "This client_order_id was already used for a different order."
+                )
+            }
+        )
+    existing.idempotent_replay = True
+    return existing
+
+
 def place_order(
     *,
     account: PaperAccount,
@@ -2222,8 +2280,16 @@ def place_order(
             account=account, client_order_id=client_order_id
         ).first()
         if existing is not None:
-            existing.idempotent_replay = True
-            return existing
+            return _idempotent_replay_or_conflict(
+                existing,
+                instrument=instrument,
+                side=side,
+                order_type=order_type,
+                quantity=quantity,
+                limit_price=limit_price,
+                stop_price=stop_price,
+                expires_at=expires_at,
+            )
     if expires_at is not None:
         if not isinstance(expires_at, datetime):
             raise ValidationError({"expires_at": "Order expiry must be a date-time."})
@@ -2289,8 +2355,16 @@ def place_order(
                     account=account, client_order_id=client_order_id
                 ).first()
                 if existing is not None:
-                    existing.idempotent_replay = True
-                    return existing
+                    return _idempotent_replay_or_conflict(
+                        existing,
+                        instrument=instrument,
+                        side=side,
+                        order_type=order_type,
+                        quantity=quantity,
+                        limit_price=limit_price,
+                        stop_price=stop_price,
+                        expires_at=expires_at,
+                    )
             order = PaperOrder.objects.create(
                 account=account,
                 client_order_id=client_order_id,

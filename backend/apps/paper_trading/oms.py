@@ -11,7 +11,13 @@ from django.core.exceptions import ValidationError
 from django.db.models import Max
 from django.utils import timezone
 
-from .models import PaperOrder, PaperOrderEvent
+from .models import (
+    ORDER_TRANSITION_FIELDS,
+    PaperOrder,
+    PaperOrderEvent,
+    begin_order_transition,
+    end_order_transition,
+)
 
 PENDING = PaperOrder.Status.PENDING
 PARTIALLY_FILLED = PaperOrder.Status.PARTIALLY_FILLED
@@ -170,15 +176,30 @@ def transition_order(
     if resolved_event is None:
         raise ValueError(f"No lifecycle event is defined for status {to_status}.")
     timestamp = at or timezone.now()
+    update_fields = {"status", "updated_at", *extra_update_fields}
+    if to_status == REJECTED or "reject_reason" in extra_update_fields:
+        update_fields.add("reject_reason")
+    if to_status in {PARTIALLY_FILLED, FILLED} and order.filled_at is None:
+        # The first fill-phase transition stamps the fill time, so a filled
+        # order can never be persisted without one (paper_order_filled_at_required).
+        order.filled_at = timestamp
+        update_fields.add("filled_at")
+    unexpected = update_fields - ORDER_TRANSITION_FIELDS
+    if unexpected:
+        raise ValueError(
+            "transition_order cannot update order fields outside the OMS "
+            f"state: {sorted(unexpected)}."
+        )
     order.status = to_status
     if to_status == REJECTED:
         order.reject_reason = (reason or "")[:200]
     elif to_status in {PARTIALLY_FILLED, FILLED}:
         order.reject_reason = ""
-    update_fields = {"status", "updated_at", *extra_update_fields}
-    if to_status == REJECTED or "reject_reason" in update_fields:
-        update_fields.add("reject_reason")
-    order.save(update_fields=update_fields)
+    token = begin_order_transition(order)
+    try:
+        order.save(update_fields=update_fields)
+    finally:
+        end_order_transition(token)
     return record_order_event(
         order,
         resolved_event,

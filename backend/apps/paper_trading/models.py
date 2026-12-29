@@ -15,6 +15,7 @@ Design notes
 """
 
 import uuid
+from contextvars import ContextVar
 from decimal import Decimal
 
 from django.conf import settings
@@ -35,6 +36,28 @@ from apps.workspaces.models import Workspace
 
 RATE_MAX_DIGITS = 10
 RATE_DECIMAL_PLACES = 8
+
+# The only columns the OMS may change on an existing order through
+# transition_order(). Everything else on a PaperOrder is immutable once the
+# order row exists.
+ORDER_TRANSITION_FIELDS = frozenset(
+    {"status", "reject_reason", "filled_at", "updated_at"}
+)
+
+# Holds the order instance while transition_order() persists a status change.
+# PaperOrder.save() accepts an update of an existing row only while this
+# context points at that same instance.
+_order_transition_context = ContextVar("paper_order_transition", default=None)
+
+
+def begin_order_transition(order):
+    """Mark ``order`` as the order the OMS is currently transitioning."""
+    return _order_transition_context.set(order)
+
+
+def end_order_transition(token) -> None:
+    """Restore the OMS transition context saved in ``token``."""
+    _order_transition_context.reset(token)
 
 
 class PaperAccount(models.Model):
@@ -370,6 +393,10 @@ class PaperOrder(models.Model):
                 ),
                 name="paper_order_valid_stop_price",
             ),
+            models.CheckConstraint(
+                condition=~Q(status="filled") | Q(filled_at__isnull=False),
+                name="paper_order_filled_at_required",
+            ),
             models.UniqueConstraint(
                 fields=["source_link", "source_candle_at"],
                 condition=Q(source_link__isnull=False),
@@ -403,6 +430,24 @@ class PaperOrder(models.Model):
             errors["stop_price"] = "Only stop orders can have a stop price."
         if errors:
             raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            if _order_transition_context.get() is not self:
+                raise ValueError(
+                    "Paper orders are owned by the OMS; change order state "
+                    "through transition_order()."
+                )
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                unexpected = set(update_fields) - ORDER_TRANSITION_FIELDS
+                if unexpected:
+                    raise ValueError(
+                        "transition_order may only update "
+                        f"{sorted(ORDER_TRANSITION_FIELDS)}, not "
+                        f"{sorted(unexpected)}."
+                    )
+        return super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.side} {self.quantity} {self.instrument_id} ({self.status})"
@@ -737,6 +782,10 @@ class PaperFill(models.Model):
             ),
         ]
 
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("Paper fills are append-only.")
+        return super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.quantity} @ {self.price}"
@@ -829,6 +878,10 @@ class PaperLedgerEntry(models.Model):
             models.CheckConstraint(
                 condition=Q(fee__gte=0),
                 name="paper_ledger_non_negative_fee",
+            ),
+            models.CheckConstraint(
+                condition=Q(balance_after__gte=0),
+                name="paper_ledger_non_negative_balance",
             ),
         ]
         indexes = [

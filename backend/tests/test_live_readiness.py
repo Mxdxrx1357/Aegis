@@ -117,6 +117,7 @@ class LiveReadinessTests(TestCase):
             order_type=PaperOrder.OrderType.MARKET,
             quantity=Decimal("1"),
             status=PaperOrder.Status.FILLED,
+            filled_at=datetime(2025, 3, 10, 13, tzinfo=dt_timezone.utc),
         )
         PaperFill.objects.create(
             order=order,

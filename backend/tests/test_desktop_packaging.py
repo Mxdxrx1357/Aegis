@@ -136,7 +136,7 @@ EXPECTED_DESKTOP_MIGRATIONS = {
     "journal": "0001_initial.py",
     "mailer": "0001_initial.py",
     "markets": "0006_backfill_candle_sources.py",
-    "paper_trading": "0018_paperorder_correlation_id.py",
+    "paper_trading": "0019_paper_trading_integrity_constraints.py",
     "reporting": "0001_initial.py",
     "strategies": "0006_strategystate.py",
     "workspaces": "0030_audit_log_hash_chain.py",

@@ -299,16 +299,25 @@ The following items still need work in provider adapters and scheduled jobs:
   `Decimal(36,12)`, optional `limit_price` `Decimal(28,10)`, `status`
   (`pending`, `filled`, `cancelled`, `rejected`), `reject_reason`, `created_by`
   (`SET_NULL`), `created_at`, `updated_at`, `filled_at`.
-- Check constraints: positive quantity, valid side/type/status, and
+- Check constraints: positive quantity, valid side/type/status,
   `(order_type = 'market' AND limit_price IS NULL) OR (order_type = 'limit' AND
-  limit_price > 0)`.
+  limit_price > 0)`, the stop-price rule from migration 0007, and
+  `paper_order_filled_at_required` (`status != 'filled' OR filled_at IS NOT
+  NULL`). `UNIQUE (account, client_order_id)` where the client id is not
+  empty, and `UNIQUE (source_link, source_candle_at)` for automatic orders.
+- OMS ownership (ADR 0078): after insert, only `transition_order` may save
+  the row and only the columns `status`, `reject_reason`, `filled_at` and
+  `updated_at`. A `client_order_id` is unique per account and an
+  idempotency key: an identical retry returns the stored order, different
+  order terms return a validation error.
 - Indexes on `(account, -created_at)` and `(account, status)`.
 
 ### `PaperFill` (`paper_trading`)
 
 - Primary key UUID. `order` FK (`CASCADE`), `quantity` `Decimal(36,12)`,
   `price` and `fee` `Decimal(28,10)`, `filled_at` UTC. Check constraints
-  require positive quantity and price and non-negative fee.
+  require positive quantity and price and non-negative fee. Rows are
+  append-only at the model layer (ADR 0078).
 
 ### `PaperStrategyLink` (`paper_trading`)
 

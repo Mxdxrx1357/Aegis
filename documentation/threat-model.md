@@ -402,7 +402,15 @@ fill-journal faults and requires identical orders, fills, ledger, cash, risk
 decisions and journal event counts bar for bar, with reconciliation, journal
 comparison and deterministic replay clean at the end; and a scheduled
 catch-up job that fails halfway backs off and retries only the unfinished
-account without duplicates. Further fault injection is covered by: worker
+account without duplicates. Paper order state cannot be rewritten by stray
+writes (ADR 0078): `PaperOrder.save()` only accepts a transition issued by
+`transition_order`, which persists just the OMS state columns, `PaperFill`
+rows are append-only, `client_order_id` conflicts return a validation error
+instead of replaying a different order, and the database rejects filled
+orders without a `filled_at` and ledger entries with a negative balance
+(`backend/tests/test_paper_oms_ownership.py`,
+`backend/tests/test_paper_db_integrity.py`). Further fault injection is
+covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and
 restore-drill checks (`backend/tests/test_backup_storage_failures.py`,

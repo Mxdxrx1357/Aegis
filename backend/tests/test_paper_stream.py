@@ -58,6 +58,7 @@ class PaperAccountStreamTests(TestCase):
             order_type=PaperOrder.OrderType.MARKET,
             quantity=Decimal("1"),
             status=PaperOrder.Status.FILLED,
+            filled_at=yesterday,
         )
         from apps.paper_trading.models import PaperFill
 

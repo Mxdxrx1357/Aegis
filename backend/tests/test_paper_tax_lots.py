@@ -26,6 +26,9 @@ class PaperTaxLotsTests(TestCase):
         instrument = Instrument.objects.create(
             symbol="AAA", exchange="TEST", market="EQUITY"
         )
+        from django.utils import timezone as tz
+
+        filled_at = tz.now()
         # Buy 10 then sell 4.
         buy = PaperOrder.objects.create(
             account=self.account,
@@ -34,10 +37,9 @@ class PaperTaxLotsTests(TestCase):
             order_type=PaperOrder.OrderType.MARKET,
             quantity=Decimal("10"),
             status=PaperOrder.Status.FILLED,
+            filled_at=filled_at,
         )
         from apps.paper_trading.models import PaperFill
-
-        from django.utils import timezone as tz
 
         PaperFill.objects.create(
             order=buy, quantity=Decimal("10"), price=Decimal("100"), filled_at=tz.now()
@@ -49,6 +51,7 @@ class PaperTaxLotsTests(TestCase):
             order_type=PaperOrder.OrderType.MARKET,
             quantity=Decimal("4"),
             status=PaperOrder.Status.FILLED,
+            filled_at=filled_at,
         )
         PaperFill.objects.create(
             order=sell, quantity=Decimal("4"), price=Decimal("110"), filled_at=tz.now()
