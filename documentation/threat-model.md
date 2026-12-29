@@ -439,7 +439,12 @@ deterministic fingerprint of its definition, data hash and engine version, so
 duplicates collapse to the existing record, and verification reruns the
 pinned backtest and reports data changes, engine-version changes, definition
 drift and result drift separately
-(`backend/tests/test_experiment_registry.py`). Further fault injection is
+(`backend/tests/test_experiment_registry.py`). Market data from every
+provider passes one adapter contract (ADR 0084): rows are validated,
+timezone-aware UTC, oldest first and inside the requested window, adapters
+never write to the database and provider failures raise a single error type,
+proven for Binance, Kraken, Stooq and the CSV reader by the shared conformance
+suite (`backend/tests/test_market_data_adapter_contract.py`). Further fault injection is
 covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and

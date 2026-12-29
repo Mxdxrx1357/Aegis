@@ -21,7 +21,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal, InvalidOperation
-from typing import Iterable, Protocol
+from typing import Iterable, Protocol, runtime_checkable
 
 from django.db import transaction
 from django.dispatch import Signal
@@ -78,8 +78,28 @@ class IngestionResult:
         return self.inserted + self.updated
 
 
+@runtime_checkable
 class MarketDataAdapter(Protocol):
-    """A source of candle data for one instrument and timeframe."""
+    """Contract every market data source satisfies, built-in or third-party.
+
+    ``fetch_candles`` returns the bars for one instrument and timeframe whose
+    start times fall inside the inclusive window ``[start, end]``:
+
+    - a list of :class:`CandleRecord` values, oldest first, one per timestamp;
+    - timestamps are timezone-aware UTC and sit on the timeframe grid
+      (``is_aligned``), so every returned row passes ``validate_record``;
+    - rows outside the requested window are not returned, even when the
+      provider sends them;
+    - the adapter does not write to the database (``ingest_from_adapter`` or
+      ``ingest_candles`` stores the rows);
+    - an unsupported instrument or timeframe raises ``ValueError``; adapters
+      should prefer :class:`ProviderNotSupportedError`;
+    - a failed or unusable provider answer raises
+      ``MarketDataProviderError`` (``apps.markets.adapters``);
+    - ``provider_name`` labels the rows for provenance (``adapter_source``).
+    """
+
+    provider_name: str
 
     def fetch_candles(
         self,
@@ -88,7 +108,11 @@ class MarketDataAdapter(Protocol):
         timeframe: str,
         start: datetime,
         end: datetime,
-    ) -> Iterable[CandleRecord]: ...
+    ) -> list[CandleRecord]: ...
+
+
+class ProviderNotSupportedError(ValueError):
+    """Raised when an adapter cannot serve the requested instrument or timeframe."""
 
 
 def is_aligned(timestamp: datetime, timeframe: str) -> bool:
@@ -488,9 +512,15 @@ class CandleCSVAdapter:
         start: datetime,
         end: datetime,
     ) -> list[CandleRecord]:
+        if timeframe not in Candle.Timeframe.values:
+            raise ValueError(f"Unknown timeframe: {timeframe!r}")
         if start.tzinfo is None or end.tzinfo is None:
             raise ValueError("start and end must be timezone-aware")
-        records: list[CandleRecord] = []
+        start_utc = start.astimezone(dt_timezone.utc)
+        end_utc = end.astimezone(dt_timezone.utc)
+        if end_utc < start_utc:
+            raise ValueError("end must not be before start")
+        by_timestamp: dict[datetime, CandleRecord] = {}
         reader = csv.DictReader(io.StringIO(self.csv_text), delimiter=self.delimiter)
         header = reader.fieldnames or []
         missing = [name for name in self.COLUMNS if name not in header]
@@ -505,19 +535,19 @@ class CandleCSVAdapter:
             except (InvalidOperation, ValueError) as exc:
                 raise ValueError(f"CSV line {line_number}: {exc}") from exc
 
-            record = CandleRecord(
+            timestamp = timestamp.astimezone(dt_timezone.utc)
+            # The adapter returns rows in the requested window. Rows outside it
+            # are dropped here; invalid values stay in the list for reporting.
+            if timestamp < start_utc or timestamp > end_utc:
+                continue
+            # One record per timestamp (the last row wins) in ascending order,
+            # whatever order the file has.
+            by_timestamp[timestamp] = CandleRecord(
                 timestamp=timestamp,
                 volume=volume,
                 **values,
             )
-            # The adapter returns rows in the requested window. Rows outside it
-            # are dropped here; invalid rows stay in the list for reporting.
-            if timestamp.tzinfo is not None:
-                ts = timestamp.astimezone(dt_timezone.utc)
-                if ts < start or ts > end:
-                    continue
-            records.append(record)
-        return records
+        return [by_timestamp[ts] for ts in sorted(by_timestamp)]
 
     @staticmethod
     def _parse_timestamp(raw: str) -> datetime:

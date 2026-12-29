@@ -7,6 +7,20 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Provider-independent market-data adapter contract (Phase 12 follow-up).
+  `MarketDataAdapter` and `ProviderNotSupportedError` are now defined once
+  in `apps.markets.ingestion` (runtime-checkable, requiring
+  `provider_name`) and re-exported from `apps.markets.adapters`, with the
+  contract written down: validated, timezone-aware UTC `CandleRecord` rows
+  oldest first inside the inclusive window, one per timestamp, no database
+  writes, `ValueError` for unsupported instruments or timeframes and
+  `MarketDataProviderError` for provider failures (ADR 0084). Binance now
+  drops out-of-window rows and sorts records; the CSV reader validates the
+  timeframe and reversed window, converts timestamps to UTC, collapses
+  repeated timestamps and sorts rows. A shared conformance suite
+  (`backend/tests/test_market_data_adapter_contract.py`) runs the same
+  checks against Binance, Kraken, Stooq and the CSV reader with in-memory
+  payloads.
 - Research experiment registry (Phase 12 follow-up). A workspace-scoped
   `Experiment` model (migration 0012) and `apps.backtesting.experiments`
   (ADR 0083) pin a completed backtest run by a deterministic fingerprint of

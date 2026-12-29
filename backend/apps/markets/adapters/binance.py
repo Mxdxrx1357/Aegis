@@ -160,8 +160,10 @@ class BinanceSpotAdapter:
             raise ValueError("end must not be before start")
 
         interval = INTERVALS[timeframe]
-        end_ms = _datetime_to_ms(end.astimezone(dt_timezone.utc))
-        cursor = _datetime_to_ms(start.astimezone(dt_timezone.utc))
+        start_utc = start.astimezone(dt_timezone.utc)
+        end_utc = end.astimezone(dt_timezone.utc)
+        end_ms = _datetime_to_ms(end_utc)
+        cursor = _datetime_to_ms(start_utc)
 
         records: list[CandleRecord] = []
         for _ in range(MAX_PAGES):
@@ -178,6 +180,10 @@ class BinanceSpotAdapter:
 
             for index, row in enumerate(rows):
                 record, close_ms = self._row_to_record(row, index)
+                # The provider normally honours the window; drop any row
+                # outside it so every adapter returns the same window.
+                if record.timestamp < start_utc or record.timestamp > end_utc:
+                    continue
                 records.append(record)
             next_cursor = close_ms + 1
 
@@ -192,6 +198,7 @@ class BinanceSpotAdapter:
                 f"Binance pagination did not finish within {MAX_PAGES} pages."
             )
 
+        records.sort(key=lambda item: item.timestamp)
         return records
 
     def _klines_url(

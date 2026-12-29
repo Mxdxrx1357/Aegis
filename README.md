@@ -85,6 +85,14 @@ process. Aegis separates them:
   the superseded values are kept in `CandleRevision` with their source and
   the replacement source. Identical redelivery creates no history row.
 - Binance Spot adapter for public klines, tested against saved fixtures.
+- One market-data adapter contract (`apps.markets.ingestion.MarketDataAdapter`,
+  re-exported from `apps.markets.adapters`): every shipped adapter (Binance,
+  Kraken, Stooq and the CSV reader) returns validated, timezone-aware UTC
+  `CandleRecord` rows oldest first inside the requested window, drops rows
+  the provider sends outside it, labels rows with `provider_name`, and raises
+  `ValueError` for unsupported requests and `MarketDataProviderError` for
+  provider failures. A shared conformance suite checks each adapter against
+  the same contract with in-memory payloads.
 - Scheduled Celery Beat sync for the latest `1h` and `1d` candles.
 - Real-time Binance kline websocket stream for closed candles used by active
   paper links, with automatic reconnect, subscription refresh and immediate
@@ -735,6 +743,14 @@ kill switch skipping the paused window.
 
 ```bash
 python manage.py test tests.test_paper_autonomous_acceptance
+```
+
+The market-data adapter contract suite runs the same checks against every
+shipped adapter (Binance, Kraken, Stooq and the CSV reader) with small
+in-memory payloads, so it never touches the network:
+
+```bash
+python manage.py test tests.test_market_data_adapter_contract
 ```
 
 The opt-in Docker test builds the image and runs one real backtest. It is
