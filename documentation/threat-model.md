@@ -409,7 +409,12 @@ rows are append-only, `client_order_id` conflicts return a validation error
 instead of replaying a different order, and the database rejects filled
 orders without a `filled_at` and ledger entries with a negative balance
 (`backend/tests/test_paper_oms_ownership.py`,
-`backend/tests/test_paper_db_integrity.py`). Further fault injection is
+`backend/tests/test_paper_db_integrity.py`). The paper risk gate lives in
+`apps/paper_trading/risk_engine.py` (ADR 0079), which imports no service, OMS
+or strategy code and receives held quantity, daily loss and drawdown through
+an injected metrics adapter, so limit evaluation is proven with plain stubs
+(`backend/tests/test_risk_engine_independence.py`) and a service-layer
+refactor cannot silently change it. Further fault injection is
 covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and
