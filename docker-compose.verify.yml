@@ -1,0 +1,37 @@
+# Isolation overlay for running the production Compose worker-to-sandbox
+# check on a workstation without touching a running development stack.
+#
+# Usage (from a separate git worktree or checkout with its own .env, see
+# documentation/deployment.md section 6):
+#
+#   docker compose -f docker-compose.prod.yml -f docker-compose.verify.yml \
+#     -p aegis-verify up -d --build --wait
+#
+# The overlay gives the project its own name, image tags and dashboard host
+# port, so the development stack's containers, volumes and images are left
+# alone. The strategy sandbox image tag (aegis-strategy-sandbox:latest) is
+# fixed by the runner, not by Compose.
+
+name: aegis-verify
+
+services:
+  migrate:
+    image: aegis-verify-backend:latest
+  backend:
+    image: aegis-verify-backend:latest
+  worker:
+    image: aegis-verify-backend:latest
+  worker-backtests:
+    image: aegis-verify-backend:latest
+  worker-maintenance:
+    image: aegis-verify-backend:latest
+  beat:
+    image: aegis-verify-backend:latest
+  realtime:
+    image: aegis-verify-backend:latest
+  runner:
+    image: aegis-verify-runner:latest
+  frontend:
+    image: aegis-verify-frontend:latest
+    ports: !override
+      - "127.0.0.1:${AEGIS_VERIFY_FRONTEND_PORT:-3199}:3000"

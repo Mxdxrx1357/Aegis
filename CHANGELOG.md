@@ -7,6 +7,16 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Reproducible local production Compose check (Phase 12 follow-up).
+  `docker-compose.verify.yml` overlays `docker-compose.prod.yml` with the
+  project name `aegis-verify`, isolated image tags (`aegis-verify-backend`,
+  `aegis-verify-runner`, `aegis-verify-frontend`) and dashboard host port
+  `AEGIS_VERIFY_FRONTEND_PORT` (default `3199`), so the worker-to-sandbox
+  check can run from a temporary git worktree without touching the
+  development stack. `documentation/deployment.md` documents the steps and
+  how to diagnose `permission denied` on `/var/run/docker.sock`
+  (`DOCKER_GID` must equal the socket's group id; `DOCKER_GID=0` is only
+  right on Docker Desktop).
 - Workflow lint in CI (Phase 12 follow-up). A `workflow-lint` job in CI
   runs `actionlint` (`1.7.12`, downloaded from the official release and
   verified against its sha256 checksum) on every push and pull request, so

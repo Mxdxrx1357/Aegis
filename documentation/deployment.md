@@ -265,6 +265,93 @@ changing files in `infrastructure/docker/sandbox/`. State support (ADR 0051)
 needs a rebuilt image; an old image ignores the `state` input and never
 returns state, so strategies keep running with empty state.
 
+### Reproduce the production Compose check locally
+
+The scheduled Production verification workflow runs
+`python manage.py verify_compose_paper_link` inside the production stack. To
+run the same worker-to-sandbox check on a workstation without touching a
+running development stack, run it from a separate checkout (a temporary git
+worktree has its own `.env` and build context), and add the
+`docker-compose.verify.yml` overlay. The overlay gives the project its own
+name (`aegis-verify`), image tags (`aegis-verify-backend`,
+`aegis-verify-runner`, `aegis-verify-frontend`) and dashboard host port
+(`AEGIS_VERIFY_FRONTEND_PORT`, default `3199`), so the development
+containers, volumes and `:latest` images are left alone.
+
+```bash
+git worktree add --detach ../aegis-verify HEAD
+cd ../aegis-verify
+cp .env.production.example .env
+```
+
+In that `.env` set `SANDBOX_RUNNER_TOKEN` to any long random value and set
+`DOCKER_GID` to the group id of the host Docker socket (Linux:
+`stat -c '%g' /var/run/docker.sock`; Docker Desktop for Windows or macOS:
+`0` when the mounted socket is owned by root). Leave
+`AEGIS_ALLOW_LIVE_TRADING=false`.
+
+```bash
+# The runner starts sandbox containers from this fixed tag on the host daemon.
+docker build -t aegis-strategy-sandbox:latest infrastructure/docker/sandbox
+
+# If the dev stack uses that tag and must keep its current image:
+#   docker tag aegis-strategy-sandbox:latest aegis-strategy-sandbox:pre-verify
+
+compose="docker compose -f docker-compose.prod.yml -f docker-compose.verify.yml -p aegis-verify"
+$compose build
+$compose up -d --wait --wait-timeout 240
+$compose exec -T backend python manage.py verify_compose_paper_link --timeout 120
+```
+
+The command creates a temporary workspace, account and link, ingests one new
+candle through the normal `ingest_candles` path, waits for the worker to call
+the runner and the sandbox to fill a paper order, and then removes the
+workspace. Always remove the isolated stack and worktree afterwards:
+
+```bash
+$compose logs --tail=200          # on failure
+$compose down -v --remove-orphans
+cd - && git worktree remove --force ../aegis-verify
+```
+
+To restore a saved sandbox image:
+`docker tag aegis-strategy-sandbox:pre-verify aegis-strategy-sandbox:latest &&
+docker image rm aegis-strategy-sandbox:pre-verify`.
+
+### Troubleshooting: runner cannot reach the Docker socket
+
+Symptom: `verify_compose_paper_link` times out waiting for the paper order,
+and `docker compose -f docker-compose.prod.yml logs runner` shows
+`permission denied` errors for `/var/run/docker.sock`. Backtests and
+automatic paper links fail the same way because the runner cannot start
+sandbox containers.
+
+The runner container runs as a non-root user and receives exactly one
+supplementary group from Compose: `group_add: ["${DOCKER_GID:-999}"]`. On
+Linux the socket is owned by `root:docker` with mode `0660`, so the process
+needs a supplementary group equal to the socket's group id. `DOCKER_GID=0`
+only works on Docker Desktop, where the mounted socket is owned by root.
+
+```bash
+stat -c '%g' /var/run/docker.sock                 # Linux: group id of the socket
+grep '^DOCKER_GID=' .env                          # value Compose passes to group_add
+docker compose -f docker-compose.prod.yml exec runner sh -c 'id; ls -ln /var/run/docker.sock'
+docker compose -f docker-compose.prod.yml exec runner docker ps
+```
+
+If the socket's group id is not listed in `id` output of the runner, set
+`DOCKER_GID` in `.env` to the value from `stat -c '%g' /var/run/docker.sock`
+and recreate the runner so Compose applies the new group:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --force-recreate runner
+```
+
+Then re-run `python manage.py verify_compose_paper_link --timeout 120` from
+the backend service. The Production verification workflow derives `DOCKER_GID`
+from the socket on the runner (`stat -c '%g' /var/run/docker.sock`), so CI
+uses the same rule.
+
 ## 7. Background jobs and real-time trading
 
 Celery Beat schedules:
