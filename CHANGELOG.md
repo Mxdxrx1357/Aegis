@@ -7,6 +7,19 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Scheduled paper reconciliation guard (Phase 12 follow-up). A new Celery
+  Beat task `reconcile_paper_accounts` runs every five minutes on the
+  trading queue and checks every active paper account with
+  `reconcile_paper_account` and (once the account has journal history) with
+  `compare_journal_to_database`. A mismatch auto-pauses the account through
+  the regular safety-pause path with the reason `Paused by reconciliation
+  mismatch: <issue codes>`, writing `paper_account.auto_paused` to the audit
+  log and opening a `safety_pause` alert; new risk orders are blocked while
+  the account is halted. When the account reconciles cleanly again the pause
+  is cleared with `paper_account.auto_resumed`, the alert resolves, active
+  links move to the newest candle, and daily-loss or drawdown safety pauses
+  are re-evaluated immediately. Manual kill switches and other auto-pause
+  reasons are never replaced (ADR 0076).
 - Unified event journal and deterministic replay (Phase 12 follow-up). The new
   `apps.journal` app stores an append-only, ordered stream of market-data
   ingestion batches, strategy signals, risk decisions, order lifecycle

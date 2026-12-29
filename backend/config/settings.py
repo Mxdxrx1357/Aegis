@@ -331,6 +331,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.paper_trading.tasks.evaluate_paper_safety_pauses",
         "schedule": 60.0,
     },
+    "reconcile-paper-accounts": {
+        "task": "apps.paper_trading.tasks.reconcile_paper_accounts",
+        "schedule": 5 * 60.0,
+    },
     "evaluate-paper-drift": {
         "task": "apps.paper_trading.tasks.evaluate_paper_drift",
         "schedule": 15 * 60.0,

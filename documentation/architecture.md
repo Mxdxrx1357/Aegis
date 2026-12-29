@@ -66,7 +66,7 @@ Next.js SPA  ──HTTP/WebSocket──►  Django + DRF  ──►  PostgreSQL
 | `analytics` | Quantitative research engine. No trading logic. | numpy/pandas/scipy only |
 | `strategies` | Strategy metadata, immutable versions and sandboxed runner execution | workspaces |
 | `backtesting` | Backtest runs, fills, metrics and reports | markets, strategies |
-| `paper_trading` | Virtual accounts with an append-only cash ledger, simulated OMS (orders with an explicit lifecycle event log, fills, cancellations, rejections and expiry), positions and valuation, reconciliation, risk limits with an append-only risk-decision log, drawdown monitoring, execution anomaly detection, safety pauses, automatic links and the real-time stream | markets, strategies, workspaces |
+| `paper_trading` | Virtual accounts with an append-only cash ledger, simulated OMS (orders with an explicit lifecycle event log, fills, cancellations, rejections and expiry), positions and valuation, reconciliation with a scheduled auto-halt/resume guard, risk limits with an append-only risk-decision log, drawdown monitoring, execution anomaly detection, safety pauses, automatic links and the real-time stream | markets, strategies, workspaces, journal |
 | `journal` | Append-only unified event journal with stable event ids and correlation ids, deterministic replay and database comparison | — (replay reads `paper_trading` tables) |
 | `brokers` | Encrypted broker connections, broker strategy links, order checks, reconciliation and live-trading gates | markets, strategies, workspaces |
 | `reporting` | Scheduled reports and exports | paper_trading, workspaces |

@@ -53,6 +53,7 @@ class TaskRoutingTests(SimpleTestCase):
             "apps.paper_trading.tasks.process_paper_pending_orders",
             "apps.paper_trading.tasks.catch_up_paper_strategy_links",
             "apps.paper_trading.tasks.evaluate_paper_safety_pauses",
+            "apps.paper_trading.tasks.reconcile_paper_accounts",
             "apps.paper_trading.tasks.evaluate_paper_risk_alerts",
             "apps.paper_trading.tasks.evaluate_paper_link_lag",
             "apps.paper_trading.tasks.evaluate_paper_execution_anomalies",

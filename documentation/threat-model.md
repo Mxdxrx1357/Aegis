@@ -233,7 +233,12 @@ similar anomalies; open incidents and their reasons are exported as
 `aegis_market_quality_incidents_open`. A quality gate blocks paper fills on bad
 or stale data. Paper accounts have risk limits, drawdown monitoring and
 reconciliation (`reconcile_paper_account`), and `python manage.py
-verify_integrity` reconciles every account in one read-only pass. *Residual:*
+verify_integrity` reconciles every account in one read-only pass. The
+scheduled reconciliation guard (`reconcile_paper_accounts`, every five
+minutes, ADR 0076) checks active accounts against their orders, fills,
+ledger and event journal and auto-pauses any mismatched account with an
+audit event and a `safety_pause` alert; it resumes the account once the
+data reconciles again. *Residual:*
 quality rules are
 heuristics; a plausible but wrong price series is not detected. Live trading
 relies on the broker's prices for execution.

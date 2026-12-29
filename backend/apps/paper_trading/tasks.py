@@ -8,6 +8,7 @@ from django.utils.dateparse import parse_datetime
 from apps.markets.models import Instrument
 from apps.workspaces.jobs import scheduled_job
 
+from .integrity import evaluate_paper_reconciliation as evaluate_paper_reconciliation_service
 from .models import PaperAccount
 from .services import (
     catch_up_strategy_links,
@@ -72,6 +73,13 @@ def evaluate_paper_risk_alerts() -> int:
 def evaluate_paper_execution_anomalies() -> int:
     """Scheduled task: scan recent paper fills for execution anomalies."""
     return evaluate_paper_execution_anomalies_service()
+
+
+@shared_task
+@scheduled_job
+def reconcile_paper_accounts() -> dict:
+    """Scheduled task: reconcile active paper accounts and auto-pause mismatches."""
+    return evaluate_paper_reconciliation_service()
 
 
 @shared_task

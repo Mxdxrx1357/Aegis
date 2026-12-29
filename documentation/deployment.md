@@ -363,6 +363,9 @@ Celery Beat schedules:
 - Sandbox run recovery every minute: stale `running` run records are failed
   and expired concurrency slots are deleted.
 - Safety pause evaluation every minute for daily loss and bad market data.
+- Paper reconciliation guard every five minutes: active paper accounts are
+  reconciled against their orders, fills, cash ledger and event journal; a
+  mismatch auto-pauses the account and a clean reconciliation resumes it.
 - Due alert delivery retries and quiet-hour deferred deliveries every minute.
 - Queued transactional email retries every minute.
 - Broker open order sync every minute.
@@ -604,7 +607,11 @@ accounts after the next UTC day or when the limit is raised or removed,
 data-quality pauses on links when recent candles are healthy again, and
 repeated-failure pauses on links after
 `PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES` (default `60`; `0` disables automatic
-resume). Backtest drift pauses and manual kill switches stay manual.
+resume). Accounts auto-paused by the scheduled reconciliation guard
+(`Paused by reconciliation mismatch: ...`) resume on the next guard run after
+the stored tables and journal reconcile cleanly again; a daily-loss or
+drawdown breach is re-checked at that moment and keeps the account paused.
+Backtest drift pauses and manual kill switches stay manual.
 
 ### Portfolio rebalance simulation
 
@@ -730,7 +737,10 @@ and exits with status 1 when any account has issues, so a restore drill or a
 deployment script can gate on it. `--workspace` and `--account` limit the
 check; it never repairs data automatically. `backup_database`, `verify_backup`
 and `restore_drill` remain available for the JSON dump backup and restore
-exercise.
+exercise. The same checks also run on schedule: `reconcile_paper_accounts`
+reconciles every active account every five minutes and auto-pauses any
+account that disagrees with its orders, fills, ledger or journal until it
+reconciles cleanly again (ADR 0076).
 
 Replay the append-only event journal (ADR 0075) to derive order and account
 state from the recorded events alone and compare it with the paper tables:
