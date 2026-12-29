@@ -151,7 +151,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
-          failed=$(printf '%s' "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure") | "\(.key)=\(.value.result)"' | paste -sd ', ' -)
+          failed=$(printf '%s' "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure") | "\(.key)=\(.value.result)"' | paste -sd ',' - | sed 's/,/, /g')
           body=$(printf 'Production verification failed for `%s` on `%s`.\n\nFailed checks: %s\n\nRun: %s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$failed" "$RUN_URL")
           label="production-verification"
           gh label create "$label" --color B60205 --description "Production verification failure" --force >/dev/null 2>&1 || true
