@@ -328,10 +328,13 @@ fixable Debian OS packages in the frontend runtime (`oven/bun:1-slim`) and
 Go standard-library findings in the old `docker:27-cli` binary copied into
 the runner, while the backend image was clean. The frontend runtime stage now
 applies Debian security updates, and the runner copies `docker:29.10-cli`
-pinned by digest; the rebuilt images scan clean locally. *Residual:* a new
-advisory in either ecosystem fails the audit jobs and needs a dependency
-bump. A base-image OS finding in `container-scan` needs a base image bump
-or a dated ignore entry, not a permanent suppression.
+pinned by digest; the rebuilt images scan clean locally. The same three checks
+also run nightly in `.github/workflows/security-scan.yml` (04:23 UTC, see ADR
+0074), so an advisory published against unchanged dependencies or base images
+is caught within a day and opens or updates an issue labeled `security-scan`.
+*Residual:* a new advisory in either ecosystem fails the audit jobs and needs
+a dependency bump. A base-image OS finding in `container-scan` needs a base
+image bump or a dated ignore entry, not a permanent suppression.
 
 ## 7. Accepted limitations
 
@@ -386,7 +389,9 @@ blocking (both clean locally against the current requirements and
 `bun.lock`), and the `container-scan` job scans the backend, runner and
 frontend images with Trivy; the frontend image applies Debian security
 updates and the runner pins `docker:29.10-cli`, with all three images clean
-under a local scan.
+under a local scan. The same three checks run nightly in the scheduled
+`Security scan` workflow, which opens or updates a `security-scan` issue on
+failure.
 
 Review this document when adding a trust boundary (a new external service, a
 new execution path, a new unauthenticated endpoint) or when a control listed

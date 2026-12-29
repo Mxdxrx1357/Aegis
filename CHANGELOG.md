@@ -7,6 +7,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Nightly security scan (Phase 12 follow-up). The new
+  `.github/workflows/security-scan.yml` runs `pip-audit`, `bun audit` and
+  the Trivy scan of the backend, runner and frontend images every day at 04:23
+  UTC so advisories published against unchanged dependencies or base images
+  are caught within a day. A `report-failure` job opens or updates a GitHub
+  issue labeled `security-scan` when any check fails (ADR 0074).
 - Blocking dependency audit and container image scanning in CI (Phase 12).
   The advisory `security` job is split into a blocking `dependency-audit`
   job (`pip-audit -r ../requirements.txt`, clean against the current
