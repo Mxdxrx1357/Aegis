@@ -24,6 +24,11 @@ All notable changes to Project Aegis are listed here. The format follows
   the runner; the backend image scanned clean. The frontend runtime stage
   now applies Debian security updates, the runner copies `docker:29.10-cli`
   pinned by digest, and the rebuilt images scan clean.
+- Visible production verification failures (Phase 12 follow-up). The
+  scheduled workflow now also runs on pushes to `main` and pull requests that
+  touch the production Compose stack, Dockerfiles, sandbox/runner code or the
+  workflow itself, and a `report-failure` job opens or updates a GitHub issue
+  labeled `production-verification` when any check fails.
 - Provider fallback and network-interruption tests (Phase 12).
   `backend/tests/test_markets_tasks.py` now covers the scheduled Binance
   sync falling back to Kraken when the primary provider errors (same window,

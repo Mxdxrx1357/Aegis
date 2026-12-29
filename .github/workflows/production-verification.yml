@@ -5,6 +5,23 @@ on:
     # Every day at 03:17 UTC.
     - cron: "17 3 * * *"
   workflow_dispatch:
+  # Re-run the checks when a change can affect the production wiring or the
+  # runner-to-sandbox path, instead of waiting for the next nightly run.
+  push:
+    branches: [main]
+    paths: &verify-paths
+      - ".github/workflows/production-verification.yml"
+      - "docker-compose.prod.yml"
+      - ".env.production.example"
+      - "infrastructure/docker/**"
+      - "backend/requirements.txt"
+      - "backend/apps/strategies/sandbox.py"
+      - "backend/apps/strategies/local_sandbox.py"
+      - "backend/apps/strategies/runner_service.py"
+      - "backend/apps/strategies/management/commands/run_sandbox_runner.py"
+      - "backend/apps/paper_trading/management/commands/verify_compose_paper_link.py"
+  pull_request:
+    paths: *verify-paths
 
 permissions:
   contents: read
@@ -112,3 +129,35 @@ jobs:
 
       - name: Run backup restore drill
         run: python manage.py restore_drill
+
+  report-failure:
+    name: Report failure as an issue
+    needs: [live-binance, compose-sandbox, backup-restore-drill]
+    # Open or update a tracking issue when any check fails. Pull requests from
+    # forks get a read-only token, so those runs are skipped here.
+    if: >-
+      always() && contains(needs.*.result, 'failure') &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update failure issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          failed=$(printf '%s' "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure") | "\(.key)=\(.value.result)"' | paste -sd ', ' -)
+          body=$(printf 'Production verification failed for `%s` on `%s`.\n\nFailed checks: %s\n\nRun: %s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$failed" "$RUN_URL")
+          label="production-verification"
+          gh label create "$label" --color B60205 --description "Production verification failure" --force >/dev/null 2>&1 || true
+          number=$(gh issue list --state open --label "$label" --json number --jq '.[0].number')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "Production verification is failing" --label "$label" --body "$body"
+          fi
