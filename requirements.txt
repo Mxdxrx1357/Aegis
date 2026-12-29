@@ -24,4 +24,4 @@ pytest>=8.0
 pytest-django>=4.8
 
 # Optional error tracking
-sentry-sdk[django]>=2.0
+sentry-sdk[django]>=3.1.0
