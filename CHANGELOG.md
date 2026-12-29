@@ -7,6 +7,18 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Autonomous paper acceptance suite (Phase 12 follow-up).
+  `backend/tests/test_paper_autonomous_acceptance.py` (ADR 0082) drives the
+  full autonomous loop only through the nine scheduled paper tasks and the
+  job ledger while one-minute bars arrive, asserting on
+  `paper_operations_status` after every stage: a healthy six-bar loop with a
+  resting limit filled by the pending-order sweep; a worker that dies
+  mid-catch-up (overdue and stale job plus stale bar claim, reaped by
+  maintenance, recovered by attempt 2 with no duplicate orders or fills);
+  tampered cash that halts the account on reconciliation, blocks its link
+  and resumes cleanly after repair without trading the halted bars; a
+  stalled catch-up worker that degrades links to auto-pause until an
+  operator resume; and the workspace kill switch skipping the paused window.
 - Read-only autonomous paper-operation status (Phase 12 follow-up).
   `apps.paper_trading.operations_status.paper_operations_status(workspace,
   now=None)` (ADR 0081) aggregates the workspace kill switch, account pause

@@ -425,7 +425,15 @@ paper operation per workspace from `paper_operations_status` (ADR 0081,
 `GET .../paper/operations/status/`), which reports pause kinds and reasons,
 link lag, overdue or dead-lettered paper jobs and open alerts without
 writing or clearing anything
-(`backend/tests/test_paper_operations_status.py`). Further fault injection is
+(`backend/tests/test_paper_operations_status.py`). The autonomous paper
+acceptance suite (`backend/tests/test_paper_autonomous_acceptance.py`,
+ADR 0082) drives the loop only through the scheduled tasks and the job
+ledger, with bars arriving one by one, and checks the operator status after
+every stage: a healthy loop, a worker dying mid-catch-up and recovering
+without duplicates, a tampered account halted by reconciliation and resumed
+after repair without trading the halted bars, a stalled catch-up worker
+degrading to link auto-pause until an operator resume, and the kill switch
+skipping the paused window. Further fault injection is
 covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and

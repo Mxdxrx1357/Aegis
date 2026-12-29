@@ -717,6 +717,17 @@ and reconstruction from persistent records.
 python manage.py test tests.test_platform_acceptance
 ```
 
+The autonomous paper acceptance suite drives the same loop only through the
+scheduled paper tasks and their job ledger while bars arrive, and checks the
+read-only operations status after every stage: a healthy loop, a worker
+dying mid-catch-up, a tampered account halted by reconciliation and resumed
+after repair, stalled catch-up landing in link auto-pause, and the workspace
+kill switch skipping the paused window.
+
+```bash
+python manage.py test tests.test_paper_autonomous_acceptance
+```
+
 The opt-in Docker test builds the image and runs one real backtest. It is
 skipped unless `AEGIS_TEST_DOCKER=1` is set:
 

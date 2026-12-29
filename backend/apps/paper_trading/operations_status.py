@@ -178,6 +178,11 @@ def paper_operations_status(workspace, now=None) -> dict:
     link_counts = {"active": 0, "auto_paused": 0, "with_errors": 0, "lagging": 0}
     for link in links:
         stale_claim = _link_claim_stale(link, now)
+        # Worker-lag pauses record their reason in last_error rather than
+        # auto_pause_reason, so fall back to it for the reported reason.
+        pause_reason = link.auto_pause_reason or (
+            link.last_error if link.auto_paused else ""
+        )
         if link.is_active:
             link_counts["active"] += 1
             if link.auto_paused:
@@ -187,7 +192,7 @@ def paper_operations_status(workspace, now=None) -> dict:
                     "warning",
                     f"Link {link.instrument.symbol} {link.timeframe} on account "
                     f"{link.account.name} is auto-paused: "
-                    f"{link.auto_pause_reason or 'no reason recorded.'}",
+                    f"{pause_reason or 'no reason recorded.'}",
                     link_id=str(link.id),
                 )
             else:
@@ -228,7 +233,7 @@ def paper_operations_status(workspace, now=None) -> dict:
                 "timeframe": link.timeframe,
                 "is_active": bool(link.is_active),
                 "auto_paused": bool(link.auto_paused),
-                "auto_pause_reason": link.auto_pause_reason,
+                "auto_pause_reason": pause_reason,
                 "lag_count": link.lag_count,
                 "last_candle_at": _iso(link.last_candle_at),
                 "processing_candle_at": _iso(link.processing_candle_at),

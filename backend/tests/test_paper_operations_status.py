@@ -259,6 +259,26 @@ class PaperOperationsStatusTests(TestCase):
         self.assertEqual(result["links"][0]["lag_count"], 2)
         self.assertEqual(result["links"][0]["last_error"], "Sandbox failed.")
 
+    def test_worker_lag_pause_reports_last_error_as_reason(self):
+        # Worker-lag auto-pause stores its reason in last_error, not
+        # auto_pause_reason; the status falls back to it.
+        self.set_link(
+            auto_paused=True,
+            auto_pause_reason="",
+            auto_paused_at=self.now,
+            last_error="Auto-paused: worker lag.",
+            lag_count=3,
+        )
+        result = self.status()
+        self.assertEqual(result["status"], "degraded")
+        self.assertEqual(self.codes(result), ["link_auto_paused"])
+        self.assertIn("Auto-paused: worker lag.", result["issues"][0]["message"])
+        self.assertEqual(
+            result["links"][0]["auto_pause_reason"], "Auto-paused: worker lag."
+        )
+        self.assertEqual(result["links"][0]["last_error"], "Auto-paused: worker lag.")
+        self.assertEqual(result["summary"]["links"]["auto_paused"], 1)
+
     def test_link_stale_processing_claim_is_reported(self):
         self.set_link(
             processing_candle_at=self.now,
