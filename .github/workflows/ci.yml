@@ -295,10 +295,8 @@ jobs:
         run: pip-audit -r ../requirements.txt
 
   frontend-audit:
-    name: Frontend dependency audit (advisory)
+    name: Frontend dependency audit
     runs-on: ubuntu-latest
-    # Advisory until the bun audit output has been triaged on CI.
-    continue-on-error: true
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -308,10 +306,7 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: bun install --frozen-lockfile
-
+      # The audit reads package.json and bun.lock, so no install is needed.
       - name: Audit frontend dependencies
         working-directory: frontend
         run: bun audit --audit-level=high

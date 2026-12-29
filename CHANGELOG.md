@@ -10,8 +10,10 @@ All notable changes to Project Aegis are listed here. The format follows
 - Blocking dependency audit and container image scanning in CI (Phase 12).
   The advisory `security` job is split into a blocking `dependency-audit`
   job (`pip-audit -r ../requirements.txt`, clean against the current
-  requirements), an advisory `frontend-audit` job (`bun audit`) kept until
-  its CI baseline is triaged, and a `container-scan` job that builds the
+  requirements), a blocking `frontend-audit` job (`bun audit
+  --audit-level=high`, clean against the current `bun.lock`; the audit
+  reads the manifest and lockfile, so it does not install dependencies), and
+  a `container-scan` job that builds the
   backend, runner and frontend images and scans them with Trivy
   (`aquasecurity/trivy-action` pinned to the v0.36.0 commit) for fixable
   HIGH/CRITICAL OS and library vulnerabilities.
