@@ -585,6 +585,22 @@ a failed probe raises a service health alert per active workspace (source
 type `market_data_provider`) until the provider passes again. Set
 `MARKET_DATA_PROVIDER_CHECK_ENABLED=false` to turn it off.
 
+To check the real provider endpoints after a deployment or network change,
+run the opt-in live smoke test (it makes outbound requests and writes
+nothing):
+
+```bash
+AEGIS_TEST_LIVE_PROVIDERS=1 python manage.py test tests.test_live_provider_smoke
+```
+
+`AEGIS_TEST_LIVE_PROVIDERS` accepts `1` or a comma-separated provider list;
+`AEGIS_TEST_LIVE_PROVIDER_TIMEOUT` sets the request timeout in seconds
+(default 10). A provider that returns a browser-verification page or changes
+its payload fails the smoke test with the probe's problems, and the scheduled
+drift check raises the same details as a workspace alert. If Stooq serves
+HTML instead of CSV, use another registered equities provider or update the
+Stooq adapter's base URL to a reachable mirror.
+
 ### Scheduled CSV reports
 
 The **Scheduled reports** panel creates daily or weekly CSV reports with

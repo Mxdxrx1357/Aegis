@@ -155,10 +155,13 @@ def probe_request(spec: ProviderSpec) -> tuple[Instrument, str, dict]:
     return instrument, timeframe, config
 
 
-def probe_window(timeframe: str, now: datetime) -> tuple[datetime, datetime]:
+def probe_window(
+    timeframe: str, now: datetime, *, bars: int = WINDOW_BARS
+) -> tuple[datetime, datetime]:
     end = floor_to_timeframe(now, timeframe)
     step = STEP.get(timeframe, timedelta(hours=1))
-    start = end - step * (WINDOW_BARS - 1)
+    bars = max(1, int(bars))
+    start = end - step * (bars - 1)
     return start, end
 
 
@@ -207,10 +210,18 @@ def probe_provider(
     *,
     now: datetime,
     adapter=None,
+    window_bars: int | None = None,
 ) -> dict:
-    """Fetch and validate one tiny window from ``spec`` (or ``adapter``)."""
+    """Fetch and validate one tiny window from ``spec`` (or ``adapter``).
+
+    ``window_bars`` overrides the default probe window size (``WINDOW_BARS``);
+    the opt-in live smoke test uses a slightly wider window so daily providers
+    still return rows across weekends and holidays.
+    """
     instrument, timeframe, config = probe_request(spec)
-    start, end = probe_window(timeframe, now)
+    start, end = probe_window(
+        timeframe, now, bars=WINDOW_BARS if window_bars is None else window_bars
+    )
     result = {
         "provider": spec.name,
         "status": "ok",

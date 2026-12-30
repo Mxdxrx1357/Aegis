@@ -738,6 +738,8 @@ development only.
 | `AEGIS_DB_PATH` | `backend/db.sqlite3` | SQLite database path. The desktop app sets this. |
 | `AEGIS_FRONTEND_DIR` | unset | Exported frontend folder. The desktop app sets this. |
 | `AEGIS_TEST_DOCKER` | unset | Set to `1` to run the opt-in Docker test. |
+| `AEGIS_TEST_LIVE_PROVIDERS` | unset | Set to `1` (all) or a comma-separated provider list to run the opt-in live provider smoke test. |
+| `AEGIS_TEST_LIVE_PROVIDER_TIMEOUT` | `10` | Per-request timeout in seconds for the live provider smoke test. |
 | `AEGIS_ALLOW_LIVE_TRADING` | `false` | Set to `true` to allow live broker connections and orders. |
 | `AEGIS_BROKER_ENCRYPTION_KEY` | Django secret key | Key for encrypting broker credentials at rest. Set it in production. |
 | `AEGIS_BROKER_ENCRYPTION_KEYS` | unset | Comma-separated rotation keys. The first key encrypts new data; old keys decrypt old data until rotation. |
@@ -811,6 +813,20 @@ alert raising/resolution per workspace and Beat registration:
 ```bash
 python manage.py test tests.test_provider_drift_check
 ```
+
+The opt-in live provider smoke test calls the real public endpoints of every
+registered provider through the adapter contract. It is skipped unless
+`AEGIS_TEST_LIVE_PROVIDERS` is set (to `1` for all providers or a
+comma-separated list such as `binance,kraken`), needs outbound network access
+and writes nothing to the database:
+
+```bash
+AEGIS_TEST_LIVE_PROVIDERS=1 python manage.py test tests.test_live_provider_smoke
+```
+
+On the development network Binance and Kraken pass while Stooq currently
+returns an HTML browser-verification page instead of CSV; the adapter and the
+smoke test report that explicitly.
 
 The pre-registration and batch-experiment suite covers planned-run pinning,
 exact-match attachment, sweep and walk-forward batch fingerprints, summary

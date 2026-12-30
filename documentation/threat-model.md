@@ -467,7 +467,11 @@ loudly instead of silently choosing another feed (ADR 0085;
 probes every registered provider with a tiny recent window without writing
 candles, validates the answer against the adapter contract and raises a
 `service_health` alert in every active workspace until the provider is clean
-again (ADR 0086; `backend/tests/test_provider_drift_check.py`). Further fault
+again (ADR 0086; `backend/tests/test_provider_drift_check.py`). An opt-in live
+smoke test probes the real provider endpoints through the same contract and
+is skipped unless `AEGIS_TEST_LIVE_PROVIDERS` is set, so provider HTML
+browser challenges fail loudly instead of hiding behind fake transports
+(ADR 0090; `backend/tests/test_live_provider_smoke.py`). Further fault
 injection is covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and

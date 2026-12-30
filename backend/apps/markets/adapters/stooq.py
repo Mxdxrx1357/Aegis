@@ -145,6 +145,13 @@ class StooqDailyAdapter:
         text = payload.strip()
         if not text:
             raise MarketDataProviderError("Stooq API returned an empty response.")
+        if text.startswith("<"):
+            # stooq.com serves an HTML browser-verification page to some
+            # clients instead of CSV; report that instead of "no data rows".
+            raise MarketDataProviderError(
+                "Stooq API returned HTML instead of CSV "
+                "(browser verification or error page)."
+            )
         try:
             reader = csv.DictReader(io.StringIO(text))
         except csv.Error as exc:

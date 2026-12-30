@@ -7,6 +7,15 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Opt-in live market data provider smoke tests (Phase 12 follow-up, ADR
+  0090). `backend/tests/test_live_provider_smoke.py` calls the real public
+  endpoints of every registered provider through `probe_provider` and the
+  adapter contract, skipped unless `AEGIS_TEST_LIVE_PROVIDERS` is set to `1`
+  or a comma-separated provider list; `probe_provider`/`probe_window` accept
+  an optional `window_bars` override so daily probes cover weekends. The
+  Stooq adapter now reports an HTML browser-verification page as a provider
+  error instead of "no data rows", with an offline contract test. A live run
+  passed for Binance and Kraken; Stooq failed with the HTML challenge.
 - Experiment reproducibility UI and stored verification history (Phase 12
   follow-up, ADR 0089). Every `verify_experiment` call now stores an
   `ExperimentVerification` row (migration

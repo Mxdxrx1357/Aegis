@@ -346,6 +346,22 @@ class StooqContractTests(TransportAdapterContract, TestCase):
         with self.assertRaises(ValueError):
             self.fetch(instrument=crypto)
 
+    def test_browser_challenge_page_is_reported_as_a_provider_error(self):
+        challenge = (
+            "<!DOCTYPE html><html><body>This site requires JavaScript "
+            "to verify your browser.</body></html>"
+        )
+        adapter = StooqDailyAdapter(transport=lambda url: challenge)
+        with self.assertRaisesMessage(
+            MarketDataProviderError, "HTML instead of CSV"
+        ):
+            adapter.fetch_candles(
+                instrument=self.instrument,
+                timeframe="1d",
+                start=self.start,
+                end=self.end,
+            )
+
 
 class CandleCsvContractTests(MarketDataAdapterContract, TestCase):
     provider_name = "csv"
