@@ -792,6 +792,11 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Changed
 
+- Repository documentation polish. Added an index of all 91 architecture
+  decision records (`documentation/decisions/README.md`) and refreshed the
+  README: current project status, documentation links (compliance review and
+  follow-up roadmap), key decisions through ADR 0092, and roadmap milestones
+  10–12.
 - The `signal_timeframe` candle range is now capped at
   `MAX_BACKTEST_CANDLES` (5000 candles) like the main timeframe. A run with a
   coarse main timeframe and a fine signal timeframe could previously load an

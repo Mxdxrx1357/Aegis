@@ -16,9 +16,12 @@ trading algorithm.
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?logo=redis&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-sandbox-2496ED?logo=docker&logoColor=white)
 
-> **Status:** paper trading is the default. Broker connections support
-> simulated accounts, Alpaca paper accounts and Alpaca live accounts behind a
-> server flag. Live strategy automation is still in progress.
+> **Status:** feature-complete. Paper trading is the default. Broker
+> connections support simulated accounts, Alpaca paper accounts and Alpaca
+> live accounts behind a server flag. Turning on real-money trading is an
+> operator decision: it needs two-person approval, a passing
+> `live_trading_preflight --strict` and the sign-off tracked in
+> `documentation/compliance/broker-trading-review.md`.
 
 ## Table of contents
 
@@ -1303,14 +1306,11 @@ prints the output and then exits with an error when missing bars are found.
 - [Database design](documentation/database.md)
 - [Development conventions](documentation/conventions.md)
 - [Deployment guide](documentation/deployment.md)
-- [Architecture decision records](documentation/decisions/) — 38 ADRs covering
-  tenancy, market data, sandbox isolation, backtesting, paper trading, risk
-  limits, kill switch, reliable automatic trading, CI, paper parity, data
-  quality checks, short positions, browser tests, real-time streaming,
-  operations alerts, production deployment, scheduled production verification,
-  link performance, the runner service, alert delivery, portfolio limits,
-  delivery retries and quiet hours, the quality fill gate, safety pauses and
-  dashboard controls.
+- [Architecture decision records](documentation/decisions/README.md) — index
+  of all 91 ADRs, from tenancy and sandbox isolation to the live-trading
+  readiness preflight
+- [Compliance review](documentation/compliance/broker-trading-review.md)
+- [Follow-up roadmap](documentation/roadmap-followups.md)
 - [Frontend guide](frontend/README.md)
 - [Docker assets](infrastructure/docker/README.md)
 - [Contributing](CONTRIBUTING.md)
@@ -1342,6 +1342,9 @@ Key decisions to read first:
 | [0038](documentation/decisions/0038-operations-and-paper-dashboard-controls.md) | Operations and paper dashboard controls |
 | [0048](documentation/decisions/0048-market-data-provenance-and-revisions.md) | Market-data provenance and revision history |
 | [0049](documentation/decisions/0049-deterministic-market-data-replay.md) | Deterministic market-data replay |
+| [0082](documentation/decisions/0082-autonomous-paper-acceptance.md) | Autonomous paper acceptance suite |
+| [0091](documentation/decisions/0091-yahoo-finance-equities-provider.md) | Yahoo Finance equities provider as the default feed |
+| [0092](documentation/decisions/0092-live-trading-readiness-preflight.md) | Live-trading readiness preflight |
 
 ## Roadmap
 
@@ -1356,10 +1359,13 @@ Key decisions to read first:
 | 7 | Paper trading engine, risk limits and dashboard page | Done |
 | 8 | Frontend dashboard and analytics | Done |
 | 9 | Broker connections, encrypted credentials, live order ticket, streaming, routing and order checks | Done |
+| 10 | Analytics and observability | Done |
+| 11 | Reliability, security and disaster recovery | Done |
+| 12 | Production hardening, autonomous paper operation and research reproducibility | Done |
 
-Planned next steps: fill open limit orders on new candles, add more broker
-adapters and finish the legal and compliance review before public live
-trading.
+Remaining work is operational rather than code: enable the GitHub-hosted CI
+workflows on the repository, finish the legal and compliance review, and turn
+on live trading only after `live_trading_preflight --strict` passes.
 
 ## Safety and limitations
 
