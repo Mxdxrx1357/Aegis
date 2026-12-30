@@ -20,7 +20,11 @@ from apps.backtesting.experiments import (
     verify_experiment,
 )
 from apps.backtesting.models import BacktestRun, Experiment
-from apps.backtesting.services import create_backtest_run, execute_backtest_run
+from apps.backtesting.services import (
+    _normalize_metrics,
+    create_backtest_run,
+    execute_backtest_run,
+)
 from apps.markets.models import Candle, Instrument
 from apps.strategies.runner import FakeStrategyRunner
 from apps.strategies.services import add_strategy_version, create_strategy
@@ -164,6 +168,10 @@ class ExperimentRegistrationTests(ExperimentRegistryTestCase):
         )
         self.assertTrue(created)
         experiment.refresh_from_db()
+        # Compare against the metrics as the active database stores them:
+        # PostgreSQL jsonb can normalise an integral float metric to an
+        # integer.
+        run.refresh_from_db()
         self.assertEqual(experiment.workspace_id, self.workspace.id)
         self.assertEqual(experiment.name, "Momentum on rising bar")
         self.assertEqual(experiment.hypothesis, "Trend persists.")
@@ -209,6 +217,7 @@ class ExperimentRegistrationTests(ExperimentRegistryTestCase):
         self.assertFalse(created_equivalent)
         self.assertEqual(equivalent_experiment.id, first.id)
         experiment = Experiment.objects.get(pk=first.pk)
+        run.refresh_from_db()
         self.assertEqual(experiment.run_id, run.id)
         self.assertEqual(experiment.name, "First name")
         self.assertEqual(experiment.hypothesis, "First hypothesis.")
@@ -271,7 +280,12 @@ class ExperimentVerifyTests(ExperimentRegistryTestCase):
         self.assertFalse(result["data_changed"])
         self.assertFalse(result["engine_changed"])
         self.assertEqual(result["reason"], "")
-        self.assertEqual(result["stored_metrics"], result["rerun_metrics"])
+        # Normalise numbers so a PostgreSQL jsonb round-trip of an integral
+        # float metric compares equal to the in-memory rerun value.
+        self.assertEqual(
+            _normalize_metrics(result["stored_metrics"]),
+            _normalize_metrics(result["rerun_metrics"]),
+        )
         self.assertEqual(result["fingerprint"], experiment.fingerprint)
 
         self.assertTrue(

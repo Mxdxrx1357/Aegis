@@ -831,12 +831,14 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Fixed
 
-- Experiment export and pre-registration tests now refresh run and experiment
-  metrics from the database before comparing them, so the suite passes on
-  PostgreSQL as well as SQLite. PostgreSQL `jsonb` can normalise an integral
-  float metric (for example a very large annualized return) to an integer.
-  Verified with the full backend suite against a temporary PostgreSQL 19
-  cluster started from the locally installed PostgreSQL 19 binaries.
+- Experiment export, pre-registration and registry tests now compare metrics
+  the way the active database stores them (refreshing from the database, or
+  through `_normalize_metrics` for the verification report), so the suite
+  passes on PostgreSQL as well as SQLite. PostgreSQL `jsonb` can normalise an
+  integral float metric (for example a very large annualized return) to an
+  integer. Verified with the full backend suite against a temporary
+  PostgreSQL 19 cluster started from the locally installed PostgreSQL 19
+  binaries.
 - `tests.test_api_token_rate_limit` no longer flakes when the two requests
   cross a minute boundary. The limiter uses fixed one-minute windows, so the
   test now pins the middleware's clock inside a single window instead of
