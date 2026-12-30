@@ -7,6 +7,15 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Yahoo Finance equities adapter and default provider (ADR 0091).
+  `YahooFinanceAdapter` reads the public Yahoo Finance chart API for
+  equities, ETFs and indices on daily, weekly and monthly timeframes, floors
+  market-open timestamps to the UTC bar grid and raises
+  `MarketDataProviderError` for HTTP/JSON/chart errors or HTML challenge
+  pages. It is registered as `yahoo` (priority 10, failover enabled) and is
+  now the default `MARKET_DATA_EQUITIES_PROVIDER`; Stooq stays registered
+  as a failover at priority 20. The adapter contract, registry, drift check
+  and opt-in live smoke suites cover it.
 - Opt-in live market data provider smoke tests (Phase 12 follow-up, ADR
   0090). `backend/tests/test_live_provider_smoke.py` calls the real public
   endpoints of every registered provider through `probe_provider` and the

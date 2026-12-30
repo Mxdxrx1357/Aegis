@@ -1,7 +1,7 @@
 """Opt-in live smoke tests for the market data provider registry.
 
 These tests call the real public endpoints of every registered provider
-(Binance, Kraken, Stooq) and validate the answer against the adapter
+(Binance, Kraken, Yahoo Finance, Stooq) and validate the answer against the adapter
 contract through ``probe_provider``. They need outbound network access, so
 they are skipped unless ``AEGIS_TEST_LIVE_PROVIDERS`` is set. Run them from
 the backend directory:

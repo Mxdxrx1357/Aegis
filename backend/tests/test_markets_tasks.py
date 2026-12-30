@@ -403,7 +403,7 @@ class SyncEquitiesCandlesTaskTests(TestCase):
             quote_currency="USD",
         )
 
-    def test_task_uses_stooq_adapter_and_ingests_candles(self):
+    def test_task_uses_configured_equities_adapter_and_ingests_candles(self):
         adapter = FakeAdapter(
             records_by_timeframe={
                 "1d": [make_record(utc(2025, 3, 10))],
@@ -415,7 +415,10 @@ class SyncEquitiesCandlesTaskTests(TestCase):
         ) as create:
             summary = sync_equities_candles()
 
-        create.assert_called_once_with("stooq")
+        self.assertEqual(
+            [call.args[0] for call in create.call_args_list],
+            ["yahoo", "stooq"],
+        )
         self.assertEqual(summary["inserted"], 1)
         self.assertEqual(Candle.objects.count(), 1)
 

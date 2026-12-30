@@ -171,6 +171,12 @@ class ProbeRequestTests(TestCase):
         self.assertEqual(stooq.exchange, "NASDAQ")
         self.assertEqual(timeframe, "1d")
 
+        yahoo, timeframe, _ = probe_request(get_provider("yahoo"))
+        self.assertEqual(yahoo.symbol, "AAPL")
+        self.assertEqual(yahoo.market, Instrument.Market.EQUITY)
+        self.assertEqual(yahoo.exchange, "NASDAQ")
+        self.assertEqual(timeframe, "1d")
+
     def test_custom_provider_probe_is_built_from_capabilities(self):
         def spec(markets, timeframes, exchanges=None):
             return ProviderSpec(
@@ -220,6 +226,7 @@ class ProbeProviderTests(TestCase):
             ("binance", "BTCUSDT", "BINANCE", "1h"),
             ("kraken", "BTCUSDT", "KRAKEN", "1h"),
             ("stooq", "AAPL", "NASDAQ", "1d"),
+            ("yahoo", "AAPL", "NASDAQ", "1d"),
         ):
             with self.subTest(provider=name):
                 fake = ProbeFake(name)
@@ -424,6 +431,7 @@ class ProviderContractAlertTests(TestCase):
             "binance": ProbeFake("binance"),
             "kraken": ProbeFake("kraken"),
             "stooq": ProbeFake("stooq"),
+            "yahoo": ProbeFake("yahoo"),
         }
         with patch.object(
             provider_health.registry,
@@ -434,9 +442,9 @@ class ProviderContractAlertTests(TestCase):
 
         self.assertEqual(
             sorted(call.args[0] for call in create.call_args_list),
-            ["binance", "kraken", "stooq"],
+            ["binance", "kraken", "stooq", "yahoo"],
         )
-        self.assertEqual(summary["checked"], 3)
+        self.assertEqual(summary["checked"], 4)
         self.assertEqual(summary["failed"], 0)
         self.assertEqual(self.open_alerts(self.ws1).count(), 0)
 

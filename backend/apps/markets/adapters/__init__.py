@@ -20,6 +20,7 @@ from .stooq import (
     StooqAdapter,
     StooqDailyAdapter,
 )
+from .yahoo import YahooAdapter, YahooFinanceAdapter
 
 __all__ = [
     "MarketDataAdapter",
@@ -32,6 +33,8 @@ __all__ = [
     "StooqAdapter",
     "EquitiesAdapter",
     "EquitiesProviderAdapter",
+    "YahooFinanceAdapter",
+    "YahooAdapter",
     "PROVIDERS",
     "ProviderSpec",
     "create_adapter",

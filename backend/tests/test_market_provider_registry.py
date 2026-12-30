@@ -18,6 +18,7 @@ from apps.markets.adapters import (
     ProviderCapabilities,
     ProviderNotSupportedError,
     StooqDailyAdapter,
+    YahooFinanceAdapter,
     create_adapter,
     get_provider,
     providers_for,
@@ -156,7 +157,7 @@ class ForexPrimaryAdapter(ForexAdapter):
 class RegistryShippedProviderTests(TestCase):
     def test_builtin_providers_are_registered_under_their_provider_name(self):
         names = [spec.name for spec in registered_providers()]
-        self.assertEqual(set(names), {"binance", "kraken", "stooq"})
+        self.assertEqual(set(names), {"binance", "kraken", "stooq", "yahoo"})
         for spec in registered_providers():
             self.assertEqual(spec.name, spec.adapter_class.provider_name)
             self.assertIs(get_provider(spec.name), spec)
@@ -192,6 +193,16 @@ class RegistryShippedProviderTests(TestCase):
             self.assertTrue(stooq.capabilities.supports(market=market, timeframe="1d"))
         self.assertFalse(stooq.capabilities.supports(market="EQUITY", timeframe="1h"))
         self.assertFalse(stooq.capabilities.supports(market="CRYPTO", timeframe="1d"))
+        self.assertTrue(stooq.failover)
+
+        yahoo = get_provider("yahoo")
+        self.assertIs(yahoo.adapter_class, YahooFinanceAdapter)
+        self.assertTrue(yahoo.failover)
+        for market in ("EQUITY", "ETF", "INDEX"):
+            for timeframe in ("1d", "1w", "1mo"):
+                self.assertTrue(yahoo.capabilities.supports(market=market, timeframe=timeframe))
+        self.assertFalse(yahoo.capabilities.supports(market="EQUITY", timeframe="1h"))
+        self.assertFalse(yahoo.capabilities.supports(market="CRYPTO", timeframe="1d"))
 
     def test_capability_matching_normalises_market_and_exchange_case(self):
         capabilities = get_provider("binance").capabilities
@@ -212,7 +223,7 @@ class RegistryShippedProviderTests(TestCase):
         )
         self.assertEqual(
             [s.name for s in providers_for(market="EQUITY", timeframe="1d")],
-            ["stooq"],
+            ["yahoo", "stooq"],
         )
         self.assertEqual(providers_for(market="EQUITY", timeframe="1h"), [])
         self.assertEqual(providers_for(market="FOREX", timeframe="1h"), [])
@@ -279,6 +290,24 @@ class RegistryShippedProviderTests(TestCase):
                 )
             ],
             [],
+        )
+        self.assertEqual(
+            [
+                s.name
+                for s in secondary_providers(
+                    "yahoo", market="EQUITY", timeframe="1d"
+                )
+            ],
+            ["stooq"],
+        )
+        self.assertEqual(
+            [
+                s.name
+                for s in secondary_providers(
+                    "stooq", market="EQUITY", timeframe="1d"
+                )
+            ],
+            ["yahoo"],
         )
 
 
@@ -712,7 +741,20 @@ class RegistryDrivenTaskTests(TestCase):
             EQUITY_CAPS,
             records_by_timeframe={"1d": [record]},
         )
-        mapping = {"custom_eq_primary": primary, "custom_eq_backup": backup}
+        # The built-in Yahoo provider is also a capable failover, so it is
+        # tried before the custom backup and fails over like any other.
+        yahoo = CapabilityFake(
+            "yahoo",
+            EQUITY_CAPS,
+            errors={("AAPL", "1d"): MarketDataProviderError("yahoo down")},
+        )
+        stooq = CapabilityFake("stooq", EQUITY_CAPS)
+        mapping = {
+            "custom_eq_primary": primary,
+            "yahoo": yahoo,
+            "custom_eq_backup": backup,
+            "stooq": stooq,
+        }
 
         with override_settings(
             MARKET_DATA_EQUITIES_PROVIDER="custom_eq_primary",
@@ -725,7 +767,7 @@ class RegistryDrivenTaskTests(TestCase):
 
         self.assertEqual(
             [call.args[0] for call in create.call_args_list],
-            ["custom_eq_primary", "custom_eq_backup"],
+            ["custom_eq_primary", "yahoo", "custom_eq_backup", "stooq"],
         )
         self.assertEqual(summary["fallback_used"], 1)
         self.assertEqual(summary["inserted"], 1)
@@ -737,7 +779,7 @@ class RegistryDrivenTaskTests(TestCase):
         create.assert_called_once_with("binance")
         with patch("apps.markets.tasks.create_adapter", return_value=BareFake()) as create:
             sync_equities_candles()
-        create.assert_called_once_with("stooq")
+        create.assert_called_once_with("yahoo")
 
     def test_monitor_and_repair_market_data_uses_registry_repair_adapters(self):
         with patch(
@@ -806,9 +848,9 @@ class RegistryDrivenTaskTests(TestCase):
             quote_currency="USD",
         )
         self.assertIsInstance(
-            _default_repair_adapter(equity, "1d"), StooqDailyAdapter
+            _default_repair_adapter(equity, "1d"), YahooFinanceAdapter
         )
-        # Stooq has no hourly bars; nobody serves equity 1h repairs.
+        # Equities providers have no hourly bars; nobody serves equity 1h repairs.
         with self.assertRaises(RuntimeError):
             _default_repair_adapter(equity, "1h")
         forex = make_instrument(

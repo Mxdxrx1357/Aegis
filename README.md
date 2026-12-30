@@ -95,8 +95,9 @@ process. Aegis separates them:
   `register_provider` adds another provider without editing tasks.
 - One market-data adapter contract (`apps.markets.ingestion.MarketDataAdapter`,
   re-exported from `apps.markets.adapters`): every shipped adapter (Binance,
-  Kraken, Stooq and the CSV reader) returns validated, timezone-aware UTC
-  `CandleRecord` rows oldest first inside the requested window, drops rows
+  Kraken, Yahoo Finance, Stooq and the CSV reader) returns validated,
+  timezone-aware UTC `CandleRecord` rows oldest first inside the requested
+  window, drops rows
   the provider sends outside it, labels rows with `provider_name`, and raises
   `ValueError` for unsupported requests and `MarketDataProviderError` for
   provider failures. A shared conformance suite checks each adapter against
@@ -704,8 +705,8 @@ development only.
 | `PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD` | `3` | Runner failures before a link auto-pauses. |
 | `PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES` | `60` | Minutes before a link paused for repeated runner failures retries on its own. `0` keeps it paused until manual resume. |
 | `MARKET_DATA_CRYPTO_PROVIDER` | `binance` | Registered provider used first by the crypto candle sync. |
-| `MARKET_DATA_EQUITIES_PROVIDER` | `stooq` | Registered provider used first by the equities candle sync. |
-| `MARKET_DATA_FALLBACK_ENABLED` | `true` | Try the next capable registered provider (Kraken for crypto) when the primary fails or cannot serve a request. |
+| `MARKET_DATA_EQUITIES_PROVIDER` | `yahoo` | Registered provider used first by the equities candle sync. `stooq` remains registered as a failover. |
+| `MARKET_DATA_FALLBACK_ENABLED` | `true` | Try the next capable registered provider (Kraken for crypto; Stooq for equities) when the primary fails or cannot serve a request. |
 | `MARKET_DATA_REPAIR_ENABLED` | `true` | Repair gaps and bad candles on schedule. |
 | `MARKET_DATA_CROSS_CHECK_ENABLED` | `true` | Compare Binance and Kraken closes on schedule. |
 | `MARKET_DATA_CROSS_CHECK_TOLERANCE` | `0.02` | Relative close difference that opens a quality incident. |
@@ -792,8 +793,8 @@ python manage.py test tests.test_paper_autonomous_acceptance
 ```
 
 The market-data adapter contract suite runs the same checks against every
-shipped adapter (Binance, Kraken, Stooq and the CSV reader) with small
-in-memory payloads, so it never touches the network:
+shipped adapter (Binance, Kraken, Yahoo Finance, Stooq and the CSV reader)
+with small in-memory payloads, so it never touches the network:
 
 ```bash
 python manage.py test tests.test_market_data_adapter_contract
@@ -817,16 +818,17 @@ python manage.py test tests.test_provider_drift_check
 The opt-in live provider smoke test calls the real public endpoints of every
 registered provider through the adapter contract. It is skipped unless
 `AEGIS_TEST_LIVE_PROVIDERS` is set (to `1` for all providers or a
-comma-separated list such as `binance,kraken`), needs outbound network access
-and writes nothing to the database:
+comma-separated list such as `binance,kraken,yahoo`), needs outbound network
+access and writes nothing to the database:
 
 ```bash
 AEGIS_TEST_LIVE_PROVIDERS=1 python manage.py test tests.test_live_provider_smoke
 ```
 
-On the development network Binance and Kraken pass while Stooq currently
-returns an HTML browser-verification page instead of CSV; the adapter and the
-smoke test report that explicitly.
+On the development network Binance, Kraken and Yahoo Finance pass while Stooq
+currently returns an HTML browser-verification page instead of CSV; the
+adapter and the smoke test report that explicitly, and the default equities
+provider is `yahoo` with Stooq as failover.
 
 The pre-registration and batch-experiment suite covers planned-run pinning,
 exact-match attachment, sweep and walk-forward batch fingerprints, summary
@@ -1214,7 +1216,8 @@ Ingestion is a service call, not an HTTP endpoint. Load initial history for a
 new instrument by hand; Beat keeps recent candles fresh after that.
 
 Each stored candle carries the `source` that wrote it (`binance`, `kraken`,
-`stooq`, `csv`, `binance:stream`, or an explicit `source=...` argument) and a
+`yahoo`, `stooq`, `csv`, `binance:stream`, or an explicit `source=...`
+argument) and a
 `revision` number. When a later delivery changes OHLCV values, the previous
 values are copied to `CandleRevision` before the row is updated, so a fallback
 provider or a corrected bar can be audited without losing the original data.

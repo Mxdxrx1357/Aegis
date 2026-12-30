@@ -30,6 +30,7 @@ from .base import MarketDataAdapter, ProviderCapabilities
 from .binance import BinanceSpotAdapter
 from .kraken import KrakenSpotAdapter
 from .stooq import StooqDailyAdapter
+from .yahoo import YahooFinanceAdapter
 
 
 @dataclass(frozen=True)
@@ -101,7 +102,11 @@ def unregister_provider(name: str) -> None:
 
 register_provider(BinanceSpotAdapter, priority=10)
 register_provider(KrakenSpotAdapter, priority=20)
-register_provider(StooqDailyAdapter, priority=10)
+# Yahoo Finance is the default equities provider; Stooq stays available as a
+# failover when operators point MARKET_DATA_EQUITIES_PROVIDER at stooq or
+# Yahoo is unreachable.
+register_provider(YahooFinanceAdapter, priority=10)
+register_provider(StooqDailyAdapter, priority=20, failover=True)
 
 
 def registered_providers() -> list[ProviderSpec]:

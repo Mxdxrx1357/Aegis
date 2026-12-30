@@ -457,8 +457,9 @@ history without trusting audit metadata parsing
 provider passes one adapter contract (ADR 0084): rows are validated,
 timezone-aware UTC, oldest first and inside the requested window, adapters
 never write to the database and provider failures raise a single error type,
-proven for Binance, Kraken, Stooq and the CSV reader by the shared conformance
-suite (`backend/tests/test_market_data_adapter_contract.py`). Adapter
+proven for Binance, Kraken, Yahoo Finance, Stooq and the CSV reader by the
+shared conformance suite (`backend/tests/test_market_data_adapter_contract.py`).
+Adapter
 selection comes from one registry keyed by `provider_name` with declared
 capabilities (markets, timeframes, exchanges), so a provider is never asked
 for a request it does not support and a misconfigured provider name fails

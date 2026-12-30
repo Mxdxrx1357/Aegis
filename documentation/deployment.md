@@ -63,7 +63,8 @@ Edit `.env` and set at least:
   `EMAIL_VERIFICATION_TTL_HOURS` (default `24`), `TWO_FACTOR_ISSUER`
   (default `Aegis`) and `TWO_FACTOR_CHALLENGE_TTL_SECONDS` (default `300`).
 - Market data fallback, repair and cross-check: `MARKET_DATA_CRYPTO_PROVIDER`
-  (default `binance`), `MARKET_DATA_EQUITIES_PROVIDER` (default `stooq`),
+  (default `binance`), `MARKET_DATA_EQUITIES_PROVIDER` (default `yahoo`;
+  `stooq` is registered as a failover),
   `MARKET_DATA_FALLBACK_ENABLED`, `MARKET_DATA_REPAIR_ENABLED`,
   `MARKET_DATA_CROSS_CHECK_ENABLED`, `MARKET_DATA_PROVIDER_CHECK_ENABLED`,
   `MARKET_DATA_CROSS_CHECK_TOLERANCE` (default `0.02`),
@@ -598,8 +599,9 @@ AEGIS_TEST_LIVE_PROVIDERS=1 python manage.py test tests.test_live_provider_smoke
 (default 10). A provider that returns a browser-verification page or changes
 its payload fails the smoke test with the probe's problems, and the scheduled
 drift check raises the same details as a workspace alert. If Stooq serves
-HTML instead of CSV, use another registered equities provider or update the
-Stooq adapter's base URL to a reachable mirror.
+HTML instead of CSV, the default `yahoo` provider is used first and Stooq
+stays available as an explicit or failover selection. A Stooq mirror can be
+used by constructing `StooqDailyAdapter(base_url=...)` in code.
 
 ### Scheduled CSV reports
 

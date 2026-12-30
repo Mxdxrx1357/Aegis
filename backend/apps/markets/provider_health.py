@@ -112,6 +112,7 @@ PROVIDER_PROBES = {
         "timeframe": "1h",
     },
     "stooq": {"market": "EQUITY", **DEFAULT_PROBES["EQUITY"]},
+    "yahoo": {"market": "EQUITY", **DEFAULT_PROBES["EQUITY"]},
 }
 
 # How many bars the probe window spans back from the newest closed bar.

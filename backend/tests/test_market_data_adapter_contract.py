@@ -1,6 +1,7 @@
 """Shared contract conformance tests for every market data adapter.
 
-Every shipped adapter (Binance, Kraken, Stooq and the CSV reader) is checked
+Every shipped adapter (Binance, Kraken, Stooq, Yahoo Finance and the CSV
+reader) is checked
 against the same contract declared by
 ``apps.markets.ingestion.MarketDataAdapter``. Fake in-memory transports
 answer with small, hand-built payloads, so no test touches the network or
@@ -20,6 +21,7 @@ from apps.markets.adapters import (
     MarketDataProviderError,
     ProviderNotSupportedError,
     StooqDailyAdapter,
+    YahooFinanceAdapter,
 )
 from apps.markets.adapters import (
     MarketDataAdapter as ExportedAdapter,
@@ -361,6 +363,182 @@ class StooqContractTests(TransportAdapterContract, TestCase):
                 start=self.start,
                 end=self.end,
             )
+
+
+class YahooContractTests(TransportAdapterContract, TestCase):
+    provider_name = "yahoo"
+    timeframe = "1d"
+
+    @staticmethod
+    def yahoo_timestamp(year, month, day, hour=14, minute=30):
+        # Yahoo stamps US equity bars at the 09:30 ET market open (14:30 UTC).
+        return int(
+            datetime(
+                year, month, day, hour, minute, tzinfo=dt_timezone.utc
+            ).timestamp()
+        )
+
+    def chart_payload(self, timestamps, prices):
+        return {
+            "chart": {
+                "result": [
+                    {
+                        "meta": {"exchangeName": "NMS", "instrumentType": "EQUITY"},
+                        "timestamp": timestamps,
+                        "indicators": {
+                            "quote": [
+                                {
+                                    "open": [price for price in prices],
+                                    "high": [None if price is None else price + 1 for price in prices],
+                                    "low": [None if price is None else price - 1 for price in prices],
+                                    "close": [None if price is None else price + Decimal("0.5") for price in prices],
+                                    "volume": [None if price is None else 1000 for price in prices],
+                                }
+                            ]
+                        },
+                    }
+                ],
+                "error": None,
+            }
+        }
+
+    def setUp(self):
+        self.instrument = make_instrument(**EQUITY)
+        self.start = utc(2025, 1, 2)
+        self.end = utc(2025, 1, 6)
+        self.expected_timestamps = [utc(2025, 1, 2), utc(2025, 1, 3), utc(2025, 1, 6)]
+        # Out-of-window rows on both sides and out-of-order rows are all
+        # returned by the provider and must be normalised and filtered.
+        timestamps = [
+            self.yahoo_timestamp(2025, 1, 1),
+            self.yahoo_timestamp(2025, 1, 6),
+            self.yahoo_timestamp(2025, 1, 2),
+            self.yahoo_timestamp(2025, 1, 7),
+            self.yahoo_timestamp(2025, 1, 3),
+        ]
+        prices = [Decimal("99"), Decimal("103"), Decimal("100"), Decimal("104"), Decimal("101.5")]
+        self.payload = self.chart_payload(timestamps, prices)
+        self.adapter = YahooFinanceAdapter(transport=lambda url: self.payload)
+        self.failing_adapter = YahooFinanceAdapter(
+            transport=self.raise_provider_error
+        )
+        self.bad_payload_adapter = YahooFinanceAdapter(
+            transport=lambda url: {
+                "chart": {
+                    "result": None,
+                    "error": {"code": "Not Found", "description": "No data found"},
+                }
+            }
+        )
+
+    @staticmethod
+    def raise_provider_error(url):
+        raise MarketDataProviderError("Yahoo Finance API returned HTTP 503.")
+
+    def assert_instrument_scope(self):
+        crypto = make_instrument()
+        with self.assertRaises(ValueError):
+            self.fetch(instrument=crypto)
+
+    def test_request_url_uses_chart_symbol_interval_and_window(self):
+        seen = []
+        adapter = YahooFinanceAdapter(transport=lambda url: seen.append(url) or self.payload)
+        self.fetch(adapter=adapter)
+        self.assertEqual(len(seen), 1)
+        self.assertIn("/v8/finance/chart/AAPL?", seen[0])
+        self.assertIn("interval=1d", seen[0])
+        self.assertIn("period1=", seen[0])
+        self.assertIn("period2=", seen[0])
+
+    def test_symbol_override_is_used_for_indices(self):
+        instrument = make_instrument(
+            symbol="SPX",
+            name="S&P 500",
+            market=Instrument.Market.INDEX,
+            exchange="NYSEARCA",
+            base_currency="",
+            quote_currency="USD",
+            metadata={"yahoo_symbol": "^GSPC"},
+        )
+        seen = []
+        adapter = YahooFinanceAdapter(transport=lambda url: seen.append(url) or self.payload)
+        adapter.fetch_candles(
+            instrument=instrument,
+            timeframe="1d",
+            start=self.start,
+            end=self.end,
+        )
+        self.assertIn("/v8/finance/chart/%5EGSPC?", seen[0])
+
+    def test_weekly_and_monthly_bars_are_floored_to_the_utc_grid(self):
+        weekly = self.chart_payload(
+            [
+                self.yahoo_timestamp(2025, 1, 2),  # Thursday -> Monday Jan 6? no, Dec 30
+                self.yahoo_timestamp(2025, 1, 7),  # Tuesday -> Monday Jan 6
+            ],
+            [Decimal("100"), Decimal("110")],
+        )
+        adapter = YahooFinanceAdapter(transport=lambda url: weekly)
+        records = adapter.fetch_candles(
+            instrument=self.instrument,
+            timeframe="1w",
+            start=utc(2024, 12, 30),
+            end=utc(2025, 1, 12),
+        )
+        self.assertEqual(
+            [record.timestamp for record in records],
+            [utc(2024, 12, 30), utc(2025, 1, 6)],
+        )
+
+        monthly = self.chart_payload(
+            [self.yahoo_timestamp(2025, 1, 15), self.yahoo_timestamp(2025, 2, 3)],
+            [Decimal("100"), Decimal("110")],
+        )
+        adapter = YahooFinanceAdapter(transport=lambda url: monthly)
+        records = adapter.fetch_candles(
+            instrument=self.instrument,
+            timeframe="1mo",
+            start=utc(2025, 1, 1),
+            end=utc(2025, 2, 28),
+        )
+        self.assertEqual(
+            [record.timestamp for record in records],
+            [utc(2025, 1, 1), utc(2025, 2, 1)],
+        )
+
+    def test_rows_with_missing_prices_are_skipped(self):
+        payload = self.chart_payload(
+            [
+                self.yahoo_timestamp(2025, 1, 2),
+                self.yahoo_timestamp(2025, 1, 3),
+            ],
+            [None, Decimal("101")],
+        )
+        adapter = YahooFinanceAdapter(transport=lambda url: payload)
+        records = adapter.fetch_candles(
+            instrument=self.instrument,
+            timeframe="1d",
+            start=utc(2025, 1, 2),
+            end=utc(2025, 1, 6),
+        )
+        self.assertEqual([record.timestamp for record in records], [utc(2025, 1, 3)])
+
+    def test_html_and_chart_errors_raise_provider_error(self):
+        html_adapter = YahooFinanceAdapter(
+            transport=lambda url: "<!DOCTYPE html><html>verify</html>"
+        )
+        with self.assertRaisesMessage(MarketDataProviderError, "HTML instead of JSON"):
+            self.fetch(adapter=html_adapter)
+        error_adapter = YahooFinanceAdapter(
+            transport=lambda url: {
+                "chart": {
+                    "result": None,
+                    "error": {"code": "Not Found", "description": "No data found"},
+                }
+            }
+        )
+        with self.assertRaisesMessage(MarketDataProviderError, "No data found"):
+            self.fetch(adapter=error_adapter)
 
 
 class CandleCsvContractTests(MarketDataAdapterContract, TestCase):

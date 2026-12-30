@@ -255,7 +255,7 @@ def _crypto_primary_name() -> str:
 
 
 def _equities_primary_name() -> str:
-    return getattr(settings, "MARKET_DATA_EQUITIES_PROVIDER", "stooq") or "stooq"
+    return getattr(settings, "MARKET_DATA_EQUITIES_PROVIDER", "yahoo") or "yahoo"
 
 
 def _fallback_adapters(
