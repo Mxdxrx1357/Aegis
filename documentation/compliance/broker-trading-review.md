@@ -24,6 +24,11 @@ events.
       terms. Keep this control on for production.
 - [ ] Server flag: keep `AEGIS_ALLOW_LIVE_TRADING=false` until the review is
       complete. Record who turned it on and when.
+- [ ] Readiness preflight: run `python manage.py live_trading_preflight
+      --strict` on the target deployment and archive the JSON output
+      (`--json`). It is read-only, contacts no broker and prints no
+      credentials. It must be ready before the server flag is turned on and
+      again after any broker connection, key or risk-limit change.
 - [ ] Disclosures: show a clear risk notice before live approval: automated
       trading can lose money quickly, orders are final, and the user is
       responsible for strategy code and order sizes.

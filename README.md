@@ -340,6 +340,14 @@ process. Aegis separates them:
   notional, instrument lot and tick sizes, buying power and trading hours.
 - Live mode needs two-person approval: a connection request and an approval by
   a second workspace owner or admin who confirms the risk terms.
+- Read-only live-trading readiness preflight:
+  `python manage.py live_trading_preflight` (add `--json` or `--strict`)
+  checks the server safety gates (live flag, dry run, encryption key,
+  approval requirements), lists any warnings and runs the promotion checklist
+  for every live broker connection, including whether stored credentials
+  decrypt with the active key. It changes nothing, contacts no broker and
+  never prints credential values; the default server is reported as
+  paper-only.
 - Credential key rotation with `AEGIS_BROKER_ENCRYPTION_KEYS` and
   `python manage.py rotate_broker_credentials`. Withdrawal or transfer
   permission on credentials is rejected.
@@ -921,6 +929,7 @@ python manage.py test tests.test_alert_delivery tests.test_link_performance
 python manage.py test tests.test_sandbox_runner_service tests.test_portfolio_limits
 python manage.py test tests.test_market_quality tests.test_paper_safety_pauses
 python manage.py test tests.test_eleven_features
+python manage.py test tests.test_live_trading_preflight
 ```
 
 Live external provider checks contact the real Microsoft and Google OpenID

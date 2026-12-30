@@ -209,7 +209,10 @@ request and an approval by a *different* workspace owner or admin
 blocked from approving their own request. A workspace-level live broker kill
 switch blocks new orders and cancels open ones, and paper links keep working.
 Broker orders use client order ids and deterministic keys so retries do not
-send duplicates. *Residual:* anyone holding an owner/admin session in a
+send duplicates. The read-only `live_trading_preflight` command checks the
+server gates and every live connection's promotion checklist, including
+credential decryption, without printing secrets or changing data (ADR 0092).
+*Residual:* anyone holding an owner/admin session in a
 workspace with an approved live connection can still submit orders; the
 two-person rule protects the transition to live, not every order afterwards.
 The kill switch is the emergency stop.

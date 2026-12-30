@@ -568,6 +568,23 @@ and runs reconciliation every 15 minutes. Reconciliation mismatches and
 connection failures open incidents and workspace alerts. See
 `documentation/compliance/broker-trading-review.md` before live trading.
 
+Before turning on `AEGIS_ALLOW_LIVE_TRADING`, run the read-only readiness
+preflight. It mutates nothing, contacts no broker and prints no credentials:
+
+```bash
+python manage.py live_trading_preflight
+python manage.py live_trading_preflight --json
+python manage.py live_trading_preflight --strict   # non-zero unless ready
+```
+
+It checks the live flag, `AEGIS_BROKER_LIVE_DRY_RUN=false`, an explicit
+broker encryption key, both two-person approval settings, and the promotion
+checklist for every live broker connection (credentials present and
+decryptable, approval, connected and active, kill switch off, no open
+incidents, workspace daily-loss limit and a clean reconciliation). A server
+with the default paper-only settings reports `live_trading_enabled=false`
+and is not ready.
+
 ### Data quality incidents and second provider
 
 `GET /api/v1/instruments/quality/incidents/` lists market quality incidents.
