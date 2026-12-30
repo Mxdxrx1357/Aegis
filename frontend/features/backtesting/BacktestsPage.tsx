@@ -439,7 +439,12 @@ export default function BacktestsPage() {
         parameters,
       });
       const finalRun = await waitForBacktest(workspaceId, run.id);
-      setRuns((current) => [finalRun, ...current]);
+      // A cached run (or one the poll already fetched) is already in the list;
+      // move it to the top instead of adding a duplicate row with the same key.
+      setRuns((current) => [
+        finalRun,
+        ...current.filter((item) => item.id !== finalRun.id),
+      ]);
       setSelectedRun(finalRun);
 
     } catch (error) {

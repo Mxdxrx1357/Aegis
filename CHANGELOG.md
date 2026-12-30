@@ -850,6 +850,10 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Fixed
 
+- Running the same backtest twice no longer creates a duplicate row in the run
+  list. When the second request returns a cached run that is already listed,
+  the existing row moves to the top instead of being added again under the
+  same React key.
 - The backtest form no longer starts with a fixed January 2025 date range that
   predates the stored candles. It loads the stored coverage for the selected
   instrument and timeframe, fills Start and End with the first and last
