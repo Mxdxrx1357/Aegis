@@ -31,7 +31,7 @@ export default function VerifyEmailPage() {
 
   return (
     <Page>
-      <section className="card">
+      <section className="card auth-card">
         <h2>Email verification</h2>
         <p role="status" className={status === "failed" ? "error" : "muted"}>
           {message}

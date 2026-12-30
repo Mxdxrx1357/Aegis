@@ -792,6 +792,16 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Changed
 
+- Frontend visual refresh and dark mode. The shared stylesheet now uses a warm
+  light palette and a matching dark palette through CSS variables, with the
+  remaining hard-coded badge and status colours moved to variables too
+  (`ExperimentsPanel`, `OperationsPage`). The header is a sticky app bar with
+  the Aegis mark, active-page highlighting, a user avatar and a sun/moon theme
+  toggle (`frontend/components/ThemeToggle.tsx`) that stores the choice in
+  `localStorage` and otherwise follows the system preference; an inline script
+  in the layout applies the theme before first paint. Cards, buttons, inputs,
+  tables and charts were restyled, and the sign-in, invitation and
+  email-verification pages use a centered auth card.
 - Repository documentation polish. Added an index of all 91 architecture
   decision records (`documentation/decisions/README.md`) and refreshed the
   README: current project status, documentation links (compliance review and

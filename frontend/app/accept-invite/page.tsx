@@ -64,7 +64,7 @@ export default function AcceptInvitePage() {
 
   return (
     <Page>
-      <section className="card">
+      <section className="card auth-card">
         <h2>Workspace invitation</h2>
         {error ? (
           <p className="error" role="alert">

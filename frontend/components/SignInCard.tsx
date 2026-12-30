@@ -123,7 +123,7 @@ export default function SignInCard({ session }: { session: Session }) {
 
   if (session.twoFactorChallenge) {
     return (
-      <section className="card">
+      <section className="card auth-card">
         <h2>Two-factor login</h2>
         <form onSubmit={session.handleTwoFactorLogin}>
           {session.authError ? (
@@ -151,7 +151,7 @@ export default function SignInCard({ session }: { session: Session }) {
   }
 
   return (
-    <section className="card">
+    <section className="card auth-card">
       <h2>{isSignup ? "Create account" : "Sign in"}</h2>
       <form onSubmit={isSignup ? session.handleSignup : session.handleLogin}>
         {session.authError ? (

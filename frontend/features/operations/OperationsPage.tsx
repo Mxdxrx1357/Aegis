@@ -952,7 +952,7 @@ export default function OperationsPage() {
                   {(systemHealth?.services ?? []).map((svc) => (
                     <div className="metric" key={svc.service}>
                       <span className="muted">{svc.service}</span>
-                      <strong style={{ color: svc.status === "error" ? "#b91c1c" : undefined }}>
+                      <strong style={{ color: svc.status === "error" ? "var(--danger)" : undefined }}>
                         {svc.status === "error" ? "Stale" : "Healthy"}
                       </strong>
                     </div>

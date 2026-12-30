@@ -15,8 +15,8 @@ import type { Experiment, ExperimentVerification } from "./types";
 function badgeStyle(tone: "muted" | "ok" | "danger"): CSSProperties {
   const colors = {
     muted: { color: "var(--muted)", background: "var(--code-bg)", border: "var(--border)" },
-    ok: { color: "#1c6b3a", background: "#e7f4ec", border: "#9fd3b3" },
-    danger: { color: "var(--danger)", background: "var(--danger-bg)", border: "var(--danger)" },
+    ok: { color: "var(--ok)", background: "var(--ok-bg)", border: "var(--ok-border)" },
+    danger: { color: "var(--danger)", background: "var(--danger-bg)", border: "var(--danger-border)" },
   }[tone];
   return {
     display: "inline-block",
