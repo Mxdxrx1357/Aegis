@@ -152,9 +152,18 @@ Class | Method | HTTP request | Description
 *V1Api* | [**v1_workspaces_api_tokens_revoke_create**](docs/V1Api.md#v1_workspaces_api_tokens_revoke_create) | **POST** /api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/ | 
 *V1Api* | [**v1_workspaces_audit_export_retrieve**](docs/V1Api.md#v1_workspaces_audit_export_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/audit/export/ | 
 *V1Api* | [**v1_workspaces_audit_retrieve**](docs/V1Api.md#v1_workspaces_audit_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/audit/ | 
+*V1Api* | [**v1_workspaces_backtests_candle_range_retrieve**](docs/V1Api.md#v1_workspaces_backtests_candle_range_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/candle-range/ | 
 *V1Api* | [**v1_workspaces_backtests_compare_retrieve**](docs/V1Api.md#v1_workspaces_backtests_compare_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/compare/ | 
 *V1Api* | [**v1_workspaces_backtests_create**](docs/V1Api.md#v1_workspaces_backtests_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/ | 
 *V1Api* | [**v1_workspaces_backtests_data_quality_retrieve**](docs/V1Api.md#v1_workspaces_backtests_data_quality_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/data-quality/ | 
+*V1Api* | [**v1_workspaces_backtests_experiments_attach_create**](docs/V1Api.md#v1_workspaces_backtests_experiments_attach_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/attach/ | 
+*V1Api* | [**v1_workspaces_backtests_experiments_create**](docs/V1Api.md#v1_workspaces_backtests_experiments_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/experiments/ | 
+*V1Api* | [**v1_workspaces_backtests_experiments_export_retrieve**](docs/V1Api.md#v1_workspaces_backtests_experiments_export_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/export/ | 
+*V1Api* | [**v1_workspaces_backtests_experiments_pre_register_create**](docs/V1Api.md#v1_workspaces_backtests_experiments_pre_register_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/experiments/pre-register/ | 
+*V1Api* | [**v1_workspaces_backtests_experiments_retrieve**](docs/V1Api.md#v1_workspaces_backtests_experiments_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/experiments/ | 
+*V1Api* | [**v1_workspaces_backtests_experiments_retrieve2**](docs/V1Api.md#v1_workspaces_backtests_experiments_retrieve2) | **GET** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/ | 
+*V1Api* | [**v1_workspaces_backtests_experiments_verifications_retrieve**](docs/V1Api.md#v1_workspaces_backtests_experiments_verifications_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verifications/ | 
+*V1Api* | [**v1_workspaces_backtests_experiments_verify_create**](docs/V1Api.md#v1_workspaces_backtests_experiments_verify_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verify/ | 
 *V1Api* | [**v1_workspaces_backtests_portfolio_create**](docs/V1Api.md#v1_workspaces_backtests_portfolio_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/portfolio/ | 
 *V1Api* | [**v1_workspaces_backtests_portfolio_retrieve**](docs/V1Api.md#v1_workspaces_backtests_portfolio_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/portfolio/ | 
 *V1Api* | [**v1_workspaces_backtests_portfolio_retrieve2**](docs/V1Api.md#v1_workspaces_backtests_portfolio_retrieve2) | **GET** /api/v1/workspaces/{workspace_id}/backtests/portfolio/{portfolio_id}/ | 
@@ -245,6 +254,7 @@ Class | Method | HTTP request | Description
 *V1Api* | [**v1_workspaces_paper_control_retrieve**](docs/V1Api.md#v1_workspaces_paper_control_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/control/ | 
 *V1Api* | [**v1_workspaces_paper_execution_anomalies_retrieve**](docs/V1Api.md#v1_workspaces_paper_execution_anomalies_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/execution-anomalies/ | 
 *V1Api* | [**v1_workspaces_paper_incidents_retrieve**](docs/V1Api.md#v1_workspaces_paper_incidents_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/incidents/ | 
+*V1Api* | [**v1_workspaces_paper_operations_status_retrieve**](docs/V1Api.md#v1_workspaces_paper_operations_status_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/operations/status/ | 
 *V1Api* | [**v1_workspaces_paper_portfolio_optimize_create**](docs/V1Api.md#v1_workspaces_paper_portfolio_optimize_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/portfolio/optimize/ | 
 *V1Api* | [**v1_workspaces_paper_portfolio_partial_update**](docs/V1Api.md#v1_workspaces_paper_portfolio_partial_update) | **PATCH** /api/v1/workspaces/{workspace_id}/paper/portfolio/ | 
 *V1Api* | [**v1_workspaces_paper_portfolio_retrieve**](docs/V1Api.md#v1_workspaces_paper_portfolio_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/portfolio/ | 

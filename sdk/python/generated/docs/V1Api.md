@@ -55,9 +55,18 @@ Method | HTTP request | Description
 [**v1_workspaces_api_tokens_revoke_create**](V1Api.md#v1_workspaces_api_tokens_revoke_create) | **POST** /api/v1/workspaces/{workspace_id}/api-tokens/{token_id}/revoke/ | 
 [**v1_workspaces_audit_export_retrieve**](V1Api.md#v1_workspaces_audit_export_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/audit/export/ | 
 [**v1_workspaces_audit_retrieve**](V1Api.md#v1_workspaces_audit_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/audit/ | 
+[**v1_workspaces_backtests_candle_range_retrieve**](V1Api.md#v1_workspaces_backtests_candle_range_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/candle-range/ | 
 [**v1_workspaces_backtests_compare_retrieve**](V1Api.md#v1_workspaces_backtests_compare_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/compare/ | 
 [**v1_workspaces_backtests_create**](V1Api.md#v1_workspaces_backtests_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/ | 
 [**v1_workspaces_backtests_data_quality_retrieve**](V1Api.md#v1_workspaces_backtests_data_quality_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/data-quality/ | 
+[**v1_workspaces_backtests_experiments_attach_create**](V1Api.md#v1_workspaces_backtests_experiments_attach_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/attach/ | 
+[**v1_workspaces_backtests_experiments_create**](V1Api.md#v1_workspaces_backtests_experiments_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/experiments/ | 
+[**v1_workspaces_backtests_experiments_export_retrieve**](V1Api.md#v1_workspaces_backtests_experiments_export_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/export/ | 
+[**v1_workspaces_backtests_experiments_pre_register_create**](V1Api.md#v1_workspaces_backtests_experiments_pre_register_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/experiments/pre-register/ | 
+[**v1_workspaces_backtests_experiments_retrieve**](V1Api.md#v1_workspaces_backtests_experiments_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/experiments/ | 
+[**v1_workspaces_backtests_experiments_retrieve2**](V1Api.md#v1_workspaces_backtests_experiments_retrieve2) | **GET** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/ | 
+[**v1_workspaces_backtests_experiments_verifications_retrieve**](V1Api.md#v1_workspaces_backtests_experiments_verifications_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verifications/ | 
+[**v1_workspaces_backtests_experiments_verify_create**](V1Api.md#v1_workspaces_backtests_experiments_verify_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verify/ | 
 [**v1_workspaces_backtests_portfolio_create**](V1Api.md#v1_workspaces_backtests_portfolio_create) | **POST** /api/v1/workspaces/{workspace_id}/backtests/portfolio/ | 
 [**v1_workspaces_backtests_portfolio_retrieve**](V1Api.md#v1_workspaces_backtests_portfolio_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/backtests/portfolio/ | 
 [**v1_workspaces_backtests_portfolio_retrieve2**](V1Api.md#v1_workspaces_backtests_portfolio_retrieve2) | **GET** /api/v1/workspaces/{workspace_id}/backtests/portfolio/{portfolio_id}/ | 
@@ -148,6 +157,7 @@ Method | HTTP request | Description
 [**v1_workspaces_paper_control_retrieve**](V1Api.md#v1_workspaces_paper_control_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/control/ | 
 [**v1_workspaces_paper_execution_anomalies_retrieve**](V1Api.md#v1_workspaces_paper_execution_anomalies_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/execution-anomalies/ | 
 [**v1_workspaces_paper_incidents_retrieve**](V1Api.md#v1_workspaces_paper_incidents_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/incidents/ | 
+[**v1_workspaces_paper_operations_status_retrieve**](V1Api.md#v1_workspaces_paper_operations_status_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/operations/status/ | 
 [**v1_workspaces_paper_portfolio_optimize_create**](V1Api.md#v1_workspaces_paper_portfolio_optimize_create) | **POST** /api/v1/workspaces/{workspace_id}/paper/portfolio/optimize/ | 
 [**v1_workspaces_paper_portfolio_partial_update**](V1Api.md#v1_workspaces_paper_portfolio_partial_update) | **PATCH** /api/v1/workspaces/{workspace_id}/paper/portfolio/ | 
 [**v1_workspaces_paper_portfolio_retrieve**](V1Api.md#v1_workspaces_paper_portfolio_retrieve) | **GET** /api/v1/workspaces/{workspace_id}/paper/portfolio/ | 
@@ -3705,6 +3715,79 @@ void (empty response body)
 
 [[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
 
+# **v1_workspaces_backtests_candle_range_retrieve**
+> v1_workspaces_backtests_candle_range_retrieve(workspace_id)
+
+Report the stored candle coverage for one instrument and timeframe.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_backtests_candle_range_retrieve(workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_backtests_candle_range_retrieve: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
 # **v1_workspaces_backtests_compare_retrieve**
 > v1_workspaces_backtests_compare_retrieve(workspace_id)
 
@@ -3901,6 +3984,600 @@ with aegis_generated.ApiClient(configuration) as api_client:
 
 Name | Type | Description  | Notes
 ------------- | ------------- | ------------- | -------------
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **v1_workspaces_backtests_experiments_attach_create**
+> v1_workspaces_backtests_experiments_attach_create(experiment_id, workspace_id)
+
+Attach a completed backtest run to a pre-registered experiment.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    experiment_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_backtests_experiments_attach_create(experiment_id, workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_backtests_experiments_attach_create: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **experiment_id** | **UUID**|  | 
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **v1_workspaces_backtests_experiments_create**
+> v1_workspaces_backtests_experiments_create(workspace_id)
+
+List registered research experiments and register a completed run.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_backtests_experiments_create(workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_backtests_experiments_create: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **v1_workspaces_backtests_experiments_export_retrieve**
+> v1_workspaces_backtests_experiments_export_retrieve(experiment_id, workspace_id)
+
+Download an archival JSON bundle or runs CSV for one experiment.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    experiment_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_backtests_experiments_export_retrieve(experiment_id, workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_backtests_experiments_export_retrieve: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **experiment_id** | **UUID**|  | 
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **v1_workspaces_backtests_experiments_pre_register_create**
+> v1_workspaces_backtests_experiments_pre_register_create(workspace_id)
+
+Pin a planned single backtest as an experiment before it has run.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_backtests_experiments_pre_register_create(workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_backtests_experiments_pre_register_create: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **v1_workspaces_backtests_experiments_retrieve**
+> v1_workspaces_backtests_experiments_retrieve(workspace_id)
+
+List registered research experiments and register a completed run.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_backtests_experiments_retrieve(workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_backtests_experiments_retrieve: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **v1_workspaces_backtests_experiments_retrieve2**
+> v1_workspaces_backtests_experiments_retrieve2(experiment_id, workspace_id)
+
+One registered experiment with its definition, hashes and metrics.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    experiment_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_backtests_experiments_retrieve2(experiment_id, workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_backtests_experiments_retrieve2: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **experiment_id** | **UUID**|  | 
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **v1_workspaces_backtests_experiments_verifications_retrieve**
+> v1_workspaces_backtests_experiments_verifications_retrieve(experiment_id, workspace_id)
+
+Stored verification history of one experiment, newest first.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    experiment_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_backtests_experiments_verifications_retrieve(experiment_id, workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_backtests_experiments_verifications_retrieve: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **experiment_id** | **UUID**|  | 
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **v1_workspaces_backtests_experiments_verify_create**
+> v1_workspaces_backtests_experiments_verify_create(experiment_id, workspace_id)
+
+Rerun an experiment's pinned backtest and report reproducibility.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    experiment_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_backtests_experiments_verify_create(experiment_id, workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_backtests_experiments_verify_create: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **experiment_id** | **UUID**|  | 
  **workspace_id** | **UUID**|  | 
 
 ### Return type
@@ -10550,6 +11227,79 @@ with aegis_generated.ApiClient(configuration) as api_client:
         api_instance.v1_workspaces_paper_incidents_retrieve(workspace_id)
     except Exception as e:
         print("Exception when calling V1Api->v1_workspaces_paper_incidents_retrieve: %s\n" % e)
+```
+
+
+
+### Parameters
+
+
+Name | Type | Description  | Notes
+------------- | ------------- | ------------- | -------------
+ **workspace_id** | **UUID**|  | 
+
+### Return type
+
+void (empty response body)
+
+### Authorization
+
+[cookieAuth](../README.md#cookieAuth)
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: Not defined
+
+### HTTP response details
+
+| Status code | Description | Response headers |
+|-------------|-------------|------------------|
+**200** | No response body |  -  |
+
+[[Back to top]](#) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to Model list]](../README.md#documentation-for-models) [[Back to README]](../README.md)
+
+# **v1_workspaces_paper_operations_status_retrieve**
+> v1_workspaces_paper_operations_status_retrieve(workspace_id)
+
+Return read-only health of autonomous paper operation for the workspace.
+
+### Example
+
+* Api Key Authentication (cookieAuth):
+
+```python
+import aegis_generated
+from aegis_generated.rest import ApiException
+from pprint import pprint
+
+# Defining the host is optional and defaults to http://localhost
+# See configuration.py for a list of all supported configuration parameters.
+configuration = aegis_generated.Configuration(
+    host = "http://localhost"
+)
+
+# The client must configure the authentication and authorization parameters
+# in accordance with the API server security policy.
+# Examples for each auth method are provided below, use the example that
+# satisfies your auth use case.
+
+# Configure API key authorization: cookieAuth
+configuration.api_key['cookieAuth'] = os.environ["API_KEY"]
+
+# Uncomment below to setup prefix (e.g. Bearer) for API key, if needed
+# configuration.api_key_prefix['cookieAuth'] = 'Bearer'
+
+# Enter a context with an instance of the API client
+with aegis_generated.ApiClient(configuration) as api_client:
+    # Create an instance of the API class
+    api_instance = aegis_generated.V1Api(api_client)
+    workspace_id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
+
+    try:
+        api_instance.v1_workspaces_paper_operations_status_retrieve(workspace_id)
+    except Exception as e:
+        print("Exception when calling V1Api->v1_workspaces_paper_operations_status_retrieve: %s\n" % e)
 ```
 
 
