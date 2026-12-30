@@ -495,6 +495,23 @@ python manage.py runserver 127.0.0.1:8000
 By default the backend uses SQLite (`backend/db.sqlite3`), so you can try the
 API without any services.
 
+To run backtests on this single-machine setup without Redis, Celery or Docker,
+start the backend with two extra environment variables:
+
+```bash
+# PowerShell: $env:AEGIS_CELERY_TASK_ALWAYS_EAGER="true"; $env:AEGIS_SANDBOX_LOCAL="true"
+export AEGIS_CELERY_TASK_ALWAYS_EAGER=true
+export AEGIS_SANDBOX_LOCAL=true
+python manage.py runserver 127.0.0.1:8000
+```
+
+Backtests then run inside the request instead of on a worker, and strategy code
+runs in a local child process (`LocalProcessSandboxRunner`) instead of the
+Docker sandbox. Long backtests block that request, so keep the worker setup
+below for anything but local use. The backtest form fills its date range from
+the candles that are actually stored for the chosen instrument and timeframe,
+and a "Use available range" button restores that range after manual edits.
+
 #### 2. Start the frontend
 
 In a second terminal:

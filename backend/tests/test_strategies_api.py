@@ -98,6 +98,24 @@ class StrategyListApiTests(StrategyApiTestCase):
             self.assertEqual(response.data[0]["workspace_id"], str(self.workspace.id))
             self.assertEqual(response.data[0]["description"], "Trend following.")
 
+    def test_list_reports_version_count(self):
+        empty = create_strategy(
+            workspace=self.workspace, name="Empty", created_by=self.owner
+        )
+        add_strategy_version(
+            strategy=self.strategy,
+            code="def generate_signals(prices, parameters):\n    return [0] * len(prices)\n",
+            parameters={},
+            created_by=self.owner,
+        )
+        self.authenticate(self.member)
+
+        response = self.client.get(self.list_url())
+
+        counts = {item["name"]: item["version_count"] for item in response.data}
+        self.assertEqual(counts, {"Momentum": 1, "Empty": 0})
+        self.assertEqual(empty.versions.count(), 0)
+
     def test_list_is_scoped_to_workspace(self):
         other = create_workspace(name="Other Desk", owner=self.outsider)
         create_strategy(workspace=other, name="Carry", created_by=self.outsider)

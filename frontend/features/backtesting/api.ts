@@ -2,6 +2,7 @@ import { apiFetch } from "@/lib/api";
 
 import type {
   BacktestBatch,
+  BacktestCandleRange,
   BacktestDataQuality,
   BacktestRun,
   BacktestRunSummary,
@@ -92,6 +93,17 @@ export function getBacktestDataQuality(
   });
   return apiFetch<BacktestDataQuality>(
     `/workspaces/${workspaceId}/backtests/data-quality/?${params.toString()}`,
+  );
+}
+
+export function getBacktestCandleRange(
+  workspaceId: string,
+  instrumentId: string,
+  timeframe: string,
+): Promise<BacktestCandleRange> {
+  const params = new URLSearchParams({ instrument_id: instrumentId, timeframe });
+  return apiFetch<BacktestCandleRange>(
+    `/workspaces/${workspaceId}/backtests/candle-range/?${params.toString()}`,
   );
 }
 

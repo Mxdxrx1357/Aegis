@@ -7,6 +7,10 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Backtest candle coverage endpoint. `GET
+  /api/v1/workspaces/{id}/backtests/candle-range/?instrument_id=&timeframe=`
+  reports the stored candle count and first/last timestamp for one instrument
+  and timeframe, and strategy payloads now include `version_count`.
 - Read-only live-trading readiness preflight (ADR 0092).
   `python manage.py live_trading_preflight [--json] [--strict]` checks the
   server live-trading gates, encryption-key presence, approval settings,
@@ -846,6 +850,17 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Fixed
 
+- The backtest form no longer starts with a fixed January 2025 date range that
+  predates the stored candles. It loads the stored coverage for the selected
+  instrument and timeframe, fills Start and End with the first and last
+  available candle in local time until the dates are edited, shows the
+  coverage with a "Use available range" button, and says so when no candles
+  are stored. The Strategy dropdown now defaults to the first strategy that
+  has a version instead of the first alphabetically, which could leave the
+  form on "No versions" and refuse to submit. The pending-runs note now
+  mentions the worker and the inline `AEGIS_CELERY_TASK_ALWAYS_EAGER` option,
+  and the README local setup explains running backtests without Redis, Celery
+  or Docker.
 - Experiment export, pre-registration and registry tests now compare metrics
   the way the active database stores them (refreshing from the database, or
   through `_normalize_metrics` for the verification report), so the suite

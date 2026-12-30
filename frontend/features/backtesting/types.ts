@@ -39,6 +39,14 @@ export type BacktestDataQuality = {
   stale: boolean;
 };
 
+export type BacktestCandleRange = {
+  instrument_id: string;
+  timeframe: string;
+  candle_count: number;
+  first_timestamp: string | null;
+  last_timestamp: string | null;
+};
+
 export type BacktestMetrics = {
   periods_per_year: number;
   initial_capital: string;

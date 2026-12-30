@@ -66,6 +66,7 @@ from .serializers import (
 )
 from .services import (
     BacktestExecutionError,
+    backtest_candle_range,
     backtest_data_quality,
     create_backtest_run,
     verify_backtest_run,
@@ -512,6 +513,29 @@ class BacktestDataQualityView(APIView):
                 start=start,
                 end=end,
             )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        return Response(report)
+
+
+class BacktestCandleRangeView(APIView):
+    """Report the stored candle coverage for one instrument and timeframe."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id):
+        get_membership_or_404(request.user, workspace_id)
+        instrument_id = request.query_params.get("instrument_id")
+        timeframe = request.query_params.get("timeframe")
+        if not instrument_id or not timeframe:
+            raise DRFValidationError(
+                {"detail": "instrument_id and timeframe are required."}
+            )
+        instrument = Instrument.objects.filter(pk=instrument_id).first()
+        if instrument is None:
+            raise DRFValidationError({"instrument_id": "Instrument not found."})
+        try:
+            report = backtest_candle_range(instrument=instrument, timeframe=timeframe)
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(report)

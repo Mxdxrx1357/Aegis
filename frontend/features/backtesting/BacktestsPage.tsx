@@ -1,7 +1,7 @@
 "use client";
 
 import Page from "@/components/Page";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
@@ -19,6 +19,7 @@ import {
   compareBacktests,
   createBacktest,
   getBacktest,
+  getBacktestCandleRange,
   getBacktestDataQuality,
   listAllInstruments,
   listBacktests,
@@ -26,6 +27,7 @@ import {
   verifyBacktest,
 } from "./api";
 import type {
+  BacktestCandleRange,
   BacktestDataQuality,
   BacktestRun,
   BacktestRunSummary,
@@ -46,6 +48,37 @@ function toIso(local: string): string {
     throw new Error("Enter valid start and end dates.");
   }
   return date.toISOString();
+}
+
+function toLocalInput(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function formatTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function rangeFromCoverage(range: BacktestCandleRange): {
+  start: string;
+  end: string;
+} | null {
+  if (range.candle_count < 2 || !range.first_timestamp || !range.last_timestamp) {
+    return null;
+  }
+  const start = toLocalInput(range.first_timestamp);
+  const end = toLocalInput(range.last_timestamp);
+  return start && end ? { start, end } : null;
 }
 
 function percent(value: number | null | undefined, digits = 2): string {
@@ -145,8 +178,11 @@ export default function BacktestsPage() {
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
   const [timeframe, setTimeframe] = useState("1h");
-  const [start, setStart] = useState("2025-01-01T00:00");
-  const [end, setEnd] = useState("2025-01-02T00:00");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
+  const datesEditedRef = useRef(false);
+  const [candleRange, setCandleRange] = useState<BacktestCandleRange | null>(null);
+  const [candleRangeError, setCandleRangeError] = useState<string | null>(null);
   const [initialCapital, setInitialCapital] = useState("10000");
   const [feeRate, setFeeRate] = useState("0.001");
   const [slippageBps, setSlippageBps] = useState("0");
@@ -211,6 +247,7 @@ export default function BacktestsPage() {
   }, [user]);
 
   useEffect(() => {
+    datesEditedRef.current = false;
     setStrategies([]);
     setStrategyId("");
     setVersions([]);
@@ -226,7 +263,13 @@ export default function BacktestsPage() {
       .then((list) => {
         if (!active) return;
         setStrategies(list);
-        setStrategyId(list[0]?.id ?? "");
+        // Prefer a strategy that already has a version; a brand-new strategy
+        // with no versions cannot be backtested.
+        setStrategyId(
+          list.find((item) => (item.version_count ?? 0) > 0)?.id ??
+            list[0]?.id ??
+            "",
+        );
       })
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
@@ -286,6 +329,40 @@ export default function BacktestsPage() {
       active = false;
     };
   }, [user, instrumentId]);
+
+  useEffect(() => {
+    setCandleRange(null);
+    setCandleRangeError(null);
+    if (!user || !workspaceId || !instrumentId) return;
+    let active = true;
+    getBacktestCandleRange(workspaceId, instrumentId, timeframe)
+      .then((range) => {
+        if (!active) return;
+        setCandleRange(range);
+        const covered = rangeFromCoverage(range);
+        if (covered && !datesEditedRef.current) {
+          setStart(covered.start);
+          setEnd(covered.end);
+        }
+      })
+      .catch((error) => {
+        if (active) setCandleRangeError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, workspaceId, instrumentId, timeframe]);
+
+  function applyCoverageRange() {
+    if (!candleRange) return;
+    const covered = rangeFromCoverage(candleRange);
+    if (!covered) return;
+    datesEditedRef.current = false;
+    setStart(covered.start);
+    setEnd(covered.end);
+    setDataQuality(null);
+    setDataQualityError(null);
+  }
 
   useEffect(() => {
     if (!user || !workspaceId || (!hasActiveRuns && !selectedIsActive)) return;
@@ -531,7 +608,10 @@ export default function BacktestsPage() {
                         id="bt-start"
                         type="datetime-local"
                         value={start}
-                        onChange={(event) => setStart(event.target.value)}
+                        onChange={(event) => {
+                          datesEditedRef.current = true;
+                          setStart(event.target.value);
+                        }}
                       />
                     </div>
                     <div className="field">
@@ -540,7 +620,10 @@ export default function BacktestsPage() {
                         id="bt-end"
                         type="datetime-local"
                         value={end}
-                        onChange={(event) => setEnd(event.target.value)}
+                        onChange={(event) => {
+                          datesEditedRef.current = true;
+                          setEnd(event.target.value);
+                        }}
                       />
                     </div>
                     <div className="field">
@@ -586,6 +669,43 @@ export default function BacktestsPage() {
                       />
                     </div>
                   </div>
+                  {candleRange ? (
+                    rangeFromCoverage(candleRange) ? (
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: 8,
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                        }}
+                      >
+                        <p className="muted" style={{ margin: 0 }}>
+                          Stored candles ({candleRange.timeframe}):{" "}
+                          {formatTimestamp(candleRange.first_timestamp as string)} →{" "}
+                          {formatTimestamp(candleRange.last_timestamp as string)} (
+                          {candleRange.candle_count} candles)
+                        </p>
+                        <button
+                          type="button"
+                          className="ghost"
+                          onClick={applyCoverageRange}
+                        >
+                          Use available range
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="muted">
+                        {candleRange.candle_count === 0
+                          ? `No candles stored for this instrument and timeframe yet. Pick another timeframe or fetch market data first.`
+                          : `Only one candle stored for this instrument and timeframe; at least two are needed.`}
+                      </p>
+                    )
+                  ) : null}
+                  {candleRangeError ? (
+                    <p className="muted">
+                      Could not load stored candle coverage: {candleRangeError}
+                    </p>
+                  ) : null}
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                     <button type="button" onClick={handleDataQuality}>
                       Check data quality
@@ -611,6 +731,13 @@ export default function BacktestsPage() {
 
               <section className="card">
                 <h2>Backtest runs</h2>
+                {hasActiveRuns ? (
+                  <p className="muted">
+                    Pending runs need a Celery worker: start Redis and a worker
+                    process, or run the backend with
+                    AEGIS_CELERY_TASK_ALWAYS_EAGER=true to run backtests inline.
+                  </p>
+                ) : null}
                 {runs.length === 0 ? (
                   <p className="muted">No backtest runs in this workspace yet.</p>
                 ) : (

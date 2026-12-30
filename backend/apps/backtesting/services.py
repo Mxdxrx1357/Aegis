@@ -912,3 +912,30 @@ def backtest_data_quality(*, instrument, timeframe, start, end):
         "last_timestamp": last_timestamp.isoformat() if last_timestamp else None,
         "stale": stale,
     }
+
+
+def backtest_candle_range(*, instrument, timeframe):
+    """Return stored candle coverage for one instrument and timeframe.
+
+    Used by the backtest form to prefill a range that has data instead of a
+    hard-coded date that may predate every stored candle.
+    """
+    from django.db.models import Count, Max, Min
+
+    from apps.markets.models import Candle
+
+    if timeframe not in TIMEFRAME_STEPS:
+        raise ValidationError({"timeframe": "Unknown timeframe."})
+
+    summary = Candle.objects.filter(
+        instrument=instrument, timeframe=timeframe
+    ).aggregate(count=Count("id"), first=Min("timestamp"), last=Max("timestamp"))
+    first = summary["first"]
+    last = summary["last"]
+    return {
+        "instrument_id": str(instrument.id),
+        "timeframe": timeframe,
+        "candle_count": summary["count"],
+        "first_timestamp": first.isoformat() if first else None,
+        "last_timestamp": last.isoformat() if last else None,
+    }

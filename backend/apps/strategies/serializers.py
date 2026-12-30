@@ -16,6 +16,10 @@ class StrategySerializer(serializers.ModelSerializer):
 
     workspace_id = serializers.UUIDField(read_only=True)
     created_by_id = serializers.UUIDField(read_only=True, allow_null=True)
+    version_count = serializers.SerializerMethodField()
+
+    def get_version_count(self, obj) -> int:
+        return obj.versions.count()
 
     class Meta:
         model = Strategy
@@ -25,6 +29,7 @@ class StrategySerializer(serializers.ModelSerializer):
             "name",
             "description",
             "created_by_id",
+            "version_count",
             "created_at",
             "updated_at",
         ]

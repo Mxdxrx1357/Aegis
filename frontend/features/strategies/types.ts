@@ -33,6 +33,7 @@ export type Strategy = {
   name: string;
   description: string;
   created_by_id: string | null;
+  version_count?: number;
   created_at: string;
   updated_at: string;
 };

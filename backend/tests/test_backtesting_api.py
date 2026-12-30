@@ -526,3 +526,59 @@ class BacktestCacheInvalidationTests(BacktestingTestCase):
         self.assertEqual(changed.status_code, status.HTTP_202_ACCEPTED)
         self.assertFalse(changed.data["cached"])
         self.assertNotEqual(changed.data["id"], first.data["id"])
+
+
+class BacktestCandleRangeTests(BacktestingTestCase):
+    def range_url(self, workspace=None):
+        return reverse(
+            "backtesting:candle-range",
+            kwargs={"workspace_id": (workspace or self.workspace).id},
+        )
+
+    def test_reports_first_and_last_stored_candle(self):
+        self.client.force_authenticate(user=self.member)
+        response = self.client.get(
+            self.range_url(),
+            {"instrument_id": str(self.instrument.id), "timeframe": "1h"},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["candle_count"], 4)
+        self.assertEqual(response.data["first_timestamp"], "2025-01-01T00:00:00+00:00")
+        self.assertEqual(response.data["last_timestamp"], "2025-01-01T03:00:00+00:00")
+
+    def test_reports_empty_timeframe_without_candles(self):
+        self.client.force_authenticate(user=self.viewer)
+        response = self.client.get(
+            self.range_url(),
+            {"instrument_id": str(self.instrument.id), "timeframe": "1d"},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["candle_count"], 0)
+        self.assertIsNone(response.data["first_timestamp"])
+        self.assertIsNone(response.data["last_timestamp"])
+
+    def test_rejects_bad_input(self):
+        self.client.force_authenticate(user=self.member)
+        missing = self.client.get(self.range_url())
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        unknown = self.client.get(
+            self.range_url(),
+            {"instrument_id": str(self.instrument.id), "timeframe": "2h"},
+        )
+        self.assertEqual(unknown.status_code, status.HTTP_400_BAD_REQUEST)
+        bad_instrument = self.client.get(
+            self.range_url(),
+            {
+                "instrument_id": "00000000-0000-0000-0000-000000000000",
+                "timeframe": "1h",
+            },
+        )
+        self.assertEqual(bad_instrument.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_outsider_cannot_read_range(self):
+        self.client.force_authenticate(user=self.outsider)
+        response = self.client.get(
+            self.range_url(),
+            {"instrument_id": str(self.instrument.id), "timeframe": "1h"},
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
