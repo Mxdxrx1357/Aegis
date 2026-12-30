@@ -18,6 +18,20 @@ from .services import (
 logger = logging.getLogger(__name__)
 
 
+def prune_old_backtest_runs(*, retention_days=None, now=None, dry_run=False) -> int:
+    """Delete unpinned old backtest runs according to BACKTEST_RUN_RETENTION_DAYS."""
+    from .retention import prune_old_backtest_runs as prune
+
+    return prune(retention_days=retention_days, now=now, dry_run=dry_run)
+
+
+def prune_old_experiments(*, retention_days=None, now=None, dry_run=False) -> int:
+    """Delete old experiments according to EXPERIMENT_RETENTION_DAYS."""
+    from .retention import prune_old_experiments as prune
+
+    return prune(retention_days=retention_days, now=now, dry_run=dry_run)
+
+
 class BacktestQueueError(RuntimeError):
     """The backtest could not be sent to the worker queue."""
 

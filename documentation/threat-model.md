@@ -445,7 +445,11 @@ completed run that hashes to the registered definition, and every sweep or
 walk-forward study is pinned as one batch-level experiment whose verification
 reruns every completed run and compares the rebuilt batch summary with the
 registered snapshot (`backend/tests/test_experiment_preregistration.py`).
-Market data from every
+Experiments can be archived as checksummed JSON bundles or runs CSV through
+the download API or the `export_experiment` command, and every export is
+audited; piling up old research rows is bounded by opt-in retention that never
+deletes runs pinned by an experiment or pinned batch
+(`backend/tests/test_experiment_export_retention.py`). Market data from every
 provider passes one adapter contract (ADR 0084): rows are validated,
 timezone-aware UTC, oldest first and inside the requested window, adapters
 never write to the database and provider failures raise a single error type,

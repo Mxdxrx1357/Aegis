@@ -578,6 +578,12 @@ PAPER_DRIFT_AUTO_PAUSE_ENABLED = os.environ.get(
 REPORTING_MAX_ROWS = int(os.environ.get("REPORTING_MAX_ROWS", "10000"))
 AUDIT_LOG_RETENTION_DAYS = int(os.environ.get("AUDIT_LOG_RETENTION_DAYS", "365"))
 CANDLE_RETENTION_DAYS = int(os.environ.get("CANDLE_RETENTION_DAYS", "0"))
+# 0 keeps the records forever. Experiments are archival research evidence;
+# pinned runs are never pruned while the experiment that references them exists.
+EXPERIMENT_RETENTION_DAYS = int(os.environ.get("EXPERIMENT_RETENTION_DAYS", "0"))
+BACKTEST_RUN_RETENTION_DAYS = int(
+    os.environ.get("BACKTEST_RUN_RETENTION_DAYS", "0")
+)
 PAPER_EQUITY_SNAPSHOT_RETENTION_DAYS = int(
     os.environ.get("PAPER_EQUITY_SNAPSHOT_RETENTION_DAYS", "0")
 )

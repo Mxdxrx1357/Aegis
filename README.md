@@ -194,6 +194,17 @@ process. Aegis separates them:
   metrics snapshot, and `POST .../experiments/{id}/verify/` reruns the pinned
   backtest (or every completed run in a batch) and reports whether the result
   reproduces or the data, engine version, definition or stored result changed.
+- Experiment archival and retention: `GET .../experiments/{id}/export/`
+  downloads a self-contained JSON bundle (definition, fingerprint, data hash,
+  metrics snapshot, each pinned run and the latest verification report) or
+  the runs as CSV with `?format=csv`; a SHA-256 checksum in the body and the
+  `X-Aegis-Bundle-Checksum` header detects edits, and every export is audited.
+  `python manage.py export_experiment <id> [--format json|csv] [--output PATH]
+  [--verify]` exports from a shell. `BACKTEST_RUN_RETENTION_DAYS` and
+  `EXPERIMENT_RETENTION_DAYS` (both `0` by default, meaning keep forever) let
+  the scheduled retention pass prune old terminal runs and experiments; runs
+  pinned by an experiment or pinned batch are protected, and pruning is
+  audited per workspace.
 
 ### Paper trading
 
@@ -704,6 +715,8 @@ development only.
 | `PAPER_DRIFT_MIN_TRADES` | `5` | Minimum paper trades before drift checks run. |
 | `PAPER_DRIFT_AUTO_PAUSE_ENABLED` | `false` | Auto-pause links when drift is detected. |
 | `REPORTING_MAX_ROWS` | `10000` | Maximum rows in one CSV report. |
+| `BACKTEST_RUN_RETENTION_DAYS` | `0` | Days before unpinned terminal backtest runs are pruned. `0` keeps them forever; pinned runs are never pruned. |
+| `EXPERIMENT_RETENTION_DAYS` | `0` | Days before research experiments are pruned. `0` keeps them forever. |
 | `REQUIRE_EMAIL_VERIFICATION` | `false` | Require a verified email before login. |
 | `EMAIL_VERIFICATION_TTL_HOURS` | `24` | Verification link lifetime in hours. |
 | `TWO_FACTOR_ISSUER` | `Aegis` | Issuer name in the authenticator URI. |
@@ -796,6 +809,15 @@ sync and batch verification:
 
 ```bash
 python manage.py test tests.test_experiment_preregistration
+```
+
+The experiment export and retention suite covers run and batch bundles,
+checksum tampering, CSV rendering, the download API and permissions, the
+`export_experiment` command, default-off retention, protection of pinned runs
+and the combined retention pass:
+
+```bash
+python manage.py test tests.test_experiment_export_retention
 ```
 
 The opt-in Docker test builds the image and runs one real backtest. It is
@@ -1079,6 +1101,7 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/pre-register/` | Pin a planned single backtest before any run exists (same fields as backtest submission plus optional `name`, `hypothesis`); returns the pre-registered experiment |
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/attach/` | Attach a completed run (`run_id`) to a pre-registered experiment; rejected with `400` unless the run's fingerprint matches |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/` | One experiment with its kind, state, definition, hashes and metrics snapshot |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/export/` | Download an archival bundle (`format=json`, default) or runs CSV (`format=csv`) as an attachment with an `X-Aegis-Bundle-Checksum` header; audited as `experiment.exported` |
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verify/` | Rerun the pinned backtest or every completed run in a pinned batch and report whether the experiment reproduces |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account. Optional `slippage_bps`, `spread_bps`, `fill_delay_seconds`, `volume_limit_pct` |

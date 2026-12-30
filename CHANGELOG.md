@@ -7,6 +7,19 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Experiment export bundles and retention policy (Phase 12 follow-up,
+  ADR 0088). `GET .../backtests/experiments/{id}/export/` downloads a
+  self-contained JSON bundle (definition, fingerprint, data hash, metrics,
+  per-run snapshots and latest verification report) or its runs as CSV
+  (`?format=csv`), with an `X-Aegis-Bundle-Checksum` header whose SHA-256
+  checksum detects edits; every export is audited as `experiment.exported`.
+  `python manage.py export_experiment <id> [--format json|csv] [--output PATH]
+  [--verify]` does the same from the command line. `BACKTEST_RUN_RETENTION_DAYS`
+  and `EXPERIMENT_RETENTION_DAYS` (default `0`, off) drive pruning in the
+  scheduled retention pass: only terminal runs are deleted, runs pinned by an
+  experiment (or in a pinned batch) are protected, and pruning is audited per
+  workspace (`backtest.runs_pruned`, `experiment.pruned`). Tests:
+  `backend/tests/test_experiment_export_retention.py`.
 - Pre-registered and batch-level research experiments (Phase 12 follow-up,
   ADR 0087). `pre_register_experiment` pins a planned backtest (definition,
   engine version, current candle data hash, hypothesis) before any run exists

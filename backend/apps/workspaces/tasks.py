@@ -91,7 +91,8 @@ def backup_restore_drill_task() -> dict:
 @shared_task(ignore_result=True)
 @scheduled_job
 def run_data_retention() -> int:
-    """Delete old candles, equity snapshots and audit logs in one pass."""
+    """Delete old candles, equity snapshots, experiments, runs and audit logs."""
+    from apps.backtesting.tasks import prune_old_backtest_runs, prune_old_experiments
     from apps.markets.tasks import prune_old_candles
     from apps.paper_trading.tasks import prune_old_equity_snapshots
     from .services import cleanup_old_audit_logs
@@ -99,5 +100,8 @@ def run_data_retention() -> int:
     deleted = 0
     deleted += prune_old_candles() or 0
     deleted += prune_old_equity_snapshots() or 0
+    # Experiments first so runs they pin become eligible in the same pass.
+    deleted += prune_old_experiments() or 0
+    deleted += prune_old_backtest_runs() or 0
     deleted += cleanup_old_audit_logs() or 0
     return deleted

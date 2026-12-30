@@ -28,6 +28,12 @@ from .batches import (
     create_portfolio_backtest,
     create_walk_forward,
 )
+from .experiment_export import (
+    bundle_filename,
+    bundle_json,
+    bundle_runs_csv,
+    export_experiment_bundle,
+)
 from .experiments import (
     attach_experiment_run,
     pre_register_experiment,
@@ -659,6 +665,46 @@ class ExperimentAttachView(APIView):
         payload = ExperimentSerializer(experiment).data
         payload["attached"] = experiment.run_id is not None
         return Response(payload)
+
+
+class ExperimentExportView(APIView):
+    """Download an archival JSON bundle or runs CSV for one experiment."""
+
+    # We use ?format= ourselves, so bypass DRF content negotiation.
+    format_kwarg = None
+
+    def perform_content_negotiation(self, request, force=False):
+        from rest_framework.renderers import JSONRenderer
+
+        return JSONRenderer(), "application/json"
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, experiment_id):
+        get_membership_or_404(request.user, workspace_id)
+        experiment = (
+            Experiment.objects.filter(workspace_id=workspace_id, pk=experiment_id)
+            .select_related("workspace")
+            .first()
+        )
+        if experiment is None:
+            raise NotFound("Experiment not found.")
+        fmt = (request.query_params.get("format") or "json").lower()
+        if fmt not in ("json", "csv"):
+            raise DRFValidationError({"format": "Use json or csv."})
+        bundle = export_experiment_bundle(experiment, actor=request.user)
+        if fmt == "csv":
+            payload = bundle_runs_csv(bundle)
+            content_type = "text/csv; charset=utf-8"
+        else:
+            payload = bundle_json(bundle)
+            content_type = "application/json; charset=utf-8"
+        response = HttpResponse(payload, content_type=content_type)
+        response["Content-Disposition"] = (
+            f'attachment; filename="{bundle_filename(experiment, fmt)}"'
+        )
+        response["X-Aegis-Bundle-Checksum"] = bundle["checksum"]
+        return response
 
 
 class ExperimentVerifyView(APIView):

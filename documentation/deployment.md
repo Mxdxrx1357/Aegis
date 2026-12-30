@@ -782,6 +782,29 @@ entries and anchor mismatches, and exits with status 1 when any issue is found.
 entries and records the pruned boundary, so normal retention stays clean.
 The check is read-only.
 
+Archive registered research experiments as self-contained, checksummed
+bundles for off-database audit, and optionally prune old research rows:
+
+```bash
+python manage.py export_experiment <experiment-uuid> --output backups/experiment.json
+python manage.py export_experiment <experiment-uuid> --format csv --output backups/runs.csv
+python manage.py export_experiment <experiment-uuid> --verify --output backups/experiment.json
+```
+
+`export_experiment` writes a JSON bundle with the definition, fingerprint,
+data hash, metrics snapshot, per-run snapshots and latest verification report
+(or a runs CSV), audited as `experiment.exported`; `--verify` reruns the
+pinned backtest(s) first and embeds the fresh report. The bundle body carries
+a SHA-256 `checksum`, also sent as `X-Aegis-Bundle-Checksum` by the download
+API. The scheduled retention pass runs `prune_old_experiments` and
+`prune_old_backtest_runs`; both are off by default
+(`EXPERIMENT_RETENTION_DAYS=0`, `BACKTEST_RUN_RETENTION_DAYS=0`). When set,
+only terminal backtest runs older than the window are deleted, and runs pinned
+by an experiment or in a pinned batch are protected while that experiment
+exists. Deleting experiments never deletes runs; pinned runs become eligible
+on a later pass. Each pruning run audits `experiment.pruned` and
+`backtest.runs_pruned` per workspace.
+
 ## 10. Password reset and transactional email
 
 Set the SMTP variables in `.env` before users need password reset or workspace
