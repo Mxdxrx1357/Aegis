@@ -449,7 +449,11 @@ Experiments can be archived as checksummed JSON bundles or runs CSV through
 the download API or the `export_experiment` command, and every export is
 audited; piling up old research rows is bounded by opt-in retention that never
 deletes runs pinned by an experiment or pinned batch
-(`backend/tests/test_experiment_export_retention.py`). Market data from every
+(`backend/tests/test_experiment_export_retention.py`). Every verification is
+also stored as an `ExperimentVerification` row with the caller, so the
+backtests page shows a reproducibility badge and the full verification
+history without trusting audit metadata parsing
+(`backend/tests/test_experiment_verification_history.py`). Market data from every
 provider passes one adapter contract (ADR 0084): rows are validated,
 timezone-aware UTC, oldest first and inside the requested window, adapters
 never write to the database and provider failures raise a single error type,

@@ -153,6 +153,57 @@ export type PortfolioBacktest = {
   created_at: string;
 };
 
+export type ExperimentVerification = {
+  id: number;
+  experiment_id: string;
+  kind: string;
+  reproducible: boolean;
+  run_available: boolean;
+  definition_changed: boolean;
+  matched: boolean;
+  data_changed: boolean;
+  engine_changed: boolean;
+  changed_fields: string[];
+  report: Record<string, unknown> & { reason?: string };
+  verified_by_id: string | null;
+  created_at: string;
+};
+
+export type Experiment = {
+  id: string;
+  workspace_id: string;
+  kind: "run" | "batch";
+  state: "pre_registered" | "registered";
+  name: string;
+  hypothesis: string;
+  fingerprint: string;
+  definition: Record<string, unknown>;
+  data_hash: string;
+  engine_version: string;
+  run_id: string | null;
+  batch_id: string | null;
+  metrics: Record<string, unknown>;
+  created_by_id: string | null;
+  created_at: string;
+  updated_at: string;
+  last_verification: ExperimentVerification | null;
+};
+
+export type ExperimentVerifyResult = {
+  experiment_id: string;
+  fingerprint: string;
+  reproducible: boolean;
+  run_available: boolean;
+  definition_changed: boolean;
+  matched: boolean;
+  changed_fields: string[];
+  data_changed: boolean;
+  engine_changed: boolean;
+  reason: string;
+  kind: string;
+  verification_id: number;
+};
+
 export type CreateBacktestInput = {
   strategy_id: string;
   version_id: string;

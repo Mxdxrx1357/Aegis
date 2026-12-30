@@ -8,6 +8,9 @@ import type {
   BacktestVerifyResult,
   CorporateAction,
   CreateBacktestInput,
+  Experiment,
+  ExperimentVerification,
+  ExperimentVerifyResult,
   Instrument,
   PortfolioBacktest,
 } from "./types";
@@ -99,6 +102,29 @@ export function verifyBacktest(
   return apiFetch<BacktestVerifyResult>(
     `/workspaces/${workspaceId}/backtests/${runId}/verify/`,
     { method: "POST" },
+  );
+}
+
+export function listExperiments(workspaceId: string): Promise<Experiment[]> {
+  return apiFetch<Experiment[]>(`/workspaces/${workspaceId}/backtests/experiments/`);
+}
+
+export function verifyExperiment(
+  workspaceId: string,
+  experimentId: string,
+): Promise<ExperimentVerifyResult> {
+  return apiFetch<ExperimentVerifyResult>(
+    `/workspaces/${workspaceId}/backtests/experiments/${experimentId}/verify/`,
+    { method: "POST" },
+  );
+}
+
+export function listExperimentVerifications(
+  workspaceId: string,
+  experimentId: string,
+): Promise<ExperimentVerification[]> {
+  return apiFetch<ExperimentVerification[]>(
+    `/workspaces/${workspaceId}/backtests/experiments/${experimentId}/verifications/`,
   );
 }
 

@@ -205,6 +205,15 @@ process. Aegis separates them:
   the scheduled retention pass prune old terminal runs and experiments; runs
   pinned by an experiment or pinned batch are protected, and pruning is
   audited per workspace.
+- Reproducibility in the UI and a stored verification history: the backtests
+  page lists workspace experiments with a badge (`Not verified`,
+  `Reproducible` or `Drift detected`) from the newest stored report, shows the
+  definition details, metrics snapshot and export links, runs `Rerun and
+  verify`, and renders the full history table (time, changed fields, data /
+  engine flags, verifier, reason). Every verification is stored as an
+  `ExperimentVerification` row and listed newest first by
+  `GET .../experiments/{id}/verifications/`; experiment payloads include
+  `last_verification`.
 
 ### Paper trading
 
@@ -820,6 +829,15 @@ and the combined retention pass:
 python manage.py test tests.test_experiment_export_retention
 ```
 
+The verification history suite covers stored reports per call, actor and
+system attribution, drift and missing-result flags, the history API and
+permissions, the `last_verification` badge payload, batch reports and cascade
+deletion:
+
+```bash
+python manage.py test tests.test_experiment_verification_history
+```
+
 The opt-in Docker test builds the image and runs one real backtest. It is
 skipped unless `AEGIS_TEST_DOCKER=1` is set:
 
@@ -1100,7 +1118,8 @@ rate limited per IP. Candle reads are rate limited per user.
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/` | Register a completed run (`run_id`) or a sweep/walk-forward batch (`batch_id`) with optional `name`, `hypothesis`. Exactly one target is required; an existing fingerprint returns the experiment with `created: false` (`200`) instead of a duplicate |
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/pre-register/` | Pin a planned single backtest before any run exists (same fields as backtest submission plus optional `name`, `hypothesis`); returns the pre-registered experiment |
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/attach/` | Attach a completed run (`run_id`) to a pre-registered experiment; rejected with `400` unless the run's fingerprint matches |
-| GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/` | One experiment with its kind, state, definition, hashes and metrics snapshot |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/` | One experiment with its kind, state, definition, hashes, metrics snapshot and `last_verification` |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verifications/` | Stored verification history for the experiment, newest first |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/export/` | Download an archival bundle (`format=json`, default) or runs CSV (`format=csv`) as an attachment with an `X-Aegis-Bundle-Checksum` header; audited as `experiment.exported` |
 | POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verify/` | Rerun the pinned backtest or every completed run in a pinned batch and report whether the experiment reproduces |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts |

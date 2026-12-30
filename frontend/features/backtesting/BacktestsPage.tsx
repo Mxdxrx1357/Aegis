@@ -8,6 +8,7 @@ import AppHeader from "@/components/AppHeader";
 import CommentsPanel from "@/features/collaboration/CommentsPanel";
 import ShareLinkButton from "@/features/collaboration/ShareLinkButton";
 import BatchBacktests from "./BatchBacktests";
+import ExperimentsPanel from "./ExperimentsPanel";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
@@ -659,6 +660,8 @@ export default function BacktestsPage() {
                   </>
                 )}
               </section>
+
+              <ExperimentsPanel workspaceId={workspaceId} />
 
               {compareError ? (
                 <p className="error" role="alert">{compareError}</p>

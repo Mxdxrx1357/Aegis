@@ -5,7 +5,13 @@ from rest_framework import serializers
 
 from apps.markets.models import Candle
 
-from .models import BacktestBatch, BacktestRun, Experiment, PortfolioBacktest
+from .models import (
+    BacktestBatch,
+    BacktestRun,
+    Experiment,
+    ExperimentVerification,
+    PortfolioBacktest,
+)
 
 
 class BacktestRunListSerializer(serializers.ModelSerializer):
@@ -277,10 +283,34 @@ class PortfolioBacktestSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+class ExperimentVerificationSerializer(serializers.ModelSerializer):
+    """One stored verification report with its reproducibility flags."""
+
+    class Meta:
+        model = ExperimentVerification
+        fields = [
+            "id",
+            "experiment_id",
+            "kind",
+            "reproducible",
+            "run_available",
+            "definition_changed",
+            "matched",
+            "data_changed",
+            "engine_changed",
+            "changed_fields",
+            "report",
+            "verified_by_id",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
 class ExperimentSerializer(serializers.ModelSerializer):
     """A registered research experiment with its pinned definition and result."""
 
     state = serializers.SerializerMethodField()
+    last_verification = serializers.SerializerMethodField()
 
     class Meta:
         model = Experiment
@@ -301,6 +331,7 @@ class ExperimentSerializer(serializers.ModelSerializer):
             "created_by_id",
             "created_at",
             "updated_at",
+            "last_verification",
         ]
         read_only_fields = fields
 
@@ -309,6 +340,19 @@ class ExperimentSerializer(serializers.ModelSerializer):
         if obj.kind == Experiment.Kind.BATCH:
             return "registered" if obj.metrics else "pre_registered"
         return "registered" if obj.run_id is not None else "pre_registered"
+
+    def get_last_verification(self, obj):
+        """Return the newest stored verification report, if any."""
+        prefetched = getattr(obj, "latest_verifications", None)
+        if prefetched is not None:
+            latest = prefetched[0] if prefetched else None
+        else:
+            latest = obj.verifications.order_by("-created_at", "-id").first()
+        return (
+            ExperimentVerificationSerializer(latest).data
+            if latest is not None
+            else None
+        )
 
 
 class ExperimentRegisterSerializer(serializers.Serializer):

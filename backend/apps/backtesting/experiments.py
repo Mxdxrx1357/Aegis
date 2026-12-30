@@ -37,7 +37,7 @@ from django.db import IntegrityError, transaction
 from apps.workspaces.models import Workspace
 from apps.workspaces.services import record_audit_event
 
-from .models import BacktestBatch, BacktestRun, Experiment
+from .models import BacktestBatch, BacktestRun, Experiment, ExperimentVerification
 from .services import (
     _candle_fingerprint,
     _normalise_parameter,
@@ -638,8 +638,13 @@ def sync_batch_experiment(batch: BacktestBatch) -> int:
         updated += 1
     return updated
 
-def verify_experiment(experiment: Experiment, *, runner) -> dict:
-    """Rerun a pinned experiment and report whether it still reproduces."""
+def verify_experiment(experiment: Experiment, *, runner, actor=None) -> dict:
+    """Rerun a pinned experiment and report whether it still reproduces.
+
+    Each report is stored as an ``ExperimentVerification`` row (with the
+    caller in ``verified_by`` when given) and audited as
+    ``experiment.verified``; the response also carries ``verification_id``.
+    """
     # Load the pinned record from the database so a caller holding an older
     # in-memory experiment never verifies stale inputs.
     fresh = Experiment.objects.filter(pk=experiment.pk).first()
@@ -654,13 +659,28 @@ def verify_experiment(experiment: Experiment, *, runner) -> dict:
         result = _verify_batch_experiment(experiment, runner=runner)
     else:
         result = _verify_run_experiment(experiment, runner=runner)
+    stored_report = json.loads(json.dumps(result, default=str))
+    verification = ExperimentVerification.objects.create(
+        experiment=experiment,
+        kind=result.get("kind", Experiment.Kind.RUN),
+        reproducible=bool(result["reproducible"]),
+        run_available=bool(result["run_available"]),
+        definition_changed=bool(result["definition_changed"]),
+        matched=bool(result["matched"]),
+        data_changed=bool(result["data_changed"]),
+        engine_changed=bool(result["engine_changed"]),
+        changed_fields=list(result["changed_fields"]),
+        report=stored_report,
+        verified_by=actor if getattr(actor, "pk", None) else None,
+    )
     record_audit_event(
         workspace=experiment.workspace,
         action="experiment.verified",
-        actor=None,
+        actor=verification.verified_by,
         target_type="experiment",
         target_id=str(experiment.id),
         metadata={
+            "verification_id": verification.id,
             "fingerprint": experiment.fingerprint,
             "kind": result.get("kind", Experiment.Kind.RUN),
             "reproducible": result["reproducible"],
@@ -672,6 +692,7 @@ def verify_experiment(experiment: Experiment, *, runner) -> dict:
             "engine_changed": result["engine_changed"],
         },
     )
+    result["verification_id"] = verification.id
     return result
 
 

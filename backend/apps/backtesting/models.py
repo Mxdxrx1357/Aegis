@@ -430,3 +430,49 @@ class Experiment(models.Model):
 
     def __str__(self) -> str:
         return self.name or f"Experiment {self.fingerprint[:12]}"
+
+
+class ExperimentVerification(models.Model):
+    """One stored verification report for an experiment (ADR 0089).
+
+    Every call to ``verify_experiment`` appends a row, so the reproducibility
+    badge stays meaningful even after the underlying run or candles change and
+    the full history remains browsable without reading audit metadata.
+    """
+
+    id = models.BigAutoField(primary_key=True)
+    experiment = models.ForeignKey(
+        Experiment, on_delete=models.CASCADE, related_name="verifications"
+    )
+    kind = models.CharField(
+        max_length=8, choices=Experiment.Kind.choices, default=Experiment.Kind.RUN
+    )
+    reproducible = models.BooleanField(default=False)
+    run_available = models.BooleanField(default=False)
+    definition_changed = models.BooleanField(default=False)
+    matched = models.BooleanField(default=False)
+    data_changed = models.BooleanField(default=False)
+    engine_changed = models.BooleanField(default=False)
+    changed_fields = models.JSONField(default=list, blank=True)
+    report = models.JSONField(default=dict, blank=True)
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="experiment_verifications",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["experiment", "-created_at"],
+                name="expver_exp_created_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        state = "reproducible" if self.reproducible else "drift"
+        return f"Verification {self.id} of {self.experiment_id}: {state}"

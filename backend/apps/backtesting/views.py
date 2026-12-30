@@ -10,6 +10,7 @@ import csv
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Prefetch
 from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.exceptions import NotFound, ValidationError as DRFValidationError
@@ -41,7 +42,13 @@ from .experiments import (
     register_experiment,
     verify_experiment,
 )
-from .models import BacktestBatch, BacktestRun, Experiment, PortfolioBacktest
+from .models import (
+    BacktestBatch,
+    BacktestRun,
+    Experiment,
+    ExperimentVerification,
+    PortfolioBacktest,
+)
 from .serializers import (
     BacktestBatchSerializer,
     BacktestCreateSerializer,
@@ -53,6 +60,7 @@ from .serializers import (
     ExperimentPreRegisterSerializer,
     ExperimentRegisterSerializer,
     ExperimentSerializer,
+    ExperimentVerificationSerializer,
     PortfolioBacktestCreateSerializer,
     PortfolioBacktestSerializer,
 )
@@ -516,7 +524,15 @@ class ExperimentListCreateView(APIView):
 
     def get(self, request, workspace_id):
         get_membership_or_404(request.user, workspace_id)
-        experiments = Experiment.objects.filter(workspace_id=workspace_id)
+        experiments = Experiment.objects.filter(workspace_id=workspace_id).prefetch_related(
+            Prefetch(
+                "verifications",
+                queryset=ExperimentVerification.objects.order_by(
+                    "-created_at", "-id"
+                ),
+                to_attr="latest_verifications",
+            )
+        )
         return Response(ExperimentSerializer(experiments, many=True).data)
 
     def post(self, request, workspace_id):
@@ -729,9 +745,29 @@ class ExperimentVerifyView(APIView):
         from .tasks import get_runner
 
         try:
-            result = verify_experiment(experiment, runner=get_runner())
+            result = verify_experiment(
+                experiment, runner=get_runner(), actor=request.user
+            )
         except BacktestExecutionError as exc:
             raise DRFValidationError({"detail": str(exc)}) from exc
         except DjangoValidationError as exc:
             raise _to_drf_error(exc) from exc
         return Response(result)
+
+
+class ExperimentVerificationListView(APIView):
+    """Stored verification history of one experiment, newest first."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, workspace_id, experiment_id):
+        get_membership_or_404(request.user, workspace_id)
+        experiment = Experiment.objects.filter(
+            workspace_id=workspace_id, pk=experiment_id
+        ).first()
+        if experiment is None:
+            raise NotFound("Experiment not found.")
+        reports = experiment.verifications.select_related("verified_by").all()
+        return Response(
+            ExperimentVerificationSerializer(reports, many=True).data
+        )

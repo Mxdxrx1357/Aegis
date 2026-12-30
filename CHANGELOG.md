@@ -7,6 +7,17 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Experiment reproducibility UI and stored verification history (Phase 12
+  follow-up, ADR 0089). Every `verify_experiment` call now stores an
+  `ExperimentVerification` row (migration
+  `0014_experimentverification`) with the reproducibility flags, changed
+  fields, full report, verifier and timestamp; `GET
+  .../experiments/{id}/verifications/` lists the history newest first and
+  experiment payloads include `last_verification`. The backtests page gains a
+  Research experiments panel with a reproducibility badge, experiment
+  details, `Rerun and verify`, JSON bundle and runs CSV downloads, and the
+  stored verification history table. Tests:
+  `backend/tests/test_experiment_verification_history.py`.
 - Experiment export bundles and retention policy (Phase 12 follow-up,
   ADR 0088). `GET .../backtests/experiments/{id}/export/` downloads a
   self-contained JSON bundle (definition, fingerprint, data hash, metrics,
