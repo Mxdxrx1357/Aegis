@@ -7,6 +7,18 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Scheduled market-data provider drift self-check (Phase 12 follow-up,
+  ADR 0086). `apps.markets.provider_health` fetches a tiny recent window
+  from every registered provider without writing to the database and
+  validates it against the adapter contract (list, non-empty,
+  `CandleRecord`, UTC timestamps aligned to the timeframe and inside the
+  window, strictly ascending, valid OHLCV, matching `provider_name`).
+  `check_market_providers` runs every six hours from Beat (maintenance
+  queue, `MARKET_DATA_PROVIDER_CHECK_ENABLED`), raises a `service_health`
+  alert in every active workspace with source type
+  `market_data_provider` and the provider name as source id on failure, and
+  resolves it on the next clean check. Tests:
+  `backend/tests/test_provider_drift_check.py`.
 - Market-data provider registry with capability-driven failover (Phase 12
   follow-up, ADR 0085). Shipped adapters declare `ProviderCapabilities`
   (markets, timeframes, exchanges) and register under their `provider_name`

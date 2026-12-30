@@ -33,6 +33,7 @@ class TaskRoutingTests(SimpleTestCase):
             "apps.markets.tasks.sync_equities_candles",
             "apps.markets.tasks.monitor_and_repair_market_data",
             "apps.markets.tasks.cross_check_market_data",
+            "apps.markets.tasks.check_market_providers",
             "apps.reporting.tasks.send_scheduled_reports",
             "apps.paper_trading.tasks.evaluate_paper_drift",
             "apps.paper_trading.tasks.record_paper_equity_snapshots",

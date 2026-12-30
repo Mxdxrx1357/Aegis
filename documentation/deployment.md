@@ -62,8 +62,10 @@ Edit `.env` and set at least:
 - Account security: `REQUIRE_EMAIL_VERIFICATION` (default `false`),
   `EMAIL_VERIFICATION_TTL_HOURS` (default `24`), `TWO_FACTOR_ISSUER`
   (default `Aegis`) and `TWO_FACTOR_CHALLENGE_TTL_SECONDS` (default `300`).
-- Market data fallback, repair and cross-check: `MARKET_DATA_FALLBACK_ENABLED`,
-  `MARKET_DATA_REPAIR_ENABLED`, `MARKET_DATA_CROSS_CHECK_ENABLED`,
+- Market data fallback, repair and cross-check: `MARKET_DATA_CRYPTO_PROVIDER`
+  (default `binance`), `MARKET_DATA_EQUITIES_PROVIDER` (default `stooq`),
+  `MARKET_DATA_FALLBACK_ENABLED`, `MARKET_DATA_REPAIR_ENABLED`,
+  `MARKET_DATA_CROSS_CHECK_ENABLED`, `MARKET_DATA_PROVIDER_CHECK_ENABLED`,
   `MARKET_DATA_CROSS_CHECK_TOLERANCE` (default `0.02`),
   `KRAKEN_API_BASE_URL` (default `https://api.kraken.com`) and
   `BINANCE_API_BASE_URL` (default `https://api.binance.com`).
@@ -371,7 +373,8 @@ Celery Beat schedules:
 - Broker open order sync every minute.
 - Daily equity snapshots.
 - Paper drift evaluation every 15 minutes.
-- Market data quality repair every 30 minutes and Kraken cross-check hourly.
+- Market data quality repair every 30 minutes, cross-check hourly and a
+  provider drift self-check every six hours.
 - Celery heartbeat recording and service health checks every minute.
 - Unacknowledged alert escalation every minute.
 - Scheduled CSV report delivery every 15 minutes.
@@ -576,7 +579,11 @@ scheduled repair task fixes gaps and bad bars. The cross-check task compares
 Binance and Kraken closes and opens an incident when the difference exceeds
 `MARKET_DATA_CROSS_CHECK_TOLERANCE`. Set `MARKET_DATA_REPAIR_ENABLED` or
 `MARKET_DATA_CROSS_CHECK_ENABLED` to `false` to turn those tasks off, and
-`MARKET_DATA_FALLBACK_ENABLED=false` to stop using Kraken as fallback.
+`MARKET_DATA_FALLBACK_ENABLED=false` to stop automatic failover. The
+provider drift self-check probes every registered provider every six hours;
+a failed probe raises a service health alert per active workspace (source
+type `market_data_provider`) until the provider passes again. Set
+`MARKET_DATA_PROVIDER_CHECK_ENABLED=false` to turn it off.
 
 ### Scheduled CSV reports
 

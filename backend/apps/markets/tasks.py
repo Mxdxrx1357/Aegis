@@ -22,6 +22,7 @@ from apps.markets.adapters import (
 from apps.markets.adapters.registry import adapter_supports
 from apps.markets.ingestion import MarketDataAdapter, floor_to_timeframe, ingest_from_adapter
 from apps.markets.models import Candle, Instrument
+from apps.markets.provider_health import check_provider_contracts
 from apps.markets.quality import (
     cross_check_provider,
     monitor_market_quality,
@@ -387,6 +388,20 @@ def cross_check_market_data() -> dict:
                     "Market data cross-check failed for %s %s", instrument, timeframe
                 )
     return {"checked": checked, "mismatches": mismatches}
+
+
+@shared_task(ignore_result=True)
+@scheduled_job
+def check_market_providers() -> dict:
+    """Scheduled task: probe every registered provider and alert on drift.
+
+    Each provider is asked for a tiny recent window. The answer is validated
+    against the adapter contract; a failing provider raises a service health
+    alert in every active workspace (and a clean check resolves it).
+    """
+    if not getattr(settings, "MARKET_DATA_PROVIDER_CHECK_ENABLED", True):
+        return {"checked": 0, "failed": 0, "providers": []}
+    return check_provider_contracts(now=timezone.now())
 
 
 def prune_old_candles() -> int:

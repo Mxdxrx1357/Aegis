@@ -449,8 +449,12 @@ selection comes from one registry keyed by `provider_name` with declared
 capabilities (markets, timeframes, exchanges), so a provider is never asked
 for a request it does not support and a misconfigured provider name fails
 loudly instead of silently choosing another feed (ADR 0085;
-`backend/tests/test_market_provider_registry.py`). Further fault injection is
-covered by: worker
+`backend/tests/test_market_provider_registry.py`). A scheduled drift check
+probes every registered provider with a tiny recent window without writing
+candles, validates the answer against the adapter contract and raises a
+`service_health` alert in every active workspace until the provider is clean
+again (ADR 0086; `backend/tests/test_provider_drift_check.py`). Further fault
+injection is covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and
 restore-drill checks (`backend/tests/test_backup_storage_failures.py`,

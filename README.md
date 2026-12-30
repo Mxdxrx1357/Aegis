@@ -105,6 +105,11 @@ process. Aegis separates them:
 - Real-time Binance kline websocket stream for closed candles used by active
   paper links, with automatic reconnect, subscription refresh and immediate
   reconnect when the active stream list changes.
+- Scheduled provider drift check: every six hours each registered provider
+  is probed with a tiny recent window and the answer is validated against
+  the adapter contract. A failing provider (error, empty or drifted payload,
+  wrong `provider_name`) raises a service health alert in every active
+  workspace and a clean probe resolves it.
 - Candle quality monitor: stale candles, gaps, duplicate bars, price
   outliers and clock drift. A per-market status API and the Operations card
   show each market. Paper fills are blocked when recent data is not clean.
@@ -678,6 +683,7 @@ development only.
 | `MARKET_DATA_REPAIR_ENABLED` | `true` | Repair gaps and bad candles on schedule. |
 | `MARKET_DATA_CROSS_CHECK_ENABLED` | `true` | Compare Binance and Kraken closes on schedule. |
 | `MARKET_DATA_CROSS_CHECK_TOLERANCE` | `0.02` | Relative close difference that opens a quality incident. |
+| `MARKET_DATA_PROVIDER_CHECK_ENABLED` | `true` | Probe every registered provider every six hours and raise service health alerts on drift. |
 | `KRAKEN_API_BASE_URL` | `https://api.kraken.com` | Kraken public API base URL. |
 | `BINANCE_API_BASE_URL` | `https://api.binance.com` | Binance public REST host. If Binance answers HTTP 451 from your region, set `https://data-api.binance.vision` for public market data. |
 | `SERVICE_HEARTBEAT_STALE_SECONDS` | `600` | Heartbeat age before a service is stale. |
@@ -769,6 +775,13 @@ without network access:
 
 ```bash
 python manage.py test tests.test_market_provider_registry
+```
+
+The provider drift check suite validates the contract rules, probe windows,
+alert raising/resolution per workspace and Beat registration:
+
+```bash
+python manage.py test tests.test_provider_drift_check
 ```
 
 The opt-in Docker test builds the image and runs one real backtest. It is

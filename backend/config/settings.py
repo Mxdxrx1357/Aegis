@@ -363,6 +363,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.markets.tasks.cross_check_market_data",
         "schedule": 60 * 60.0,
     },
+    "check-market-providers": {
+        "task": "apps.markets.tasks.check_market_providers",
+        "schedule": 6 * 60 * 60.0,
+    },
     "record-celery-heartbeat": {
         "task": "apps.workspaces.tasks.record_celery_heartbeat",
         "schedule": 60.0,
@@ -525,6 +529,11 @@ MARKET_DATA_REPAIR_ENABLED = os.environ.get(
 ).strip().lower() in {"1", "true", "yes", "on"}
 MARKET_DATA_CROSS_CHECK_ENABLED = os.environ.get(
     "MARKET_DATA_CROSS_CHECK_ENABLED", "true"
+).strip().lower() in {"1", "true", "yes", "on"}
+# Scheduled provider drift self-check: probes every registered provider with a
+# tiny recent window and raises a service health alert on a contract violation.
+MARKET_DATA_PROVIDER_CHECK_ENABLED = os.environ.get(
+    "MARKET_DATA_PROVIDER_CHECK_ENABLED", "true"
 ).strip().lower() in {"1", "true", "yes", "on"}
 MARKET_DATA_CROSS_CHECK_LOOKBACK = timedelta(days=2)
 MARKET_DATA_CROSS_CHECK_TOLERANCE = float(
