@@ -530,7 +530,9 @@ def evaluate_market_quality(
             try:
                 from .ingestion import ingest_from_adapter
 
-                repair_adapter = adapter or _default_repair_adapter(instrument)
+                repair_adapter = adapter or _default_repair_adapter(
+                    instrument, timeframe
+                )
                 ingest_from_adapter(
                     adapter=repair_adapter,
                     instrument=instrument,
@@ -563,15 +565,27 @@ def evaluate_market_quality(
     return result
 
 
-def _default_repair_adapter(instrument):
-    from .adapters.binance import BinanceSpotAdapter
-    from .adapters.kraken import KrakenSpotAdapter
+def _default_repair_adapter(instrument, timeframe: str | None = None):
+    """Pick the best registered provider that can repair this instrument.
 
-    if (instrument.exchange or "").upper() == "BINANCE":
-        return BinanceSpotAdapter()
-    if instrument.market == Instrument.Market.CRYPTO:
-        return KrakenSpotAdapter()
-    raise RuntimeError("No market data repair provider is configured for this instrument.")
+    Selection uses the provider registry's capability metadata: the market,
+    the exchange (exchange-specific providers only serve their exchange) and
+    the timeframe being repaired. Raises RuntimeError when no provider covers
+    the request.
+    """
+    from .adapters import registry
+
+    try:
+        spec = registry.select_provider(
+            market=instrument.market,
+            timeframe=timeframe,
+            exchange=instrument.exchange,
+        )
+    except registry.ProviderNotSupportedError as exc:
+        raise RuntimeError(
+            "No market data repair provider is configured for this instrument."
+        ) from exc
+    return registry.create_adapter(spec.name)
 
 
 def monitor_market_quality(*, now: datetime | None = None, adapter=None, repair: bool = False) -> int:

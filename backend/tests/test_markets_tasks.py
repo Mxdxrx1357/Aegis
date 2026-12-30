@@ -246,9 +246,14 @@ class SyncBinanceCandlesTaskTests(TestCase):
                 "1d": [make_record(utc(2025, 3, 10))],
             }
         )
-        with patch("apps.markets.tasks.BinanceSpotAdapter", return_value=adapter):
+        with patch(
+            "apps.markets.tasks.create_adapter", return_value=adapter
+        ) as create:
             summary = sync_binance_candles()
 
+        self.assertEqual(
+            [call.args[0] for call in create.call_args_list], ["binance", "kraken"]
+        )
         self.assertEqual(summary["inserted"], 2)
         self.assertEqual(Candle.objects.count(), 2)
 
@@ -262,11 +267,17 @@ class SyncBinanceCandlesTaskTests(TestCase):
                 "1d": [make_record(utc(2025, 3, 10))],
             }
         )
-        with patch("apps.markets.tasks.BinanceSpotAdapter", return_value=primary), patch(
-            "apps.markets.tasks.KrakenSpotAdapter", return_value=fallback
-        ):
+        def factory(name, **kwargs):
+            return {"binance": primary, "kraken": fallback}[name]
+
+        with patch(
+            "apps.markets.tasks.create_adapter", side_effect=factory
+        ) as create:
             summary = sync_binance_candles()
 
+        self.assertEqual(
+            [call.args[0] for call in create.call_args_list], ["binance", "kraken"]
+        )
         self.assertEqual(summary["fallback_used"], 2)
         self.assertEqual(summary["inserted"], 2)
         self.assertEqual(summary["failed"], [])
@@ -281,11 +292,12 @@ class SyncBinanceCandlesTaskTests(TestCase):
         fallback = FakeAdapter(
             records_by_timeframe={"1h": [make_record(utc(2025, 3, 10, 12))]}
         )
-        with patch("apps.markets.tasks.BinanceSpotAdapter", return_value=primary), patch(
-            "apps.markets.tasks.KrakenSpotAdapter", return_value=fallback
-        ):
+        with patch(
+            "apps.markets.tasks.create_adapter", return_value=primary
+        ) as create:
             summary = sync_binance_candles()
 
+        create.assert_called_once_with("binance")
         self.assertEqual(summary["fallback_used"], 0)
         self.assertEqual(fallback.calls, [])
         self.assertEqual(len(summary["failed"]), 2)
@@ -398,9 +410,12 @@ class SyncEquitiesCandlesTaskTests(TestCase):
                 "1w": [make_record(utc(2025, 3, 10))],
             }
         )
-        with patch("apps.markets.tasks.StooqDailyAdapter", return_value=adapter):
+        with patch(
+            "apps.markets.tasks.create_adapter", return_value=adapter
+        ) as create:
             summary = sync_equities_candles()
 
+        create.assert_called_once_with("stooq")
         self.assertEqual(summary["inserted"], 1)
         self.assertEqual(Candle.objects.count(), 1)
 

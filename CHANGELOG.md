@@ -7,6 +7,18 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Market-data provider registry with capability-driven failover (Phase 12
+  follow-up, ADR 0085). Shipped adapters declare `ProviderCapabilities`
+  (markets, timeframes, exchanges) and register under their `provider_name`
+  in `apps.markets.adapters.registry` with a priority and failover opt-in.
+  `sync_binance_candles` and `sync_equities_candles` use
+  `MARKET_DATA_CRYPTO_PROVIDER` / `MARKET_DATA_EQUITIES_PROVIDER` as the
+  primary and try every capable registered failover provider per instrument
+  and timeframe (a provider that cannot serve the timeframe is skipped, not
+  called); `sync_tracked_equities_candles` gains fallback support. Quality
+  repair and the provider cross-check pick adapters from the same registry,
+  and `register_provider` adds a new provider without touching the tasks.
+  Tests: `backend/tests/test_market_provider_registry.py`.
 - Provider-independent market-data adapter contract (Phase 12 follow-up).
   `MarketDataAdapter` and `ProviderNotSupportedError` are now defined once
   in `apps.markets.ingestion` (runtime-checkable, requiring

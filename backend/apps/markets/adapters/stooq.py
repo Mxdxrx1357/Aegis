@@ -20,6 +20,7 @@ from decimal import Decimal, InvalidOperation
 from apps.markets.ingestion import CandleRecord
 from apps.markets.models import Candle, Instrument
 
+from .base import ProviderCapabilities
 from .binance import MarketDataProviderError
 
 DEFAULT_BASE_URL = "https://stooq.com"
@@ -64,6 +65,16 @@ class StooqDailyAdapter:
     """Market data adapter for Stooq end-of-day CSV feeds."""
 
     provider_name = "stooq"
+    capabilities = ProviderCapabilities(
+        markets=frozenset(
+            {
+                Instrument.Market.EQUITY,
+                Instrument.Market.ETF,
+                Instrument.Market.INDEX,
+            }
+        ),
+        timeframes=frozenset(INTERVALS),
+    )
 
     def __init__(
         self,

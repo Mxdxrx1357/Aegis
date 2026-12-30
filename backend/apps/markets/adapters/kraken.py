@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 from apps.markets.ingestion import CandleRecord
 from apps.markets.models import Candle, Instrument
 
+from .base import ProviderCapabilities
 from .binance import MarketDataProviderError
 
 DEFAULT_BASE_URL = "https://api.kraken.com"
@@ -67,6 +68,10 @@ class KrakenSpotAdapter:
 
     provider_name = "kraken"
     supports_failover = True
+    capabilities = ProviderCapabilities(
+        markets=frozenset({Instrument.Market.CRYPTO}),
+        timeframes=frozenset(INTERVALS),
+    )
 
     def __init__(
         self,

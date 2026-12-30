@@ -25,6 +25,8 @@ from django.conf import settings
 from apps.markets.ingestion import CandleRecord
 from apps.markets.models import Candle, Instrument
 
+from .base import ProviderCapabilities
+
 DEFAULT_BASE_URL = "https://api.binance.com"
 # Binance answers HTTP 451 from regions it does not serve. Public market data
 # is still available from this market-data-only host, selectable through the
@@ -112,6 +114,11 @@ class BinanceSpotAdapter:
     """
 
     provider_name = "binance"
+    capabilities = ProviderCapabilities(
+        markets=frozenset({Instrument.Market.CRYPTO}),
+        timeframes=frozenset(INTERVALS),
+        exchanges=frozenset({"BINANCE"}),
+    )
 
     def __init__(
         self,

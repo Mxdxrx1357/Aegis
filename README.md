@@ -85,6 +85,14 @@ process. Aegis separates them:
   the superseded values are kept in `CandleRevision` with their source and
   the replacement source. Identical redelivery creates no history row.
 - Binance Spot adapter for public klines, tested against saved fixtures.
+- Provider registry with capability metadata: each adapter declares the
+  markets, timeframes and exchanges it serves and registers under its
+  `provider_name` with a priority and failover opt-in. Crypto and equities
+  sync, quality repair and the provider cross-check select adapters through
+  the registry; failover tries every capable provider in priority order and
+  skips requests a provider does not support. `MARKET_DATA_CRYPTO_PROVIDER`
+  and `MARKET_DATA_EQUITIES_PROVIDER` set the primary, and
+  `register_provider` adds another provider without editing tasks.
 - One market-data adapter contract (`apps.markets.ingestion.MarketDataAdapter`,
   re-exported from `apps.markets.adapters`): every shipped adapter (Binance,
   Kraken, Stooq and the CSV reader) returns validated, timezone-aware UTC
@@ -753,6 +761,14 @@ in-memory payloads, so it never touches the network:
 
 ```bash
 python manage.py test tests.test_market_data_adapter_contract
+```
+
+The provider registry suite covers capability matching, provider
+registration, task-level provider selection and capability-driven failover
+without network access:
+
+```bash
+python manage.py test tests.test_market_provider_registry
 ```
 
 The opt-in Docker test builds the image and runs one real backtest. It is

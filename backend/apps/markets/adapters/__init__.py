@@ -1,8 +1,19 @@
 """Market data provider adapters."""
 
-from .base import MarketDataAdapter, ProviderNotSupportedError
+from .base import MarketDataAdapter, ProviderCapabilities, ProviderNotSupportedError
 from .binance import BinanceSpotAdapter, MarketDataProviderError
 from .kraken import KrakenSpotAdapter
+from .registry import (
+    PROVIDERS,
+    ProviderSpec,
+    create_adapter,
+    get_provider,
+    providers_for,
+    register_provider,
+    registered_providers,
+    secondary_providers,
+    select_provider,
+)
 from .stooq import (
     EquitiesAdapter,
     EquitiesProviderAdapter,
@@ -12,6 +23,7 @@ from .stooq import (
 
 __all__ = [
     "MarketDataAdapter",
+    "ProviderCapabilities",
     "ProviderNotSupportedError",
     "BinanceSpotAdapter",
     "KrakenSpotAdapter",
@@ -20,4 +32,13 @@ __all__ = [
     "StooqAdapter",
     "EquitiesAdapter",
     "EquitiesProviderAdapter",
+    "PROVIDERS",
+    "ProviderSpec",
+    "create_adapter",
+    "get_provider",
+    "providers_for",
+    "register_provider",
+    "registered_providers",
+    "secondary_providers",
+    "select_provider",
 ]

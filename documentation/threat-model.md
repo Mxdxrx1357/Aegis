@@ -444,7 +444,12 @@ provider passes one adapter contract (ADR 0084): rows are validated,
 timezone-aware UTC, oldest first and inside the requested window, adapters
 never write to the database and provider failures raise a single error type,
 proven for Binance, Kraken, Stooq and the CSV reader by the shared conformance
-suite (`backend/tests/test_market_data_adapter_contract.py`). Further fault injection is
+suite (`backend/tests/test_market_data_adapter_contract.py`). Adapter
+selection comes from one registry keyed by `provider_name` with declared
+capabilities (markets, timeframes, exchanges), so a provider is never asked
+for a request it does not support and a misconfigured provider name fails
+loudly instead of silently choosing another feed (ADR 0085;
+`backend/tests/test_market_provider_registry.py`). Further fault injection is
 covered by: worker
 crash recovery and expired job leases
 (`backend/tests/test_platform_acceptance.py`); atomic backup writes and

@@ -508,6 +508,15 @@ MARKET_DATA_SYNC_TIMEFRAMES = ["1h", "1d"]
 MARKET_DATA_SYNC_LOOKBACK = timedelta(days=2)
 
 # --- Second market data provider and quality repair -------------------------
+# Primary provider for each scheduled sync. Each name must be registered in
+# apps.markets.adapters.registry; other capable providers marked as failover
+# are tried automatically when MARKET_DATA_FALLBACK_ENABLED is true.
+MARKET_DATA_CRYPTO_PROVIDER = os.environ.get(
+    "MARKET_DATA_CRYPTO_PROVIDER", "binance"
+).strip()
+MARKET_DATA_EQUITIES_PROVIDER = os.environ.get(
+    "MARKET_DATA_EQUITIES_PROVIDER", "stooq"
+).strip()
 MARKET_DATA_FALLBACK_ENABLED = os.environ.get(
     "MARKET_DATA_FALLBACK_ENABLED", "true"
 ).strip().lower() in {"1", "true", "yes", "on"}
