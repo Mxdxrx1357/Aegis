@@ -664,7 +664,9 @@ development only.
 | `PAPER_QUALITY_RECENT_BARS` | `48` | Newest bars checked before a paper fill. |
 | `PAPER_RUNNER_FAILURE_PAUSE_THRESHOLD` | `3` | Runner failures before a link auto-pauses. |
 | `PAPER_FAILURE_PAUSE_COOLDOWN_MINUTES` | `60` | Minutes before a link paused for repeated runner failures retries on its own. `0` keeps it paused until manual resume. |
-| `MARKET_DATA_FALLBACK_ENABLED` | `true` | Use Kraken when the Binance adapter fails. |
+| `MARKET_DATA_CRYPTO_PROVIDER` | `binance` | Registered provider used first by the crypto candle sync. |
+| `MARKET_DATA_EQUITIES_PROVIDER` | `stooq` | Registered provider used first by the equities candle sync. |
+| `MARKET_DATA_FALLBACK_ENABLED` | `true` | Try the next capable registered provider (Kraken for crypto) when the primary fails or cannot serve a request. |
 | `MARKET_DATA_REPAIR_ENABLED` | `true` | Repair gaps and bad candles on schedule. |
 | `MARKET_DATA_CROSS_CHECK_ENABLED` | `true` | Compare Binance and Kraken closes on schedule. |
 | `MARKET_DATA_CROSS_CHECK_TOLERANCE` | `0.02` | Relative close difference that opens a quality incident. |
@@ -886,18 +888,32 @@ Tests never run strategy code on the host. They use `FakeStrategyRunner` and
 saved Binance fixtures. Only the opt-in real-time test makes a network call.
 
 GitHub Actions runs these checks on every push and pull request. The workflow
-is in `.github/workflows/ci.yml`. It has three jobs:
+is in `.github/workflows/ci.yml`. It has five jobs:
 
 - **Backend:** Django system check, missing migration check and the full test
-  suite on Python 3.12.
+  suite on SQLite with Python 3.12.
+- **Backend on PostgreSQL 16:** the same migration check and test suite
+  against a PostgreSQL service container.
 - **Frontend:** `bun install --frozen-lockfile`, typecheck and production
   build.
+- **Workflow lint:** `actionlint` over the workflow files.
 - **Browser tests:** migrate and seed a SQLite database, start Django and
   Next.js, install Chromium and run Playwright.
 
 The opt-in Docker test is skipped in CI. The scheduled Production
 verification workflow runs the live Binance test and the production Compose
 worker-to-sandbox check.
+
+If a push shows no workflow run at all, the repository or account cannot
+start Actions. Check GitHub **Settings → Billing and plans** (a payment
+method or spending limit block stops every workflow, including scheduled
+ones) and **Settings → Actions → General** for workflow permissions. After
+billing or permissions are fixed, open **Actions → CI → Run workflow** for
+`main` (or re-run the latest commit's run). The PostgreSQL job, the
+`sdk.yml` regeneration of the TypeScript SDK and the production
+verification workflow resume on their own once runs are allowed. Until then,
+local runs on SQLite are the only executed proof and PostgreSQL behaviour
+(including row locking and the desktop migration list) is unverified.
 
 ## API overview
 
