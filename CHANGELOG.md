@@ -7,6 +7,15 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Read-only live-trading readiness preflight (ADR 0092).
+  `python manage.py live_trading_preflight [--json] [--strict]` checks the
+  server live-trading gates, encryption-key presence, approval settings,
+  warnings and the promotion checklist for every live broker connection,
+  including whether stored credentials decrypt with the active key. It makes
+  no writes, contacts no broker and prints no credential values; the default
+  paper-only server reports not ready. The README, deployment guide and
+  compliance checklist require archiving its output before enabling live
+  trading.
 - Yahoo Finance equities adapter and default provider (ADR 0091).
   `YahooFinanceAdapter` reads the public Yahoo Finance chart API for
   equities, ETFs and indices on daily, weekly and monthly timeframes, floors
@@ -822,6 +831,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Fixed
 
+- Experiment export and pre-registration tests now refresh run and experiment
+  metrics from the database before comparing them, so the suite passes on
+  PostgreSQL as well as SQLite. PostgreSQL `jsonb` can normalise an integral
+  float metric (for example a very large annualized return) to an integer.
+  Verified with the full backend suite against a temporary PostgreSQL 19
+  cluster started from the locally installed PostgreSQL 19 binaries.
 - `tests.test_api_token_rate_limit` no longer flakes when the two requests
   cross a minute boundary. The limiter uses fixed one-minute windows, so the
   test now pins the middleware's clock inside a single window instead of

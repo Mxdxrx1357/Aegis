@@ -230,6 +230,9 @@ class PreRegistrationTests(ExperimentPreregistrationTestCase):
             name="Pinned before results", hypothesis="H."
         )
         run = self.make_run()
+        # PostgreSQL jsonb can normalise an integral float metric to an
+        # integer, so compare against the metrics as stored by the database.
+        run.refresh_from_db()
         attached, created = self.register(run)
         self.assertFalse(created)
         self.assertEqual(attached.id, experiment.id)

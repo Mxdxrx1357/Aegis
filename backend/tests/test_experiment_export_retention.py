@@ -153,6 +153,9 @@ class ExportRetentionTestCase(TestCase):
 class ExperimentBundleTests(ExportRetentionTestCase):
     def test_run_bundle_contains_definition_hashes_metrics_and_verification(self):
         run = self.make_run()
+        # Compare against the metrics as the active database stores them:
+        # PostgreSQL jsonb can normalise an integral float to an integer.
+        run.refresh_from_db()
         experiment = self.register_run(
             run, name="Archived momentum", hypothesis="Trend persists."
         )
@@ -266,6 +269,7 @@ class ExperimentBundleTests(ExportRetentionTestCase):
     def test_orphaned_experiment_still_exports_its_snapshot(self):
         run = self.make_run()
         experiment = self.register_run(run, name="Orphan archive")
+        experiment.refresh_from_db()
         stored_metrics = dict(experiment.metrics)
         BacktestRun.objects.filter(pk=run.pk).delete()
         experiment.refresh_from_db()
