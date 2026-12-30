@@ -68,6 +68,8 @@ def create_parameter_sweep(
     slippage_bps: Decimal = Decimal("0"),
     engine: str = BacktestRun.Engine.BAR,
     order_time_to_live_bars: int | None = None,
+    experiment_name: str = "",
+    hypothesis: str = "",
     created_by=None,
 ) -> BacktestBatch:
     combinations = _grid_combinations(parameter_grid)
@@ -114,6 +116,15 @@ def create_parameter_sweep(
             target_id=str(batch.id),
             metadata={"runs": len(combinations)},
         )
+        from .experiments import register_batch_experiment
+
+        register_batch_experiment(
+            workspace=workspace,
+            batch=batch,
+            name=experiment_name,
+            hypothesis=hypothesis,
+            created_by=created_by,
+        )
     return batch
 
 
@@ -133,6 +144,8 @@ def create_walk_forward(
     slippage_bps: Decimal = Decimal("0"),
     engine: str = BacktestRun.Engine.BAR,
     order_time_to_live_bars: int | None = None,
+    experiment_name: str = "",
+    hypothesis: str = "",
     created_by=None,
 ) -> BacktestBatch:
     if train_bars < 2 or test_bars < 2:
@@ -218,6 +231,15 @@ def create_walk_forward(
             target_type="backtest_batch",
             target_id=str(batch.id),
             metadata={"runs": total_runs, "windows": len(windows)},
+        )
+        from .experiments import register_batch_experiment
+
+        register_batch_experiment(
+            workspace=workspace,
+            batch=batch,
+            name=experiment_name,
+            hypothesis=hypothesis,
+            created_by=created_by,
         )
     return batch
 
@@ -359,6 +381,9 @@ def execute_backtest_batch(batch_id, *, runner: StrategyRunner) -> BacktestBatch
         target_id=str(batch.id),
         metadata={"status": batch.status, "completed_runs": batch.completed_runs},
     )
+    from .experiments import sync_batch_experiment
+
+    sync_batch_experiment(batch)
     return batch
 
 

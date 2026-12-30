@@ -179,15 +179,21 @@ process. Aegis separates them:
   request, stores a `pending` run and returns `202`; the worker stores the
   result. If the queue is down, the run is stored as failed and the API
   returns `503`.
-- Research experiment registry: `POST .../backtests/experiments/` pins a
-  completed run under a deterministic fingerprint of its definition (strategy
-  version, instrument, window, execution settings, parameters, engine version
-  and candle data hash), so registering the same run or an equivalent rerun
-  returns the existing record. `GET .../experiments/{id}/` returns the
-  readable definition and the result metrics captured at registration, and
-  `POST .../experiments/{id}/verify/` reruns the pinned backtest and reports
-  whether the result reproduces or the data, engine version or stored result
-  changed.
+- Research experiment registry with pre-registration and batch studies:
+  `POST .../backtests/experiments/` pins a completed run or a whole sweep /
+  walk-forward batch under a deterministic fingerprint of its definition
+  (strategy version, instrument, window, execution settings, parameters,
+  engine version and candle data hash; for a batch, its parameters and every
+  planned run), so registering the same run or an equivalent rerun returns the
+  existing record. `POST .../experiments/pre-register/` pins a planned
+  backtest and hypothesis before any run exists; a completed run attaches to
+  it only when its fingerprint matches, and `POST .../experiments/{id}/attach/`
+  does the same explicitly. Sweeps and walk-forward studies are pinned as
+  batch-level experiments automatically while their runs are still pending.
+  `GET .../experiments/{id}/` returns the readable definition, state and
+  metrics snapshot, and `POST .../experiments/{id}/verify/` reruns the pinned
+  backtest (or every completed run in a batch) and reports whether the result
+  reproduces or the data, engine version, definition or stored result changed.
 
 ### Paper trading
 
@@ -784,6 +790,14 @@ alert raising/resolution per workspace and Beat registration:
 python manage.py test tests.test_provider_drift_check
 ```
 
+The pre-registration and batch-experiment suite covers planned-run pinning,
+exact-match attachment, sweep and walk-forward batch fingerprints, summary
+sync and batch verification:
+
+```bash
+python manage.py test tests.test_experiment_preregistration
+```
+
 The opt-in Docker test builds the image and runs one real backtest. It is
 skipped unless `AEGIS_TEST_DOCKER=1` is set:
 
@@ -1061,9 +1075,11 @@ rate limited per IP. Candle reads are rate limited per user.
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/` | One run with metrics, equity curve and trades |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/{run_id}/trades.csv/` | Download trades as CSV |
 | GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/` | List registered research experiments |
-| POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/` | Register a completed run (`run_id`, optional `name`, `hypothesis`). An existing fingerprint returns the experiment with `created: false` (`200`) instead of a duplicate |
-| GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/` | One experiment with its definition, hashes and metrics snapshot |
-| POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verify/` | Rerun the pinned backtest and report whether the experiment reproduces |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/` | Register a completed run (`run_id`) or a sweep/walk-forward batch (`batch_id`) with optional `name`, `hypothesis`. Exactly one target is required; an existing fingerprint returns the experiment with `created: false` (`200`) instead of a duplicate |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/pre-register/` | Pin a planned single backtest before any run exists (same fields as backtest submission plus optional `name`, `hypothesis`); returns the pre-registered experiment |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/attach/` | Attach a completed run (`run_id`) to a pre-registered experiment; rejected with `400` unless the run's fingerprint matches |
+| GET | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/` | One experiment with its kind, state, definition, hashes and metrics snapshot |
+| POST | `/api/v1/workspaces/{workspace_id}/backtests/experiments/{experiment_id}/verify/` | Rerun the pinned backtest or every completed run in a pinned batch and report whether the experiment reproduces |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | List paper accounts |
 | POST | `/api/v1/workspaces/{workspace_id}/paper/accounts/` | Create a paper account. Optional `slippage_bps`, `spread_bps`, `fill_delay_seconds`, `volume_limit_pct` |
 | GET | `/api/v1/workspaces/{workspace_id}/paper/accounts/{account_id}/` | One account with positions |

@@ -205,6 +205,10 @@ class BacktestBatchSerializer(serializers.ModelSerializer):
 
 class BacktestSweepCreateSerializer(BacktestCreateSerializer):
     parameter_grid = serializers.DictField()
+    experiment_name = serializers.CharField(
+        max_length=160, required=False, allow_blank=True
+    )
+    hypothesis = serializers.CharField(required=False, allow_blank=True)
 
     def validate_parameter_grid(self, value):
         if not value:
@@ -276,11 +280,15 @@ class PortfolioBacktestSerializer(serializers.ModelSerializer):
 class ExperimentSerializer(serializers.ModelSerializer):
     """A registered research experiment with its pinned definition and result."""
 
+    state = serializers.SerializerMethodField()
+
     class Meta:
         model = Experiment
         fields = [
             "id",
             "workspace_id",
+            "kind",
+            "state",
             "name",
             "hypothesis",
             "fingerprint",
@@ -288,6 +296,7 @@ class ExperimentSerializer(serializers.ModelSerializer):
             "data_hash",
             "engine_version",
             "run_id",
+            "batch_id",
             "metrics",
             "created_by_id",
             "created_at",
@@ -295,10 +304,37 @@ class ExperimentSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_state(self, obj):
+        """Return ``pre_registered`` until a result snapshot is pinned."""
+        if obj.kind == Experiment.Kind.BATCH:
+            return "registered" if obj.metrics else "pre_registered"
+        return "registered" if obj.run_id is not None else "pre_registered"
+
 
 class ExperimentRegisterSerializer(serializers.Serializer):
-    """Input for registering a completed backtest run as an experiment."""
+    """Input for registering a completed run or a sweep/walk-forward batch."""
+
+    run_id = serializers.UUIDField(required=False)
+    batch_id = serializers.UUIDField(required=False)
+    name = serializers.CharField(max_length=160, required=False, allow_blank=True)
+    hypothesis = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        if ("run_id" in attrs) == ("batch_id" in attrs):
+            raise serializers.ValidationError(
+                "Provide exactly one of run_id or batch_id."
+            )
+        return attrs
+
+
+class ExperimentAttachSerializer(serializers.Serializer):
+    """Input for attaching a completed run to a pre-registered experiment."""
 
     run_id = serializers.UUIDField()
+
+
+class ExperimentPreRegisterSerializer(BacktestCreateSerializer):
+    """Input for pinning a planned backtest before any run exists."""
+
     name = serializers.CharField(max_length=160, required=False, allow_blank=True)
     hypothesis = serializers.CharField(required=False, allow_blank=True)

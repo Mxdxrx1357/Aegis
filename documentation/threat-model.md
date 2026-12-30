@@ -439,7 +439,13 @@ deterministic fingerprint of its definition, data hash and engine version, so
 duplicates collapse to the existing record, and verification reruns the
 pinned backtest and reports data changes, engine-version changes, definition
 drift and result drift separately
-(`backend/tests/test_experiment_registry.py`). Market data from every
+(`backend/tests/test_experiment_registry.py`). Hypotheses and plans can be
+pinned before results exist (ADR 0087): a pre-registered run accepts only a
+completed run that hashes to the registered definition, and every sweep or
+walk-forward study is pinned as one batch-level experiment whose verification
+reruns every completed run and compares the rebuilt batch summary with the
+registered snapshot (`backend/tests/test_experiment_preregistration.py`).
+Market data from every
 provider passes one adapter contract (ADR 0084): rows are validated,
 timezone-aware UTC, oldest first and inside the requested window, adapters
 never write to the database and provider failures raise a single error type,

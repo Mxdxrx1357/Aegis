@@ -10,8 +10,10 @@ from .views import (
     BacktestSweepListCreateView,
     BacktestTradesExportView,
     BacktestVerifyView,
+    ExperimentAttachView,
     ExperimentDetailView,
     ExperimentListCreateView,
+    ExperimentPreRegisterView,
     ExperimentVerifyView,
     PortfolioBacktestDetailView,
     PortfolioBacktestListCreateView,
@@ -30,6 +32,16 @@ urlpatterns = [
         "experiments/<uuid:experiment_id>/",
         ExperimentDetailView.as_view(),
         name="experiment-detail",
+    ),
+    path(
+        "experiments/pre-register/",
+        ExperimentPreRegisterView.as_view(),
+        name="experiment-pre-register",
+    ),
+    path(
+        "experiments/<uuid:experiment_id>/attach/",
+        ExperimentAttachView.as_view(),
+        name="experiment-attach",
     ),
     path(
         "experiments/<uuid:experiment_id>/verify/",

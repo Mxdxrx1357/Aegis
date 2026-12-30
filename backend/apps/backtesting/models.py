@@ -354,10 +354,21 @@ class Experiment(models.Model):
     The registry is keyed by ``(workspace, fingerprint)``, where the
     fingerprint is a SHA-256 hash of the backtest run's definition (strategy
     version, instrument, window, execution settings, parameters, engine
-    version and candle data hash). See ``apps.backtesting.experiments``.
+    version and candle data hash), or of a whole sweep/walk-forward batch and
+    each of its planned runs. A single-run experiment can be pre-registered
+    before it has a run; the completed run attaches to it later only when its
+    definition reproduces the registered fingerprint. See
+    ``apps.backtesting.experiments``.
     """
 
+    class Kind(models.TextChoices):
+        RUN = "run", "Single backtest run"
+        BATCH = "batch", "Sweep or walk-forward batch"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(
+        max_length=8, choices=Kind.choices, default=Kind.RUN, db_index=True
+    )
     workspace = models.ForeignKey(
         Workspace, on_delete=models.CASCADE, related_name="experiments"
     )
@@ -378,6 +389,14 @@ class Experiment(models.Model):
         blank=True,
         related_name="experiments",
         help_text="Completed backtest run pinned as the experiment's result.",
+    )
+    batch = models.ForeignKey(
+        BacktestBatch,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="experiments",
+        help_text="Sweep or walk-forward batch pinned as the experiment's result.",
     )
     metrics = models.JSONField(
         default=dict,

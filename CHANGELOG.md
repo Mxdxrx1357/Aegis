@@ -7,6 +7,21 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Pre-registered and batch-level research experiments (Phase 12 follow-up,
+  ADR 0087). `pre_register_experiment` pins a planned backtest (definition,
+  engine version, current candle data hash, hypothesis) before any run exists
+  and `POST .../experiments/pre-register/` exposes it; a completed run
+  attaches to the pre-registered experiment through `attach_experiment_run`
+  (or `register_experiment`) only when its fingerprint matches, audited as
+  `experiment.run_attached`. Every parameter sweep and walk-forward study now
+  pins the whole batch as one experiment (new `Experiment.kind` and nullable
+  `batch` foreign key, migration `0013_experiment_batch_experiment_kind`)
+  with the batch parameters and every planned run in its definition; the
+  summary snapshot follows the batch when it completes, and verification
+  reruns every completed run and compares the rebuilt batch summary.
+  `POST .../experiments/` accepts `batch_id`, and
+  `POST .../experiments/{id}/attach/` attaches a run explicitly. Tests:
+  `backend/tests/test_experiment_preregistration.py`.
 - Scheduled market-data provider drift self-check (Phase 12 follow-up,
   ADR 0086). `apps.markets.provider_health` fetches a tiny recent window
   from every registered provider without writing to the database and

@@ -28,7 +28,13 @@ from .batches import (
     create_portfolio_backtest,
     create_walk_forward,
 )
-from .experiments import register_experiment, verify_experiment
+from .experiments import (
+    attach_experiment_run,
+    pre_register_experiment,
+    register_batch_experiment,
+    register_experiment,
+    verify_experiment,
+)
 from .models import BacktestBatch, BacktestRun, Experiment, PortfolioBacktest
 from .serializers import (
     BacktestBatchSerializer,
@@ -37,6 +43,8 @@ from .serializers import (
     BacktestRunListSerializer,
     BacktestSweepCreateSerializer,
     BacktestWalkForwardCreateSerializer,
+    ExperimentAttachSerializer,
+    ExperimentPreRegisterSerializer,
     ExperimentRegisterSerializer,
     ExperimentSerializer,
     PortfolioBacktestCreateSerializer,
@@ -340,6 +348,8 @@ class BacktestSweepListCreateView(APIView):
                     slippage_bps=data["slippage_bps"],
                     engine=data.get("engine", BacktestRun.Engine.BAR),
                     order_time_to_live_bars=data.get("order_time_to_live_bars"),
+                    experiment_name=data.get("experiment_name", ""),
+                    hypothesis=data.get("hypothesis", ""),
                     created_by=request.user,
                 )
             else:
@@ -356,6 +366,8 @@ class BacktestSweepListCreateView(APIView):
                     slippage_bps=data["slippage_bps"],
                     engine=data.get("engine", BacktestRun.Engine.BAR),
                     order_time_to_live_bars=data.get("order_time_to_live_bars"),
+                    experiment_name=data.get("experiment_name", ""),
+                    hypothesis=data.get("hypothesis", ""),
                     created_by=request.user,
                 )
         except DjangoValidationError as exc:
@@ -507,23 +519,40 @@ class ExperimentListCreateView(APIView):
         serializer = ExperimentRegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        run = (
-            BacktestRun.objects.filter(pk=data["run_id"])
-            .select_related("strategy_version__strategy", "instrument", "workspace")
-            .first()
-        )
-        if run is None or run.workspace_id != workspace_id:
-            raise NotFound("Backtest run not found.")
-        try:
-            experiment, created = register_experiment(
-                workspace=membership.workspace,
-                run=run,
-                name=data.get("name", ""),
-                hypothesis=data.get("hypothesis", ""),
-                created_by=request.user,
+        if data.get("batch_id"):
+            batch = BacktestBatch.objects.filter(
+                pk=data["batch_id"], workspace_id=workspace_id
+            ).first()
+            if batch is None:
+                raise NotFound("Backtest batch not found.")
+            try:
+                experiment, created = register_batch_experiment(
+                    workspace=membership.workspace,
+                    batch=batch,
+                    name=data.get("name", ""),
+                    hypothesis=data.get("hypothesis", ""),
+                    created_by=request.user,
+                )
+            except DjangoValidationError as exc:
+                raise _to_drf_error(exc) from exc
+        else:
+            run = (
+                BacktestRun.objects.filter(pk=data["run_id"])
+                .select_related("strategy_version__strategy", "instrument", "workspace")
+                .first()
             )
-        except DjangoValidationError as exc:
-            raise _to_drf_error(exc) from exc
+            if run is None or run.workspace_id != workspace_id:
+                raise NotFound("Backtest run not found.")
+            try:
+                experiment, created = register_experiment(
+                    workspace=membership.workspace,
+                    run=run,
+                    name=data.get("name", ""),
+                    hypothesis=data.get("hypothesis", ""),
+                    created_by=request.user,
+                )
+            except DjangoValidationError as exc:
+                raise _to_drf_error(exc) from exc
         payload = ExperimentSerializer(experiment).data
         payload["created"] = created
         return Response(
@@ -545,6 +574,91 @@ class ExperimentDetailView(APIView):
         if experiment is None:
             raise NotFound("Experiment not found.")
         return Response(ExperimentSerializer(experiment).data)
+
+
+class ExperimentPreRegisterView(APIView):
+    """Pin a planned single backtest as an experiment before it has run."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_scope = "backtest_submit"
+
+    def get_throttles(self):
+        if self.request.method == "POST":
+            return [ScopedRateThrottle()]
+        return []
+
+    def post(self, request, workspace_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        serializer = ExperimentPreRegisterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        version, instrument = _resolve_submission(workspace_id, data)
+        try:
+            experiment, created = pre_register_experiment(
+                workspace=membership.workspace,
+                strategy_version=version,
+                instrument=instrument,
+                timeframe=data["timeframe"],
+                signal_timeframe=data.get("signal_timeframe", ""),
+                start=data["start"],
+                end=data["end"],
+                initial_capital=data["initial_capital"],
+                fee_rate=data["fee_rate"],
+                slippage_bps=data["slippage_bps"],
+                max_participation_rate=data.get("max_participation_rate"),
+                market_impact_bps=data.get("market_impact_bps", Decimal("0")),
+                limit_offset_bps=data.get("limit_offset_bps"),
+                engine=data.get("engine", BacktestRun.Engine.BAR),
+                order_time_to_live_bars=data.get("order_time_to_live_bars"),
+                parameters=data.get("parameters"),
+                name=data.get("name", ""),
+                hypothesis=data.get("hypothesis", ""),
+                created_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        payload = ExperimentSerializer(experiment).data
+        payload["created"] = created
+        return Response(
+            payload,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class ExperimentAttachView(APIView):
+    """Attach a completed backtest run to a pre-registered experiment."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, workspace_id, experiment_id):
+        membership = get_membership_or_404(request.user, workspace_id)
+        require_write_role(membership)
+        experiment = Experiment.objects.filter(
+            workspace_id=workspace_id, pk=experiment_id
+        ).first()
+        if experiment is None:
+            raise NotFound("Experiment not found.")
+        serializer = ExperimentAttachSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        run = (
+            BacktestRun.objects.filter(
+                pk=serializer.validated_data["run_id"], workspace_id=workspace_id
+            )
+            .select_related("strategy_version__strategy", "instrument", "workspace")
+            .first()
+        )
+        if run is None:
+            raise NotFound("Backtest run not found.")
+        try:
+            experiment = attach_experiment_run(
+                experiment=experiment, run=run, actor=request.user
+            )
+        except DjangoValidationError as exc:
+            raise _to_drf_error(exc) from exc
+        payload = ExperimentSerializer(experiment).data
+        payload["attached"] = experiment.run_id is not None
+        return Response(payload)
 
 
 class ExperimentVerifyView(APIView):
