@@ -17,6 +17,7 @@ Name | Type | Description | Notes
 **contract_size** | **decimal.Decimal** | Units of the base asset in one tradable unit. | [readonly] 
 **timezone** | **str** | IANA time zone of the exchange session, for example Europe/London. | [readonly] 
 **is_active** | **bool** | False when the instrument is delisted or no longer tracked. | [readonly] 
+**available_timeframes** | **List[str]** | Timeframes a market data provider can actually serve for this instrument.  Equities, for example, are daily-only through the Yahoo and Stooq adapters, while crypto pairs support every intraday timeframe. The chart uses this list so it never asks for candles nobody can supply. | [readonly] 
 **metadata** | **object** | Venue-specific attributes that do not deserve a column yet. | [readonly] 
 **created_at** | **datetime** |  | [readonly] 
 **updated_at** | **datetime** |  | [readonly] 

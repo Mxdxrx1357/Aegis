@@ -43,10 +43,11 @@ class Instrument(BaseModel):
     contract_size: Annotated[str, Field(strict=True)] = Field(description="Units of the base asset in one tradable unit.")
     timezone: StrictStr = Field(description="IANA time zone of the exchange session, for example Europe/London.")
     is_active: StrictBool = Field(description="False when the instrument is delisted or no longer tracked.")
+    available_timeframes: List[StrictStr] = Field(description="Timeframes a market data provider can actually serve for this instrument.  Equities, for example, are daily-only through the Yahoo and Stooq adapters, while crypto pairs support every intraday timeframe. The chart uses this list so it never asks for candles nobody can supply.")
     metadata: Optional[Any] = Field(description="Venue-specific attributes that do not deserve a column yet.")
     created_at: datetime
     updated_at: datetime
-    __properties: ClassVar[List[str]] = ["id", "symbol", "name", "market", "exchange", "base_currency", "quote_currency", "tick_size", "lot_size", "contract_size", "timezone", "is_active", "metadata", "created_at", "updated_at"]
+    __properties: ClassVar[List[str]] = ["id", "symbol", "name", "market", "exchange", "base_currency", "quote_currency", "tick_size", "lot_size", "contract_size", "timezone", "is_active", "available_timeframes", "metadata", "created_at", "updated_at"]
 
     @field_validator('tick_size', mode="before")
     def tick_size_validate_regular_expression(cls, value):
@@ -114,6 +115,7 @@ class Instrument(BaseModel):
         * OpenAPI `readOnly` fields are excluded.
         * OpenAPI `readOnly` fields are excluded.
         * OpenAPI `readOnly` fields are excluded.
+        * OpenAPI `readOnly` fields are excluded.
         """
         excluded_fields: Set[str] = set([
             "id",
@@ -128,6 +130,7 @@ class Instrument(BaseModel):
             "contract_size",
             "timezone",
             "is_active",
+            "available_timeframes",
             "metadata",
             "created_at",
             "updated_at",
@@ -167,6 +170,7 @@ class Instrument(BaseModel):
             "contract_size": obj.get("contract_size"),
             "timezone": obj.get("timezone"),
             "is_active": obj.get("is_active"),
+            "available_timeframes": obj.get("available_timeframes"),
             "metadata": obj.get("metadata"),
             "created_at": obj.get("created_at"),
             "updated_at": obj.get("updated_at")
