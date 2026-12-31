@@ -1665,9 +1665,13 @@ void (empty response body)
 Return historical candles for one instrument.
 
 Query parameters: ``timeframe`` (required), ``start`` and ``end`` (ISO 8601
-with timezone offset), ``limit`` (default 500, maximum 1000) and
-``latest`` (truthy to keep the newest candles in the window instead of the
-oldest). Candles are returned oldest first.
+with timezone offset), ``limit`` (default 500, maximum 1000), ``latest``
+(truthy to keep the newest candles in the window instead of the oldest)
+and ``refresh`` (truthy to first pull the newest closed bars from the
+market data provider; throttled per instrument and timeframe, and provider
+failures never fail the read). Candles are returned oldest first. The
+``X-Aegis-Candle-Status`` response header reports the refresh outcome:
+``refreshed``, ``throttled``, ``timeframe``, ``unsupported`` or ``error``.
 
 ### Example
 
