@@ -1,3 +1,16 @@
+export type Candle = {
+  instrument_id: string;
+  timeframe: string;
+  timestamp: string;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  volume: string;
+  source?: string;
+  revision?: number;
+};
+
 export type PaperFill = {
   id: string;
   quantity: string;

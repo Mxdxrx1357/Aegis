@@ -221,7 +221,7 @@ process. Aegis separates them:
 
 ### Paper trading
 
-- Virtual accounts with market and limit orders, fills, long and short
+- Virtual accounts with market, limit and stop orders, fills, long and short
   positions and equity.
 - Fees and optional slippage on market fills, matching backtest costs more
   closely. Limit orders fill at their limit price.
@@ -245,6 +245,12 @@ process. Aegis separates them:
   any account has issues.
 - Daily equity snapshots, shown as a chart on `/paper` and served by a history
   endpoint.
+- Price chart on `/paper`: candlestick chart with volume, zoom, pan and a
+  crosshair for the chosen instrument and timeframe. It marks the position
+  entry, the last close and resting orders; TP and SL lines come from resting
+  exit orders (a sell limit above a long entry is a take-profit, a sell stop
+  below it is a stop-loss; buy orders are reversed for shorts) rather than a
+  linked OCO pair, so cancelling the order removes the line.
 - Optional per-account risk limits: maximum order value, maximum
   position value per instrument, a daily loss limit from UTC day-start
   equity and a maximum drawdown percentage from a flow-adjusted equity

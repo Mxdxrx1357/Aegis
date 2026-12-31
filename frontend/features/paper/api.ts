@@ -3,6 +3,7 @@ import { apiFetch } from "@/lib/api";
 import type {
   AccountReconciliation,
   AccountRisk,
+  Candle,
   EquityHistoryPoint,
   LinkPerformance,
   PaperAccount,
@@ -212,6 +213,21 @@ export function setPaperControl(
       method: "POST",
       body: JSON.stringify({ auto_trading_paused: paused }),
     },
+  );
+}
+
+export function listCandles(
+  instrumentId: string,
+  timeframe: string,
+  limit = 500,
+): Promise<Candle[]> {
+  const params = new URLSearchParams({
+    timeframe,
+    limit: String(limit),
+    latest: "true",
+  });
+  return apiFetch<Candle[]>(
+    `/instruments/${instrumentId}/candles/?${params.toString()}`,
   );
 }
 

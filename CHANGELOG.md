@@ -7,6 +7,16 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Added
 
+- Paper trading price chart and stop orders. `/paper` gains a candlestick
+  chart card (volume, zoom, pan, crosshair, light and dark themes) for the
+  selected instrument and timeframe. It draws the position entry, the last
+  price and every resting order on that instrument; take-profit and stop-loss
+  lines are derived from those orders (for a long, a sell limit above entry is
+  TP and a sell stop below it is SL; buy orders are reversed for shorts) and
+  listed as chips with their distance from the last close. The order form adds
+  a `Stop` order type with a stop price. `GET
+  /api/v1/instruments/{id}/candles/` accepts `latest=true` to return the
+  newest `limit` candles, still oldest first.
 - Backtest candle coverage endpoint. `GET
   /api/v1/workspaces/{id}/backtests/candle-range/?instrument_id=&timeframe=`
   reports the stored candle count and first/last timestamp for one instrument

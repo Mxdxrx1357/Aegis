@@ -41,11 +41,14 @@ def get_candles(
     start: datetime | None = None,
     end: datetime | None = None,
     limit: int = DEFAULT_CANDLE_LIMIT,
+    latest: bool = False,
 ) -> list[Candle]:
     """Return candles for one instrument and timeframe, oldest first.
 
     ``start`` and ``end`` are inclusive bounds on the bar start time. Both must
     be timezone-aware (UTC). ``limit`` is capped at ``MAX_CANDLE_LIMIT``.
+    With ``latest=True`` the newest ``limit`` candles in the window are
+    returned instead of the oldest, still ordered oldest first.
     """
     limit = max(1, min(limit, MAX_CANDLE_LIMIT))
     queryset = Candle.objects.filter(instrument=instrument, timeframe=timeframe)
@@ -53,4 +56,8 @@ def get_candles(
         queryset = queryset.filter(timestamp__gte=start)
     if end is not None:
         queryset = queryset.filter(timestamp__lte=end)
+    if latest:
+        rows = list(queryset.order_by("-timestamp")[:limit])
+        rows.reverse()
+        return rows
     return list(queryset.order_by("timestamp")[:limit])

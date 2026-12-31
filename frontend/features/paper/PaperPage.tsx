@@ -1,11 +1,13 @@
 "use client";
 
 import Page from "@/components/Page";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
 import AccountTools from "./AccountTools";
+import PriceChart, { formatPrice } from "./PriceChart";
+import type { ChartLevel, ChartLevelTone } from "./PriceChart";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
 import { errorMessage } from "@/lib/api";
@@ -38,6 +40,7 @@ import {
   getPortfolio,
   getWorkspaceRisk,
   listAccounts,
+  listCandles,
   listOrders,
   listStrategyLinks,
   paperAccountStreamUrl,
@@ -52,11 +55,13 @@ import {
 import type {
   AccountReconciliation,
   AccountRisk,
+  Candle,
   EquityHistoryPoint,
   LinkPerformance,
   PaperAccount,
   PaperAccountDetail,
   PaperOrder,
+  PaperPosition,
   PaperStrategyLink,
   PortfolioSnapshot,
   RebalanceSimulation,
@@ -133,6 +138,70 @@ function signalLabel(value: number | null): string {
   if (value === 0) return "Flat";
   if (value === -1) return "Short";
   return "—";
+}
+
+const CHART_CANDLE_LIMIT = 500;
+const RESTING_ORDER_STATUSES = ["pending", "partially_filled"];
+
+function formatQuantity(value: string): string {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return value;
+  return number.toLocaleString("en-US", { maximumFractionDigits: 8 });
+}
+
+// TP and SL are not separate order fields in paper trading. They are read from
+// resting exit orders on the charted instrument: a long position takes profit
+// with a sell limit above its entry and stops out with a sell stop below it;
+// a short position does the reverse with buy orders. Any other resting order
+// is still drawn, just labelled as a plain buy/sell order.
+function buildChartLevels(
+  position: PaperPosition | undefined,
+  orders: PaperOrder[],
+  instrumentId: string,
+): ChartLevel[] {
+  const levels: ChartLevel[] = [];
+  const entry = position ? Number(position.average_cost) : NaN;
+  const positionQuantity = position ? Number(position.quantity) : 0;
+  const hasPosition =
+    Number.isFinite(entry) &&
+    entry > 0 &&
+    Number.isFinite(positionQuantity) &&
+    positionQuantity !== 0;
+  const isLong = hasPosition && positionQuantity > 0;
+  if (hasPosition && position) {
+    levels.push({
+      price: entry,
+      label: `Entry · ${isLong ? "Long" : "Short"} ${formatQuantity(position.quantity)}`,
+      tone: "entry",
+    });
+  }
+  for (const order of orders) {
+    if (order.instrument_id !== instrumentId) continue;
+    if (!RESTING_ORDER_STATUSES.includes(order.status)) continue;
+    const price = Number(
+      order.order_type === "stop" ? order.stop_price : order.limit_price,
+    );
+    if (!Number.isFinite(price) || price <= 0) continue;
+    const side = order.side.toLowerCase();
+    const kind = order.order_type.toLowerCase();
+    let tone: ChartLevelTone = side === "buy" ? "buy" : "sell";
+    let prefix = "";
+    if (hasPosition) {
+      const exiting = (isLong && side === "sell") || (!isLong && side === "buy");
+      const above = price > entry;
+      if (exiting && kind === "limit" && (isLong ? above : !above)) {
+        prefix = "TP";
+        tone = "tp";
+      } else if (exiting && kind === "stop" && (isLong ? !above : above)) {
+        prefix = "SL";
+        tone = "sl";
+      }
+    }
+    const verb = side === "buy" ? "Buy" : "Sell";
+    const body = `${verb} ${kind} ${formatQuantity(order.quantity)}`;
+    levels.push({ price, label: prefix ? `${prefix} · ${body}` : body, tone });
+  }
+  return levels;
 }
 
 function EquityHistoryChart({ points }: { points: EquityHistoryPoint[] }) {
@@ -241,6 +310,13 @@ export default function PaperPage() {
   const [orderType, setOrderType] = useState("market");
   const [quantity, setQuantity] = useState("1");
   const [limitPrice, setLimitPrice] = useState("");
+  const [stopPrice, setStopPrice] = useState("");
+  const [chartInstrumentId, setChartInstrumentId] = useState("");
+  const [chartTimeframe, setChartTimeframe] = useState("1h");
+  const [chartCandles, setChartCandles] = useState<Candle[]>([]);
+  const [chartLoading, setChartLoading] = useState(false);
+  const [chartError, setChartError] = useState<string | null>(null);
+  const chartPickedRef = useRef(false);
 
   useEffect(() => {
     if (!user) {
@@ -537,6 +613,57 @@ export default function PaperPage() {
     };
   }, [user, workspaceId, accountId]);
 
+  // The chart follows the account: it prefers the instrument of an open
+  // position, then a resting order, then whatever the order form points at,
+  // until the user picks an instrument by hand.
+  const chartDefaultInstrument = useMemo(() => {
+    const position = account?.positions.find(
+      (item) => item.instrument_id && item.quantity !== "0",
+    );
+    if (position) return position.instrument_id;
+    const resting = orders.find((order) =>
+      RESTING_ORDER_STATUSES.includes(order.status),
+    );
+    if (resting) return resting.instrument_id;
+    return instrumentId || instruments[0]?.id || "";
+  }, [account, orders, instrumentId, instruments]);
+
+  useEffect(() => {
+    if (!chartDefaultInstrument) return;
+    if (chartPickedRef.current && chartInstrumentId) return;
+    setChartInstrumentId((current) =>
+      current === chartDefaultInstrument ? current : chartDefaultInstrument,
+    );
+  }, [chartDefaultInstrument, chartInstrumentId]);
+
+  useEffect(() => {
+    if (!user || !chartInstrumentId) {
+      setChartCandles([]);
+      setChartError(null);
+      setChartLoading(false);
+      return;
+    }
+    let active = true;
+    setChartLoading(true);
+    setChartError(null);
+    listCandles(chartInstrumentId, chartTimeframe, CHART_CANDLE_LIMIT)
+      .then((list) => {
+        if (!active) return;
+        setChartCandles(list);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setChartCandles([]);
+        setChartError(errorMessage(error));
+      })
+      .finally(() => {
+        if (active) setChartLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, chartInstrumentId, chartTimeframe]);
+
   async function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy("account");
@@ -569,6 +696,7 @@ export default function PaperPage() {
         order_type: orderType,
         quantity,
         ...(orderType === "limit" ? { limit_price: limitPrice } : {}),
+        ...(orderType === "stop" ? { stop_price: stopPrice } : {}),
       });
       await refreshAccountDetail(workspaceId, accountId);
     } catch (error) {
@@ -745,6 +873,16 @@ export default function PaperPage() {
       deleteStrategyLink(workspaceId, accountId, linkId),
     );
   }
+
+  const chartInstrument = instruments.find(
+    (item) => item.id === chartInstrumentId,
+  );
+  const chartPosition = account?.positions.find(
+    (item) => item.instrument_id === chartInstrumentId,
+  );
+  const chartLevels = buildChartLevels(chartPosition, orders, chartInstrumentId);
+  const latestCandle = chartCandles[chartCandles.length - 1];
+  const chartLastClose = latestCandle ? Number(latestCandle.close) : null;
 
   return (
     <Page>
@@ -1330,6 +1468,93 @@ export default function PaperPage() {
                   </section>
 
                   <section className="card">
+                    <h2>Price chart</h2>
+                    <div className="pchart-controls">
+                      <div className="field grow">
+                        <label htmlFor="chart-instrument">Chart instrument</label>
+                        <select
+                          id="chart-instrument"
+                          value={chartInstrumentId}
+                          onChange={(event) => {
+                            chartPickedRef.current = true;
+                            setChartInstrumentId(event.target.value);
+                          }}
+                        >
+                          {instruments.length === 0 ? (
+                            <option value="">No instruments</option>
+                          ) : null}
+                          {instruments.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.exchange}:{item.symbol}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label htmlFor="chart-timeframe">Chart timeframe</label>
+                        <select
+                          id="chart-timeframe"
+                          value={chartTimeframe}
+                          onChange={(event) => setChartTimeframe(event.target.value)}
+                        >
+                          {TIMEFRAMES.map((item) => (
+                            <option key={item} value={item}>
+                              {item}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    {chartError ? (
+                      <p className="error" role="alert">
+                        {chartError}
+                      </p>
+                    ) : null}
+                    <PriceChart
+                      symbol={chartInstrument?.symbol ?? ""}
+                      timeframe={chartTimeframe}
+                      candles={chartCandles}
+                      levels={chartLevels}
+                      loading={chartLoading}
+                      emptyMessage={`No candles stored for ${chartInstrument?.symbol ?? "this instrument"} (${chartTimeframe}). Pick another timeframe or fetch market data first.`}
+                    />
+                    {chartLevels.length > 0 ? (
+                      <div className="pchart-chips">
+                        {chartLevels.map((level, index) => {
+                          const distance =
+                            chartLastClose && chartLastClose > 0
+                              ? ((level.price - chartLastClose) / chartLastClose) * 100
+                              : null;
+                          return (
+                            <span
+                              key={`${level.tone}-${level.price}-${index}`}
+                              className={`pchart-chip tone-${level.tone}`}
+                            >
+                              <i />
+                              {level.label}
+                              <strong>{formatPrice(level.price)}</strong>
+                              {distance !== null ? (
+                                <em>
+                                  {distance >= 0 ? "+" : ""}
+                                  {distance.toFixed(2)}%
+                                </em>
+                              ) : null}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <p className="muted">
+                      Entry is the position&apos;s average cost. TP and SL are read
+                      from resting orders on this instrument: a sell limit above a
+                      long entry is a take-profit and a sell stop below it is a
+                      stop-loss (buy orders are reversed for shorts). Place them
+                      under Place order with Limit or Stop; the percentage on each
+                      chip is its distance from the last close.
+                    </p>
+                  </section>
+
+                  <section className="card">
                     <h2>Place order</h2>
                     <form onSubmit={handlePlaceOrder}>
                       <div className="grid">
@@ -1370,6 +1595,7 @@ export default function PaperPage() {
                           >
                             <option value="market">Market</option>
                             <option value="limit">Limit</option>
+                            <option value="stop">Stop</option>
                           </select>
                         </div>
                         <div className="field">
@@ -1390,7 +1616,23 @@ export default function PaperPage() {
                             />
                           </div>
                         ) : null}
+                        {orderType === "stop" ? (
+                          <div className="field">
+                            <label htmlFor="order-stop">Stop price</label>
+                            <input
+                              id="order-stop"
+                              value={stopPrice}
+                              onChange={(event) => setStopPrice(event.target.value)}
+                            />
+                          </div>
+                        ) : null}
                       </div>
+                      <p className="muted">
+                        A sell stop below a long entry acts as a stop-loss; a sell
+                        limit above it acts as a take-profit (buy orders are
+                        reversed for shorts). Resting orders appear on the chart
+                        above with their prices.
+                      </p>
                       <button type="submit" disabled={busy === "order" || !instrumentId}>
                         {busy === "order" ? "Placing…" : "Place order"}
                       </button>

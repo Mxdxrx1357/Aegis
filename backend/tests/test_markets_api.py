@@ -238,6 +238,34 @@ class CandleApiTests(MarketsApiTestCase):
 
         self.assertEqual(len(response.data), 2)
 
+    def test_latest_returns_newest_candles_oldest_first(self):
+        response = self.client.get(
+            self.url, {"timeframe": "1h", "limit": 2, "latest": "true"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["timestamp"] for item in response.data],
+            ["2025-01-01T13:00:00Z", "2025-01-01T14:00:00Z"],
+        )
+
+    def test_latest_still_respects_start_and_end(self):
+        response = self.client.get(
+            self.url,
+            {
+                "timeframe": "1h",
+                "limit": 5,
+                "latest": "1",
+                "end": "2025-01-01T13:00:00Z",
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["timestamp"] for item in response.data],
+            ["2025-01-01T12:00:00Z", "2025-01-01T13:00:00Z"],
+        )
+
     def test_bad_limit_is_rejected(self):
         for limit in ("abc", "0", "-1"):
             response = self.client.get(self.url, {"timeframe": "1h", "limit": limit})
