@@ -243,10 +243,18 @@ process. Aegis separates them:
   reconciliation over every paper account (optionally filtered by
   `--workspace` or `--account`, with `--json` output) and exits non-zero when
   any account has issues.
-- Daily equity snapshots, shown as a chart on `/paper` and served by a history
-  endpoint.
-- Price chart on `/paper`: candlestick chart with volume, zoom, pan and a
-  crosshair for the chosen instrument and timeframe. It marks the position
+- Daily equity snapshots, shown as a chart in Extra options → Account details
+  on `/paper` and served by a history endpoint.
+- Terminal layout on `/paper`: the page opens on a live candlestick chart
+  (volume, zoom, pan, crosshair), a compact order ticket and Positions/Orders
+  tabs. The chart polls the newest bars every 15 seconds while the tab is
+  visible and shows a Live/Reconnecting status; `refresh=true` on the candles
+  endpoint pulls the newest closed bars from the configured provider first
+  (throttled per instrument and timeframe, with the outcome in the
+  `X-Aegis-Candle-Status` header). Every advanced panel - equity history,
+  portfolio limits, kill switches, paper accounts, strategy links, link
+  performance, rebalance simulation, cash reconciliation and account tools -
+  lives in the searchable "Extra options" drawer. The chart marks the position
   entry, the last close and resting orders; TP and SL lines come from resting
   exit orders (a sell limit above a long entry is a take-profit, a sell stop
   below it is a stop-loss; buy orders are reversed for shorts) rather than a
@@ -541,7 +549,9 @@ The command is safe to run more than once. It creates the user
 `demo@aegis.test` with password `Vault-9-River-2026!`, a `Demo Desk`
 workspace, BTCUSDT and ETHUSDT candles, a `Momentum` strategy, a `Paper Desk`
 account with orders, equity snapshots and a strategy link, plus one completed
-backtest. Use `--email`, `--password` and `--workspace` to change the
+backtest. It downloads real Binance candles for BTCUSDT and ETHUSDT when the
+providers are reachable; pass `--synthetic` to generate candles offline
+instead. Use `--email`, `--password` and `--workspace` to change the
 defaults.
 
 #### 3. Optional: PostgreSQL and Redis
@@ -1248,7 +1258,20 @@ result = ingest_from_adapter(
 ```
 
 Ingestion is a service call, not an HTTP endpoint. Load initial history for a
-new instrument by hand; Beat keeps recent candles fresh after that.
+new instrument with the management command, which works through the provider
+registry and fails at the end if any series could not be fetched:
+
+```bash
+python manage.py sync_candles --instrument BINANCE:BTCUSDT --timeframe 1h
+python manage.py sync_candles --replace   # every active instrument, 5m/15m/1h/4h/1d
+```
+
+`sync_candles` keeps 500 closed bars per series by default (`--bars`), reports
+inserted and updated rows per series, and `--replace` removes stored rows
+outside the fetched history. After that the paper chart keeps the newest bars
+fresh on its own: `GET .../candles/?refresh=true` re-reads at most the last few
+closed bars, at most once every 10 seconds per instrument and timeframe, and
+never fails the read when the provider is down.
 
 Each stored candle carries the `source` that wrote it (`binance`, `kraken`,
 `yahoo`, `stooq`, `csv`, `binance:stream`, or an explicit `source=...`
@@ -1267,7 +1290,9 @@ the synthetic `AEGIS` exchange to `aegis`); rows on other exchanges stay blank
 because the writer cannot be inferred. Revision numbers are not changed.
 `python manage.py backfill_candle_sources` runs the same backfill again (for
 example after restoring an old backup), with `--dry-run` and `--exchange`.
-`seed_demo` labels its generated bars `seed`.
+`seed_demo` downloads real Binance history for its demo instruments first and
+only falls back to generated bars (labelled `seed`) when no provider answers;
+`seed_demo --synthetic` forces generated bars.
 
 ### Deterministic market-data replay
 

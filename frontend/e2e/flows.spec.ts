@@ -92,35 +92,58 @@ test("paper order, kill switch and equity history on the paper page", async ({ p
   await signInDemo(page);
   await page.goto("/paper");
 
-  await expect(page.getByRole("heading", { name: "Automatic trading" })).toBeVisible();
-  const pauseButton = page.getByRole("button", { name: "Pause all automatic links" });
+  // The chart and the order ticket are on screen right away.
+  await expect(page.locator("#chart-instrument")).toBeVisible();
+  await expect(page.locator("#order-quantity")).toBeVisible();
+
+  // Advanced settings live in the searchable Extra options drawer.
+  await page.getByRole("button", { name: "Extra options" }).click();
+  const drawer = page.getByRole("dialog", { name: "Extra options" });
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: /Kill switches/ }).click();
+  await expect(drawer.getByRole("heading", { name: "Automatic trading" })).toBeVisible();
+  const pauseButton = drawer.getByRole("button", { name: "Pause all automatic links" });
   await expect(pauseButton).toBeVisible();
   await pauseButton.click();
   await expect(
-    page.getByText("Kill switch is on. All automatic strategy links in this workspace are paused."),
+    drawer.getByText("Kill switch is on. All automatic strategy links in this workspace are paused."),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Resume all automatic links" }).click();
+  await drawer.getByRole("button", { name: "Resume all automatic links" }).click();
   await expect(
-    page.getByText(
+    drawer.getByText(
       "Kill switch is off. Automatic strategy links can place orders when closed candles arrive from the real-time stream or catch-up.",
     ),
   ).toBeVisible();
 
-  // The new account form includes the slippage field.
-  await expect(page.getByLabel("Slippage (bps)")).toBeVisible();
+  // Search jumps straight to a section: the new account form includes the
+  // slippage field.
+  await drawer.getByLabel("Search extra options").fill("new account");
+  await expect(drawer.getByLabel("Slippage (bps)")).toBeVisible();
+  await drawer.getByRole("button", { name: "Close extra options" }).click();
+  await expect(drawer).toBeHidden();
 
-  // Select the seeded demo account and check the equity history chart.
+  // Select the seeded demo account; the chart and the activity tabs appear.
   await page.getByRole("button", { name: /Paper Desk/ }).click();
+  await expect(page.getByRole("tab", { name: /Positions/ })).toBeVisible();
+  await expect(page.locator(".chart-panel canvas")).toBeVisible();
+
+  // The equity history chart is in Extra options under Account details.
+  await page.getByRole("button", { name: "Extra options" }).click();
+  await page.getByLabel("Search extra options").fill("equity history");
   await expect(page.getByRole("heading", { name: "Equity history" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Equity history" })).toBeVisible();
+  await page.getByRole("button", { name: "Close extra options" }).click();
 
   // Place a small order on the demo account and see it in the orders table.
   await page.locator("#order-quantity").fill("0.001");
-  await page.getByRole("button", { name: "Place order" }).click();
-  const ordersSection = page.locator("section.card", {
-    has: page.getByRole("heading", { name: "Orders" }),
-  });
-  await expect(ordersSection.getByText("filled").first()).toBeVisible({
+  await page.getByRole("button", { name: /^Buy / }).click();
+  await expect(page.getByRole("tab", { name: /Orders/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(
+    page.locator("#panel-body").getByText("filled").first(),
+  ).toBeVisible({
     timeout: 10000,
   });
 });
@@ -184,33 +207,52 @@ test("paper portfolio limits, exposures, link performance and account pause", as
   test.setTimeout(60000);
   await signInDemo(page);
   await page.goto("/paper");
-
-  await expect(
-    page.getByRole("heading", { name: "Portfolio limits and exposures" }),
-  ).toBeVisible();
-  await page.getByLabel("Max gross exposure").fill("100000");
-  await page.getByRole("button", { name: "Save portfolio limits" }).click();
-  await expect(page.getByText("Portfolio limits saved.")).toBeVisible({
-    timeout: 10000,
-  });
-  await expect(page.getByText("Gross exposure", { exact: true })).toBeVisible();
-  await expect(page.getByText("Net exposure", { exact: true })).toBeVisible();
-
   await page.getByRole("button", { name: /Paper Desk/ }).click();
-  await expect(page.getByRole("heading", { name: "Link performance" })).toBeVisible();
-  await expect(page.getByText("Fees").first()).toBeVisible({ timeout: 10000 });
-  await expect(page.getByText("Slippage cost").first()).toBeVisible();
-  await expect(page.getByText("Max drawdown").first()).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Positions/ })).toBeVisible();
 
-  await expect(page.getByRole("button", { name: "Pause account" })).toBeVisible();
-  await page.getByRole("button", { name: "Pause account" }).click();
-  await expect(page.getByText("Account kill switch is on.")).toBeVisible({
+  // Every advanced panel lives in the Extra options drawer and is found by
+  // searching for it.
+  const openExtra = async (query: string) => {
+    await page.getByRole("button", { name: "Extra options" }).click();
+    const drawer = page.getByRole("dialog", { name: "Extra options" });
+    await drawer.getByLabel("Search extra options").fill(query);
+    return drawer;
+  };
+
+  let drawer = await openExtra("portfolio limits");
+  await expect(
+    drawer.getByRole("heading", { name: "Portfolio limits and exposures" }),
+  ).toBeVisible();
+  await drawer.getByLabel("Max gross exposure").fill("100000");
+  await drawer.getByRole("button", { name: "Save portfolio limits" }).click();
+  await expect(drawer.getByText("Portfolio limits saved.")).toBeVisible({
     timeout: 10000,
   });
-  await page.getByRole("button", { name: "Resume account" }).click();
-  await expect(page.getByRole("button", { name: "Pause account" })).toBeVisible({
+  await expect(drawer.getByText("Gross exposure", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("Net exposure", { exact: true })).toBeVisible();
+  await drawer.getByRole("button", { name: "Close extra options" }).click();
+
+  drawer = await openExtra("link performance");
+  await expect(drawer.getByRole("heading", { name: "Link performance" })).toBeVisible();
+  await expect(drawer.getByText("Fees").first()).toBeVisible({ timeout: 10000 });
+  await expect(drawer.getByText("Slippage cost").first()).toBeVisible();
+  await expect(drawer.getByText("Max drawdown").first()).toBeVisible();
+  await drawer.getByRole("button", { name: "Close extra options" }).click();
+
+  drawer = await openExtra("kill switch");
+  await expect(
+    drawer.getByRole("heading", { name: "Account kill switch" }),
+  ).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Pause account" })).toBeVisible();
+  await drawer.getByRole("button", { name: "Pause account" }).click();
+  await expect(drawer.getByText("Account kill switch is on.")).toBeVisible({
     timeout: 10000,
   });
+  await drawer.getByRole("button", { name: "Resume account" }).click();
+  await expect(drawer.getByRole("button", { name: "Pause account" })).toBeVisible({
+    timeout: 10000,
+  });
+  await drawer.getByRole("button", { name: "Close extra options" }).click();
 });
 
 test("account security: enable 2FA, sign in with a code and disable 2FA", async ({
@@ -292,10 +334,16 @@ test("paper account controls: execution, cash, clone, archive, reset and bulk", 
   await signInDemo(page);
   await page.goto("/paper");
   await page.getByRole("button", { name: /Paper Desk/ }).click();
+  await expect(page.getByRole("tab", { name: /Positions/ })).toBeVisible();
 
-  await expect(page.getByRole("heading", { name: "Account controls" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Backtest drift" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Incident timeline" })).toBeVisible();
+  // Account tools are in Extra options; search for "account tools".
+  await page.getByRole("button", { name: "Extra options" }).click();
+  const drawer = page.getByRole("dialog", { name: "Extra options" });
+  await drawer.getByLabel("Search extra options").fill("account tools");
+
+  await expect(drawer.getByRole("heading", { name: "Account controls" })).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: "Backtest drift" })).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: "Incident timeline" })).toBeVisible();
 
   await page.getByLabel("Spread (bps)").fill("2");
   await page.getByLabel("Fill delay (seconds)").fill("0");

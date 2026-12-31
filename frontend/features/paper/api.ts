@@ -220,12 +220,14 @@ export function listCandles(
   instrumentId: string,
   timeframe: string,
   limit = 500,
+  options?: { refresh?: boolean },
 ): Promise<Candle[]> {
   const params = new URLSearchParams({
     timeframe,
     limit: String(limit),
     latest: "true",
   });
+  if (options?.refresh) params.set("refresh", "true");
   return apiFetch<Candle[]>(
     `/instruments/${instrumentId}/candles/?${params.toString()}`,
   );

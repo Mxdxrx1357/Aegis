@@ -14,7 +14,7 @@ from apps.workspaces.models import Workspace
 class SeedDemoCommandTests(TestCase):
     def test_command_creates_demo_data(self):
         out = StringIO()
-        call_command("seed_demo", stdout=out)
+        call_command("seed_demo", "--synthetic", stdout=out)
 
         user = User.objects.get(email="demo@aegis.test")
         self.assertTrue(user.check_password("Vault-9-River-2026!"))
@@ -45,7 +45,7 @@ class SeedDemoCommandTests(TestCase):
         self.assertIn("Demo data is ready.", out.getvalue())
 
     def test_command_is_idempotent(self):
-        call_command("seed_demo", stdout=StringIO())
+        call_command("seed_demo", "--synthetic", stdout=StringIO())
         workspace = Workspace.objects.get(name="Demo Desk")
         counts = (
             User.objects.count(),
@@ -56,7 +56,7 @@ class SeedDemoCommandTests(TestCase):
             PaperAccount.objects.count(),
             PaperOrder.objects.count(),
         )
-        call_command("seed_demo", stdout=StringIO())
+        call_command("seed_demo", "--synthetic", stdout=StringIO())
         self.assertEqual(
             counts,
             (

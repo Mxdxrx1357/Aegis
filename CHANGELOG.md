@@ -803,6 +803,27 @@ All notable changes to Project Aegis are listed here. The format follows
 - Backend and frontend Dockerfiles, `.env.example` and deployment guide.
 - Negative workspace security tests.
 - `LICENSE`, `CONTRIBUTING.md`, issue templates and pull request template.
+- Paper trading terminal and live price chart (ADR 0093). `/paper` now opens
+  on the chart, a compact Buy/Sell order ticket (Market, Limit or Stop, quick
+  25/50/100% quantity, estimated total) and Positions/Orders tabs. Every
+  advanced panel (account details and equity history, portfolio limits,
+  automatic-trading and account kill switches, paper accounts, strategy links,
+  link performance, rebalance simulation, cash reconciliation, account tools and
+  help) moved into a searchable "Extra options" drawer that opens from the
+  terminal bar. The chart polls the newest bars every 15 seconds while the tab
+  is visible and shows a Live/Reconnecting status with the last update time.
+  `GET /api/v1/instruments/{id}/candles/` accepts `refresh=true` to first pull
+  the newest closed bars from the configured market data provider (throttled
+  per instrument and timeframe; provider failures never fail the read) and
+  reports the outcome in the `X-Aegis-Candle-Status` header (`refreshed`,
+  `throttled`, `timeframe`, `unsupported` or `error`).
+- Real candle history commands (ADR 0093). `python manage.py sync_candles
+  [--instrument SYMBOL] [--timeframe TF] [--bars 500] [--replace]` downloads
+  recent closed candles for every (or the chosen) instrument and timeframe
+  from the configured providers; `--replace` removes stored rows outside the
+  fetched history. `seed_demo` now loads real Binance history for BTCUSDT and
+  ETHUSDT first and only falls back to generated `seed` candles when providers
+  are unreachable; pass `--synthetic` to force generated candles.
 
 ### Changed
 
@@ -857,6 +878,13 @@ All notable changes to Project Aegis are listed here. The format follows
   hint and records it in its `realtime_stream` heartbeat, the Binance broker
   adapter explains the block, and the opt-in live stream test skips on HTTP 451
   while the scheduled CI job uses the market-data-only stream host.
+- Frontend navigation is trimmed to Strategies, Backtests and Paper trading;
+  Brokers and Operations moved into a "More" menu in the app bar.
+- Next.js response compression is turned off (`compress: false` in
+  `frontend/next.config.ts`). Next.js buffers proxied responses while
+  compressing them, so server-sent events such as the live paper account
+  stream never reached the browser; an HTTPS reverse proxy in front of the app
+  can still compress ordinary responses.
 
 ### Fixed
 
@@ -892,6 +920,13 @@ All notable changes to Project Aegis are listed here. The format follows
   socket is owned by the `docker` group, so the non-root Compose runner got
   `permission denied` on `/var/run/docker.sock` and the worker-to-sandbox check
   failed every night.
+- The live paper account stream now reaches the browser. `GET
+  .../paper/accounts/{id}/stream/` skips DRF content negotiation, so the
+  `Accept: text/event-stream` header browsers send no longer returns 406, and
+  sends `Content-Encoding: identity`; together with the Next.js compression
+  change the "Today P&L" tile and live equity updates on `/paper` refresh from
+  the stream again. The page also keeps the stream's intraday P&L when a REST
+  detail reload replaces the account object.
 
 ## Earlier milestones
 

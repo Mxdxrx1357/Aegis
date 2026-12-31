@@ -49,7 +49,7 @@ class Command(BaseCommand):
             PaperTradingControl.objects.filter(workspace=demo_workspace).update(
                 auto_trading_paused=False, paused_at=None
             )
-        call_command("seed_demo")
+        call_command("seed_demo", "--synthetic", stdout=self.stdout)
         demo = User.objects.filter(email=DEMO_EMAIL).first()
         if demo is not None:
             # Keep the demo login and 2FA state predictable between test runs.

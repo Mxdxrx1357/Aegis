@@ -87,6 +87,21 @@ class PaperAccountStreamTests(TestCase):
         self.assertIn('"intraday"', body)
         self.assertIn('"daily_pnl"', body)
 
+    def test_stream_accepts_event_stream_accept_header(self):
+        # Browsers open the stream with EventSource, which sends
+        # "Accept: text/event-stream". That must not be rejected with 406.
+        url = f"/api/v1/workspaces/{self.workspace.id}/paper/accounts/{self.account.id}/stream/"
+        response = self.client.get(
+            url + "?max_events=1", HTTP_ACCEPT="text/event-stream"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "text/event-stream")
+        # Identity encoding keeps the frontend proxy from gzip-buffering events.
+        self.assertEqual(response["Content-Encoding"], "identity")
+        body = b"".join(response.streaming_content).decode()
+        response.close()
+        self.assertIn("event: snapshot", body)
+
     def test_stream_rejects_other_workspace(self):
         other = User.objects.create_user(email="other@example.com")
         other_workspace = create_workspace(name="Other", owner=other)

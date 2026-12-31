@@ -142,6 +142,81 @@ function signalLabel(value: number | null): string {
 
 const CHART_CANDLE_LIMIT = 500;
 const RESTING_ORDER_STATUSES = ["pending", "partially_filled"];
+const CHART_TIMEFRAMES = ["5m", "15m", "1h", "4h", "1d"];
+// The chart asks the backend to pull fresh candles on every poll; the server
+// throttles provider calls, so polling faster than this is pointless.
+const CHART_REFRESH_MS = 15000;
+
+const EXTRA_SECTIONS = [
+  {
+    id: "account",
+    title: "Account details",
+    summary: "Equity, P&L, value at risk, equity history and risk limits",
+    keywords:
+      "account details equity cash value at risk var stress loss currency slippage intraday pnl risk limits max order value max position daily loss equity history",
+  },
+  {
+    id: "portfolio",
+    title: "Portfolio limits & exposures",
+    summary: "Workspace exposure limits, risk analytics and current exposure",
+    keywords:
+      "portfolio limits exposures gross net instrument account link daily loss risk analytics exposure",
+  },
+  {
+    id: "kill",
+    title: "Kill switches",
+    summary: "Pause automatic strategy links or a single paper account",
+    keywords:
+      "kill switch pause resume stop automatic trading links account emergency",
+  },
+  {
+    id: "accounts",
+    title: "Paper accounts",
+    summary: "Open a new paper account with its own cash, fees and slippage",
+    keywords: "paper accounts new create open account cash fee rate slippage bps",
+  },
+  {
+    id: "links",
+    title: "Strategy links",
+    summary: "Run a strategy version automatically on closed candles",
+    keywords:
+      "strategy links link version automation run closed candles binance stream",
+  },
+  {
+    id: "performance",
+    title: "Link performance",
+    summary: "Fills, fees, slippage and drawdown per linked strategy",
+    keywords:
+      "link performance fees slippage cost drawdown fills strategy return",
+  },
+  {
+    id: "rebalance",
+    title: "Rebalance simulation",
+    summary: "Test target weights against workspace risk limits without trading",
+    keywords:
+      "rebalance simulation target weights simulate drift allocation portfolio",
+  },
+  {
+    id: "reconcile",
+    title: "Cash reconciliation",
+    summary: "Check stored cash against order and fill history",
+    keywords: "cash reconciliation ledger audit stored fills lifecycle history",
+  },
+  {
+    id: "tools",
+    title: "Account tools",
+    summary:
+      "Execution settings, cash adjustments, clone, archive, reset and incidents",
+    keywords:
+      "account tools execution settings spread fill delay volume limit adjust cash clone archive restore reset incident timeline backtest drift",
+  },
+  {
+    id: "help",
+    title: "Help",
+    summary: "How the chart, take-profit and stop-loss orders work",
+    keywords: "help chart take profit stop loss order type limit market support",
+  },
+] as const;
 
 function formatQuantity(value: string): string {
   const number = Number(value);
@@ -317,6 +392,20 @@ export default function PaperPage() {
   const [chartLoading, setChartLoading] = useState(false);
   const [chartError, setChartError] = useState<string | null>(null);
   const chartPickedRef = useRef(false);
+  // The stream snapshot carries intraday P&L; the detail endpoint does not.
+  // Keep the latest snapshot so a detail load never drops today's P&L.
+  const intradayRef = useRef<{
+    accountId: string;
+    intraday: NonNullable<PaperAccountDetail["intraday"]>;
+  } | null>(null);
+  const [chartLiveAt, setChartLiveAt] = useState<Date | null>(null);
+  const [chartLiveState, setChartLiveState] = useState<"idle" | "live" | "stale">(
+    "idle",
+  );
+  const [panelTab, setPanelTab] = useState<"positions" | "orders">("positions");
+  const [extraOpen, setExtraOpen] = useState(false);
+  const [extraQuery, setExtraQuery] = useState("");
+  const [extraSection, setExtraSection] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -375,6 +464,14 @@ export default function PaperPage() {
       active = false;
     };
   }, [user, workspaceId]);
+
+  function withSnapshotIntraday(detail: PaperAccountDetail): PaperAccountDetail {
+    if (detail.intraday) return detail;
+    const snapshot = intradayRef.current;
+    return snapshot && snapshot.accountId === detail.id
+      ? { ...detail, intraday: snapshot.intraday }
+      : detail;
+  }
 
   async function refreshAccounts(targetWorkspace: string, preferId?: string) {
     const list = await listAccounts(targetWorkspace);
@@ -439,7 +536,7 @@ export default function PaperPage() {
       listStrategyLinks(targetWorkspace, targetAccount),
       getEquityHistory(targetWorkspace, targetAccount),
     ]);
-    setAccount(detail);
+    setAccount(withSnapshotIntraday(detail));
     setOrders(orderList);
     setLinks(linkList);
     setEquityHistory(history);
@@ -563,7 +660,7 @@ export default function PaperPage() {
     ])
       .then(([detail, orderList, linkList, history, risk, rec]) => {
         if (!active) return;
-        setAccount(detail);
+        setAccount(withSnapshotIntraday(detail));
         setAccountRisk(risk);
         setReconciliation(rec);
         setOrders(orderList);
@@ -589,9 +686,18 @@ export default function PaperPage() {
         const payload = JSON.parse(
           (event as MessageEvent).data,
         ) as PaperAccountDetail;
-        setAccount((current) =>
-          current && current.id === payload.id ? payload : current,
-        );
+        if (payload.intraday) {
+          intradayRef.current = {
+            accountId: payload.id,
+            intraday: payload.intraday,
+          };
+        }
+        setAccount((current) => {
+          if (!current || current.id !== payload.id) return current;
+          return payload.intraday
+            ? payload
+            : { ...payload, intraday: current.intraday };
+        });
         setAccounts((current) =>
           current.map((item) =>
             item.id === payload.id
@@ -641,28 +747,72 @@ export default function PaperPage() {
       setChartCandles([]);
       setChartError(null);
       setChartLoading(false);
+      setChartLiveAt(null);
+      setChartLiveState("idle");
       return;
     }
     let active = true;
-    setChartLoading(true);
+    setChartCandles([]);
     setChartError(null);
-    listCandles(chartInstrumentId, chartTimeframe, CHART_CANDLE_LIMIT)
-      .then((list) => {
-        if (!active) return;
-        setChartCandles(list);
+    setChartLoading(true);
+    setChartLiveAt(null);
+    setChartLiveState("idle");
+
+    // The first load and every poll ask the backend to refresh the newest
+    // candles from the market data provider. The server throttles those
+    // provider calls, and a failed poll keeps the last candles on screen.
+    const load = (initial: boolean) => {
+      listCandles(chartInstrumentId, chartTimeframe, CHART_CANDLE_LIMIT, {
+        refresh: true,
       })
-      .catch((error) => {
-        if (!active) return;
-        setChartCandles([]);
-        setChartError(errorMessage(error));
-      })
-      .finally(() => {
-        if (active) setChartLoading(false);
-      });
+        .then((list) => {
+          if (!active) return;
+          setChartCandles(list);
+          setChartError(null);
+          setChartLiveAt(new Date());
+          setChartLiveState("live");
+        })
+        .catch((error) => {
+          if (!active) return;
+          setChartLiveState("stale");
+          if (initial) {
+            setChartCandles([]);
+            setChartError(errorMessage(error));
+          }
+        })
+        .finally(() => {
+          if (active && initial) setChartLoading(false);
+        });
+    };
+
+    load(true);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) load(false);
+    }, CHART_REFRESH_MS);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
   }, [user, chartInstrumentId, chartTimeframe]);
+
+  // The order ticket follows the chart, so the symbol and price on screen are
+  // the ones an order is placed for.
+  useEffect(() => {
+    if (chartInstrumentId) setInstrumentId(chartInstrumentId);
+  }, [chartInstrumentId]);
+
+  useEffect(() => {
+    if (!extraOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setExtraOpen(false);
+        setExtraQuery("");
+        setExtraSection(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [extraOpen]);
 
   async function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -699,6 +849,7 @@ export default function PaperPage() {
         ...(orderType === "stop" ? { stop_price: stopPrice } : {}),
       });
       await refreshAccountDetail(workspaceId, accountId);
+      setPanelTab("orders");
     } catch (error) {
       setActionError(errorMessage(error));
     } finally {
@@ -884,60 +1035,165 @@ export default function PaperPage() {
   const latestCandle = chartCandles[chartCandles.length - 1];
   const chartLastClose = latestCandle ? Number(latestCandle.close) : null;
 
-  return (
-    <Page>
-      <AppHeader
-        title="Paper trading"
-        user={user}
-        onSignOut={session.handleLogout}
-        signingOut={session.busy === "logout"}
-      />
+  const orderInstrument =
+    instruments.find((item) => item.id === instrumentId) ?? chartInstrument;
+  const ticketPosition = account?.positions.find(
+    (item) => item.instrument_id === instrumentId,
+  );
+  const ticketPrice =
+    chartInstrumentId === instrumentId && chartLastClose !== null && chartLastClose > 0
+      ? chartLastClose
+      : ticketPosition
+        ? Number(ticketPosition.market_price)
+        : null;
+  const quantityNumber = Number(quantity);
+  const estimatedTotal =
+    ticketPrice !== null && Number.isFinite(quantityNumber) && quantityNumber > 0
+      ? ticketPrice * quantityNumber
+      : null;
+  const intraday = account?.intraday;
+  const intradayPnl = intraday ? Number(intraday.daily_pnl) : null;
+  const accountPaused = Boolean(
+    account && (account.trading_paused || account.auto_paused),
+  );
 
-      {checking ? (
-        <p className="muted">Checking session…</p>
-      ) : !user ? (
-        <SignInCard session={session} />
-      ) : (
-        <>
-          {loadError ? (
-            <p className="error" role="alert">
-              {loadError}
-            </p>
-          ) : null}
+  const extraMatches = useMemo(() => {
+    const tokens = extraQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return [];
+    return EXTRA_SECTIONS.filter((section) => {
+      const haystack =
+        section.title + " " + section.summary + " " + section.keywords;
+      const lower = haystack.toLowerCase();
+      return tokens.every((token) => lower.includes(token));
+    });
+  }, [extraQuery]);
 
+  function closeExtra() {
+    setExtraOpen(false);
+    setExtraQuery("");
+    setExtraSection(null);
+  }
+
+  function applyQuickQuantity(fraction: number) {
+    if (ticketPrice === null || ticketPrice <= 0) return;
+    let size = 0;
+    if (side === "sell") {
+      const held = Math.abs(Number(ticketPosition?.quantity ?? 0));
+      size = held * fraction;
+    } else {
+      const cash = Number(account?.cash ?? 0);
+      const fee = Number(account?.fee_rate ?? 0);
+      size = (cash * fraction) / (ticketPrice * (1 + (Number.isFinite(fee) ? fee : 0)));
+    }
+    if (!Number.isFinite(size) || size <= 0) return;
+    const digits = size >= 1 ? 4 : 6;
+    setQuantity(size.toFixed(digits).replace(/\.?0+$/, "") || "0");
+  }
+
+  function renderExtraSection(sectionId: string) {
+    switch (sectionId) {
+      case "account":
+        return (
           <section className="card">
-            <div className="row">
-              <div className="field grow">
-                <label htmlFor="workspace">Workspace</label>
-                <select
-                  id="workspace"
-                  value={workspaceId}
-                  onChange={(event) => setWorkspaceId(event.target.value)}
-                >
-                  {workspaces.map((workspace) => (
-                    <option key={workspace.id} value={workspace.id}>
-                      {workspace.name} ({workspace.role})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            {workspaces.length === 0 ? (
-              <p className="muted">
-                You are not a member of any workspace yet. Create one through the
-                workspaces API, then reload this page.
-              </p>
-            ) : null}
+            <h2>Account details</h2>
+            {account ? (
+              <>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Cash</span>
+                        <strong>{amount(account.cash)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Positions value</span>
+                        <strong>{amount(account.positions_value)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Equity</span>
+                        <strong>{amount(account.equity)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Intraday P&amp;L</span>
+                        <strong>
+                          {account.intraday
+                            ? `${amount(account.intraday.daily_pnl)} (${(account.intraday.daily_return * 100).toFixed(2)}%)`
+                            : "—"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Value at risk (95%)</span>
+                        <strong>
+                          {accountRisk && accountRisk.var !== null
+                            ? amount(accountRisk.var)
+                            : "—"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Stress loss (-10%)</span>
+                        <strong>
+                          {accountRisk ? amount(accountRisk.stress_loss) : "—"}
+                        </strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Currency</span>
+                        <strong>{account.base_currency}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Slippage</span>
+                        <strong>{Number(account.slippage_bps ?? 0)} bps</strong>
+                      </div>
+                    </div>
+
+                    <h3>Equity history</h3>
+                    <EquityHistoryChart points={equityHistory} />
+
+                    <h3>Risk limits</h3>
+                    <form onSubmit={handleSaveLimits} className="row">
+                      <div className="field grow">
+                        <label htmlFor="limit-order">Max order value</label>
+                        <input
+                          id="limit-order"
+                          value={maxOrderValue}
+                          onChange={(event) => setMaxOrderValue(event.target.value)}
+                          placeholder="No limit"
+                        />
+                      </div>
+                      <div className="field grow">
+                        <label htmlFor="limit-position">Max position value per instrument</label>
+                        <input
+                          id="limit-position"
+                          value={maxPositionValue}
+                          onChange={(event) => setMaxPositionValue(event.target.value)}
+                          placeholder="No limit"
+                        />
+                      </div>
+                      <div className="field grow">
+                        <label htmlFor="limit-loss">Daily loss limit</label>
+                        <input
+                          id="limit-loss"
+                          value={dailyLossLimit}
+                          onChange={(event) => setDailyLossLimit(event.target.value)}
+                          placeholder="No limit"
+                        />
+                      </div>
+                      <div className="field">
+                        <button type="submit" disabled={busy === "limits"}>
+                          {busy === "limits" ? "Saving…" : "Save limits"}
+                        </button>
+                      </div>
+                    </form>
+                    <p className="muted">
+                      Leave a field empty for no limit. The daily loss limit is
+                      measured from UTC day-start equity and blocks orders that
+                      increase position risk in either direction.
+                    </p>
+              </>
+            ) : (
+              <p className="muted">Select a paper account to see its details.</p>
+            )}
           </section>
-
-          {workspaceId ? (
-            <>
-              {actionError ? (
-                <p className="error" role="alert">
-                  {actionError}
-                </p>
-              ) : null}
-
+        );
+      case "portfolio":
+        return (
               <section className="card">
                 <h2>Portfolio limits and exposures</h2>
                 <p className="muted">
@@ -1081,146 +1337,10 @@ export default function PaperPage() {
                   </>
                 ) : null}
               </section>
-
-              <section className="card">
-                <h2>Rebalance simulation</h2>
-                <p className="muted">
-                  Simulate target weights and check workspace risk limits. This
-                  does not place orders.
-                </p>
-                <div className="row">
-                  <div className="field grow">
-                    <label htmlFor="rebalance-instrument">Instrument</label>
-                    <select
-                      id="rebalance-instrument"
-                      value={rebalanceInstrumentId}
-                      onChange={(event) => setRebalanceInstrumentId(event.target.value)}
-                    >
-                      <option value="">Select instrument</option>
-                      {instruments.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.symbol} ({item.exchange})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="rebalance-weight">Target weight %</label>
-                    <input
-                      id="rebalance-weight"
-                      value={rebalanceWeight}
-                      onChange={(event) => setRebalanceWeight(event.target.value)}
-                    />
-                  </div>
-                  <button type="button" className="secondary" onClick={handleAddRebalanceTarget}>
-                    Add target
-                  </button>
-                </div>
-                {rebalanceTargets.length > 0 ? (
-                  <div className="table-wrap">
-                    <table className="table">
-                      <thead>
-                        <tr><th>Instrument</th><th>Target weight</th><th>Action</th></tr>
-                      </thead>
-                      <tbody>
-                        {rebalanceTargets.map((target) => (
-                          <tr key={target.instrument_id}>
-                            <td>
-                              {instruments.find((item) => item.id === target.instrument_id)?.symbol ||
-                                target.instrument_id}
-                            </td>
-                            <td>{(Number(target.target_weight) * 100).toFixed(2)}%</td>
-                            <td>
-                              <button
-                                type="button"
-                                className="secondary"
-                                onClick={() =>
-                                  setRebalanceTargets((current) =>
-                                    current.filter((item) => item.instrument_id !== target.instrument_id),
-                                  )
-                                }
-                              >
-                                Remove
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : null}
-                <button
-                  type="button"
-                  disabled={busy === "rebalance" || rebalanceTargets.length === 0}
-                  onClick={handleSimulateRebalance}
-                >
-                  {busy === "rebalance" ? "Simulating…" : "Run simulation"}
-                </button>
-                {rebalance ? (
-                  <>
-                    <div className="metrics">
-                      <div className="metric">
-                        <span className="muted">Workspace equity</span>
-                        <strong>{amount(rebalance.equity)}</strong>
-                      </div>
-                      <div className="metric">
-                        <span className="muted">Simulated gross exposure</span>
-                        <strong>{amount(rebalance.simulated.gross)}</strong>
-                      </div>
-                      <div className="metric">
-                        <span className="muted">Simulated net exposure</span>
-                        <strong>{amount(rebalance.simulated.net)}</strong>
-                      </div>
-                    </div>
-                    <p className={rebalance.within_limits ? "muted" : "error"} role="status">
-                      {rebalance.within_limits
-                        ? "The simulated portfolio is within workspace limits."
-                        : `The simulated portfolio breaks ${rebalance.breaches.length} workspace limit(s).`}
-                    </p>
-                    {rebalance.breaches.length > 0 ? (
-                      <div className="table-wrap">
-                        <table className="table">
-                          <thead>
-                            <tr><th>Limit</th><th>Simulated value</th><th>Limit value</th></tr>
-                          </thead>
-                          <tbody>
-                            {rebalance.breaches.map((breach) => (
-                              <tr key={breach.code}>
-                                <td>
-                                  {breach.limit}
-                                  {breach.symbol ? ` (${breach.symbol})` : ""}
-                                  {breach.name ? ` (${breach.name})` : ""}
-                                </td>
-                                <td>{amount(breach.value)}</td>
-                                <td>{amount(breach.limit_value)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : null}
-                    <h3>Simulated trades</h3>
-                    <div className="table-wrap">
-                      <table className="table">
-                        <thead>
-                          <tr><th>Symbol</th><th>Side</th><th>Delta quantity</th><th>Notional</th></tr>
-                        </thead>
-                        <tbody>
-                          {rebalance.trades.map((trade) => (
-                            <tr key={trade.instrument_id}>
-                              <td>{trade.symbol}</td>
-                              <td>{trade.side}</td>
-                              <td>{trade.delta_quantity}</td>
-                              <td>{amount(trade.notional)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
-                ) : null}
-              </section>
-
+        );
+      case "kill":
+        return (
+          <>
               <section className="card">
                 <h2>Automatic trading</h2>
                 <p className="muted">
@@ -1241,7 +1361,47 @@ export default function PaperPage() {
                       : "Pause all automatic links"}
                 </button>
               </section>
-
+            <section className="card">
+              <h2>Account kill switch</h2>
+              {account ? (
+                <>
+                  {account.trading_paused ? (
+                    <p className="error" role="alert">
+                      Account kill switch is on. New risk is blocked until you resume the account.
+                    </p>
+                  ) : null}
+                  <p className="muted">
+                    {account.trading_paused || account.auto_paused
+                      ? "This account is paused. Risk-reducing orders can still close positions."
+                      : "This account is active. Use the kill switch to pause new risk."}
+                  </p>
+                  <button
+                    type="button"
+                    className={
+                      account.trading_paused || account.auto_paused
+                        ? undefined
+                        : "secondary"
+                    }
+                    onClick={handleAccountControl}
+                    disabled={busy === "account-control"}
+                  >
+                    {busy === "account-control"
+                      ? "Updating…"
+                      : account.trading_paused || account.auto_paused
+                        ? "Resume account"
+                        : "Pause account"}
+                  </button>
+                </>
+              ) : (
+                <p className="muted">
+                  Select a paper account to pause or resume it.
+                </p>
+              )}
+            </section>
+          </>
+        );
+      case "accounts":
+        return (
               <section className="card">
                 <h2>Accounts</h2>
                 {accounts.length === 0 ? (
@@ -1305,340 +1465,9 @@ export default function PaperPage() {
                   </div>
                 </form>
               </section>
-
-              {account ? (
-                <>
-                  <section className="card">
-                    <h2>{account.name}</h2>
-                    {account.auto_paused ? (
-                      <p className="error" role="alert">
-                        Safety pause: {account.auto_pause_reason || "Safety rule triggered."}
-                      </p>
-                    ) : null}
-                    {account.trading_paused ? (
-                      <p className="error" role="alert">
-                        Account kill switch is on. New risk is blocked until you resume the account.
-                      </p>
-                    ) : null}
-                    <p className="muted">
-                      {account.trading_paused || account.auto_paused
-                        ? "This account is paused. Risk-reducing orders can still close positions."
-                        : "This account is active. Use the kill switch to pause new risk."}
-                    </p>
-                    <button
-                      type="button"
-                      className={
-                        account.trading_paused || account.auto_paused
-                          ? undefined
-                          : "secondary"
-                      }
-                      onClick={handleAccountControl}
-                      disabled={busy === "account-control"}
-                    >
-                      {busy === "account-control"
-                        ? "Updating…"
-                        : account.trading_paused || account.auto_paused
-                          ? "Resume account"
-                          : "Pause account"}
-                    </button>
-                    <div className="metrics">
-                      <div className="metric">
-                        <span className="muted">Cash</span>
-                        <strong>{amount(account.cash)}</strong>
-                      </div>
-                      <div className="metric">
-                        <span className="muted">Positions value</span>
-                        <strong>{amount(account.positions_value)}</strong>
-                      </div>
-                      <div className="metric">
-                        <span className="muted">Equity</span>
-                        <strong>{amount(account.equity)}</strong>
-                      </div>
-                      <div className="metric">
-                        <span className="muted">Intraday P&amp;L</span>
-                        <strong>
-                          {account.intraday
-                            ? `${amount(account.intraday.daily_pnl)} (${(account.intraday.daily_return * 100).toFixed(2)}%)`
-                            : "—"}
-                        </strong>
-                      </div>
-                      <div className="metric">
-                        <span className="muted">Value at risk (95%)</span>
-                        <strong>
-                          {accountRisk && accountRisk.var !== null
-                            ? amount(accountRisk.var)
-                            : "—"}
-                        </strong>
-                      </div>
-                      <div className="metric">
-                        <span className="muted">Stress loss (-10%)</span>
-                        <strong>
-                          {accountRisk ? amount(accountRisk.stress_loss) : "—"}
-                        </strong>
-                      </div>
-                      <div className="metric">
-                        <span className="muted">Currency</span>
-                        <strong>{account.base_currency}</strong>
-                      </div>
-                      <div className="metric">
-                        <span className="muted">Slippage</span>
-                        <strong>{Number(account.slippage_bps ?? 0)} bps</strong>
-                      </div>
-                    </div>
-
-                    <h3>Equity history</h3>
-                    <EquityHistoryChart points={equityHistory} />
-
-                    <h3>Risk limits</h3>
-                    <form onSubmit={handleSaveLimits} className="row">
-                      <div className="field grow">
-                        <label htmlFor="limit-order">Max order value</label>
-                        <input
-                          id="limit-order"
-                          value={maxOrderValue}
-                          onChange={(event) => setMaxOrderValue(event.target.value)}
-                          placeholder="No limit"
-                        />
-                      </div>
-                      <div className="field grow">
-                        <label htmlFor="limit-position">Max position value per instrument</label>
-                        <input
-                          id="limit-position"
-                          value={maxPositionValue}
-                          onChange={(event) => setMaxPositionValue(event.target.value)}
-                          placeholder="No limit"
-                        />
-                      </div>
-                      <div className="field grow">
-                        <label htmlFor="limit-loss">Daily loss limit</label>
-                        <input
-                          id="limit-loss"
-                          value={dailyLossLimit}
-                          onChange={(event) => setDailyLossLimit(event.target.value)}
-                          placeholder="No limit"
-                        />
-                      </div>
-                      <div className="field">
-                        <button type="submit" disabled={busy === "limits"}>
-                          {busy === "limits" ? "Saving…" : "Save limits"}
-                        </button>
-                      </div>
-                    </form>
-                    <p className="muted">
-                      Leave a field empty for no limit. The daily loss limit is
-                      measured from UTC day-start equity and blocks orders that
-                      increase position risk in either direction.
-                    </p>
-
-                    <h3>Positions</h3>
-                    {account.positions.length === 0 ? (
-                      <p className="muted">No open positions.</p>
-                    ) : (
-                      <div className="table-wrap">
-                        <table className="table">
-                          <thead>
-                            <tr>
-                              <th>Instrument</th>
-                              <th>Side</th>
-                              <th>Quantity</th>
-                              <th>Average cost</th>
-                              <th>Market price</th>
-                              <th>Market value</th>
-                              <th>Unrealized P&amp;L</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {account.positions.map((position) => (
-                              <tr key={position.instrument_id}>
-                                <td>
-                                  {position.exchange}:{position.symbol}
-                                </td>
-                                <td>{Number(position.quantity) < 0 ? "Short" : "Long"}</td>
-                                <td>{position.quantity}</td>
-                                <td>{amount(position.average_cost)}</td>
-                                <td>{amount(position.market_price)}</td>
-                                <td>{amount(position.market_value)}</td>
-                                <td>{amount(position.unrealized_pnl)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </section>
-
-                  <section className="card">
-                    <h2>Price chart</h2>
-                    <div className="pchart-controls">
-                      <div className="field grow">
-                        <label htmlFor="chart-instrument">Chart instrument</label>
-                        <select
-                          id="chart-instrument"
-                          value={chartInstrumentId}
-                          onChange={(event) => {
-                            chartPickedRef.current = true;
-                            setChartInstrumentId(event.target.value);
-                          }}
-                        >
-                          {instruments.length === 0 ? (
-                            <option value="">No instruments</option>
-                          ) : null}
-                          {instruments.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.exchange}:{item.symbol}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="field">
-                        <label htmlFor="chart-timeframe">Chart timeframe</label>
-                        <select
-                          id="chart-timeframe"
-                          value={chartTimeframe}
-                          onChange={(event) => setChartTimeframe(event.target.value)}
-                        >
-                          {TIMEFRAMES.map((item) => (
-                            <option key={item} value={item}>
-                              {item}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                    {chartError ? (
-                      <p className="error" role="alert">
-                        {chartError}
-                      </p>
-                    ) : null}
-                    <PriceChart
-                      symbol={chartInstrument?.symbol ?? ""}
-                      timeframe={chartTimeframe}
-                      candles={chartCandles}
-                      levels={chartLevels}
-                      loading={chartLoading}
-                      emptyMessage={`No candles stored for ${chartInstrument?.symbol ?? "this instrument"} (${chartTimeframe}). Pick another timeframe or fetch market data first.`}
-                    />
-                    {chartLevels.length > 0 ? (
-                      <div className="pchart-chips">
-                        {chartLevels.map((level, index) => {
-                          const distance =
-                            chartLastClose && chartLastClose > 0
-                              ? ((level.price - chartLastClose) / chartLastClose) * 100
-                              : null;
-                          return (
-                            <span
-                              key={`${level.tone}-${level.price}-${index}`}
-                              className={`pchart-chip tone-${level.tone}`}
-                            >
-                              <i />
-                              {level.label}
-                              <strong>{formatPrice(level.price)}</strong>
-                              {distance !== null ? (
-                                <em>
-                                  {distance >= 0 ? "+" : ""}
-                                  {distance.toFixed(2)}%
-                                </em>
-                              ) : null}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                    <p className="muted">
-                      Entry is the position&apos;s average cost. TP and SL are read
-                      from resting orders on this instrument: a sell limit above a
-                      long entry is a take-profit and a sell stop below it is a
-                      stop-loss (buy orders are reversed for shorts). Place them
-                      under Place order with Limit or Stop; the percentage on each
-                      chip is its distance from the last close.
-                    </p>
-                  </section>
-
-                  <section className="card">
-                    <h2>Place order</h2>
-                    <form onSubmit={handlePlaceOrder}>
-                      <div className="grid">
-                        <div className="field">
-                          <label htmlFor="order-instrument">Instrument</label>
-                          <select
-                            id="order-instrument"
-                            value={instrumentId}
-                            onChange={(event) => setInstrumentId(event.target.value)}
-                          >
-                            {instruments.length === 0 ? (
-                              <option value="">No instruments</option>
-                            ) : null}
-                            {instruments.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {item.exchange}:{item.symbol}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label htmlFor="order-side">Side</label>
-                          <select
-                            id="order-side"
-                            value={side}
-                            onChange={(event) => setSide(event.target.value)}
-                          >
-                            <option value="buy">Buy</option>
-                            <option value="sell">Sell</option>
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label htmlFor="order-type">Order type</label>
-                          <select
-                            id="order-type"
-                            value={orderType}
-                            onChange={(event) => setOrderType(event.target.value)}
-                          >
-                            <option value="market">Market</option>
-                            <option value="limit">Limit</option>
-                            <option value="stop">Stop</option>
-                          </select>
-                        </div>
-                        <div className="field">
-                          <label htmlFor="order-quantity">Quantity</label>
-                          <input
-                            id="order-quantity"
-                            value={quantity}
-                            onChange={(event) => setQuantity(event.target.value)}
-                          />
-                        </div>
-                        {orderType === "limit" ? (
-                          <div className="field">
-                            <label htmlFor="order-limit">Limit price</label>
-                            <input
-                              id="order-limit"
-                              value={limitPrice}
-                              onChange={(event) => setLimitPrice(event.target.value)}
-                            />
-                          </div>
-                        ) : null}
-                        {orderType === "stop" ? (
-                          <div className="field">
-                            <label htmlFor="order-stop">Stop price</label>
-                            <input
-                              id="order-stop"
-                              value={stopPrice}
-                              onChange={(event) => setStopPrice(event.target.value)}
-                            />
-                          </div>
-                        ) : null}
-                      </div>
-                      <p className="muted">
-                        A sell stop below a long entry acts as a stop-loss; a sell
-                        limit above it acts as a take-profit (buy orders are
-                        reversed for shorts). Resting orders appear on the chart
-                        above with their prices.
-                      </p>
-                      <button type="submit" disabled={busy === "order" || !instrumentId}>
-                        {busy === "order" ? "Placing…" : "Place order"}
-                      </button>
-                    </form>
-                  </section>
-
+        );
+      case "links":
+        return (
                   <section className="card">
                     <h2>Strategy links</h2>
                     <p className="muted">
@@ -1856,7 +1685,9 @@ export default function PaperPage() {
                       </form>
                     )}
                   </section>
-
+        );
+      case "performance":
+        return (
                   <section className="card">
                     <h2>Link performance</h2>
                     <p className="muted">
@@ -1981,7 +1812,150 @@ export default function PaperPage() {
                       })
                     )}
                   </section>
-
+        );
+      case "rebalance":
+        return (
+              <section className="card">
+                <h2>Rebalance simulation</h2>
+                <p className="muted">
+                  Simulate target weights and check workspace risk limits. This
+                  does not place orders.
+                </p>
+                <div className="row">
+                  <div className="field grow">
+                    <label htmlFor="rebalance-instrument">Instrument</label>
+                    <select
+                      id="rebalance-instrument"
+                      value={rebalanceInstrumentId}
+                      onChange={(event) => setRebalanceInstrumentId(event.target.value)}
+                    >
+                      <option value="">Select instrument</option>
+                      {instruments.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.symbol} ({item.exchange})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rebalance-weight">Target weight %</label>
+                    <input
+                      id="rebalance-weight"
+                      value={rebalanceWeight}
+                      onChange={(event) => setRebalanceWeight(event.target.value)}
+                    />
+                  </div>
+                  <button type="button" className="secondary" onClick={handleAddRebalanceTarget}>
+                    Add target
+                  </button>
+                </div>
+                {rebalanceTargets.length > 0 ? (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr><th>Instrument</th><th>Target weight</th><th>Action</th></tr>
+                      </thead>
+                      <tbody>
+                        {rebalanceTargets.map((target) => (
+                          <tr key={target.instrument_id}>
+                            <td>
+                              {instruments.find((item) => item.id === target.instrument_id)?.symbol ||
+                                target.instrument_id}
+                            </td>
+                            <td>{(Number(target.target_weight) * 100).toFixed(2)}%</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="secondary"
+                                onClick={() =>
+                                  setRebalanceTargets((current) =>
+                                    current.filter((item) => item.instrument_id !== target.instrument_id),
+                                  )
+                                }
+                              >
+                                Remove
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={busy === "rebalance" || rebalanceTargets.length === 0}
+                  onClick={handleSimulateRebalance}
+                >
+                  {busy === "rebalance" ? "Simulating…" : "Run simulation"}
+                </button>
+                {rebalance ? (
+                  <>
+                    <div className="metrics">
+                      <div className="metric">
+                        <span className="muted">Workspace equity</span>
+                        <strong>{amount(rebalance.equity)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Simulated gross exposure</span>
+                        <strong>{amount(rebalance.simulated.gross)}</strong>
+                      </div>
+                      <div className="metric">
+                        <span className="muted">Simulated net exposure</span>
+                        <strong>{amount(rebalance.simulated.net)}</strong>
+                      </div>
+                    </div>
+                    <p className={rebalance.within_limits ? "muted" : "error"} role="status">
+                      {rebalance.within_limits
+                        ? "The simulated portfolio is within workspace limits."
+                        : `The simulated portfolio breaks ${rebalance.breaches.length} workspace limit(s).`}
+                    </p>
+                    {rebalance.breaches.length > 0 ? (
+                      <div className="table-wrap">
+                        <table className="table">
+                          <thead>
+                            <tr><th>Limit</th><th>Simulated value</th><th>Limit value</th></tr>
+                          </thead>
+                          <tbody>
+                            {rebalance.breaches.map((breach) => (
+                              <tr key={breach.code}>
+                                <td>
+                                  {breach.limit}
+                                  {breach.symbol ? ` (${breach.symbol})` : ""}
+                                  {breach.name ? ` (${breach.name})` : ""}
+                                </td>
+                                <td>{amount(breach.value)}</td>
+                                <td>{amount(breach.limit_value)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : null}
+                    <h3>Simulated trades</h3>
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead>
+                          <tr><th>Symbol</th><th>Side</th><th>Delta quantity</th><th>Notional</th></tr>
+                        </thead>
+                        <tbody>
+                          {rebalance.trades.map((trade) => (
+                            <tr key={trade.instrument_id}>
+                              <td>{trade.symbol}</td>
+                              <td>{trade.side}</td>
+                              <td>{trade.delta_quantity}</td>
+                              <td>{amount(trade.notional)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ) : null}
+              </section>
+        );
+      case "reconcile":
+        return (
                   <section className="card">
                     <h2>Cash reconciliation</h2>
                     {reconciliation ? (
@@ -2017,10 +1991,510 @@ export default function PaperPage() {
                       <p className="muted">No reconciliation data.</p>
                     )}
                   </section>
+        );
+      case "tools":
+        return account ? (
+          <>
+                  <AccountTools
+                    workspaceId={workspaceId}
+                    account={account}
+                    links={links}
+                    onChanged={async () => {
+                      if (accountId) await refreshAccountDetail(workspaceId, accountId);
+                      await refreshAccounts(workspaceId, accountId);
+                    }}
+                  />
+          </>
+        ) : (
+          <section className="card">
+            <h2>Account tools</h2>
+            <p className="muted">Select a paper account to use account tools.</p>
+          </section>
+        );
+      case "help":
+        return (
+          <section className="card">
+            <h2>Help</h2>
+            <p className="muted">
+              The chart shows real market candles from the instrument&apos;s data
+              provider. It refreshes on its own every few seconds while this page
+              is open, and the dot above the chart turns amber while it is
+              reconnecting. Pick 5m to 1d bars with the timeframe buttons.
+            </p>
+            <p className="muted">
+              Take-profit and stop-loss are resting orders on the charted
+              instrument: a sell limit above a long entry is a take-profit and a
+              sell stop below it is a stop-loss (buy orders are reversed for
+              shorts). Place them with Limit or Stop in the order ticket; each
+              chip under the chart shows its distance from the last close.
+            </p>
+            <p className="muted">
+              &ldquo;Extra options&rdquo; holds the advanced workspace settings:
+              risk limits, portfolio exposures, kill switches, strategy links,
+              rebalancing, reconciliation and account tools. Use the search box
+              to jump straight to one.
+            </p>
+          </section>
+        );
+      default:
+        return null;
+    }
+  }
 
-                  <section className="card">
-                    <h2>Orders</h2>
-                    {orders.length === 0 ? (
+  return (
+    <Page>
+      <AppHeader
+        title="Paper trading"
+        user={user}
+        onSignOut={session.handleLogout}
+        signingOut={session.busy === "logout"}
+      />
+
+      {checking ? (
+        <p className="muted">Checking session…</p>
+      ) : !user ? (
+        <SignInCard session={session} />
+      ) : (
+        <>
+          {loadError ? (
+            <p className="error" role="alert">
+              {loadError}
+            </p>
+          ) : null}
+
+          <div className="terminal">
+            <div className="terminal-bar">
+              <div className="terminal-bar-row">
+                <div className="terminal-workspace">
+                  <label htmlFor="workspace">Workspace</label>
+                  <select
+                    id="workspace"
+                    value={workspaceId}
+                    onChange={(event) => setWorkspaceId(event.target.value)}
+                  >
+                    {workspaces.map((workspace) => (
+                      <option key={workspace.id} value={workspace.id}>
+                        {workspace.name} ({workspace.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {accounts.length > 0 ? (
+                  <div
+                    className="account-pills"
+                    role="group"
+                    aria-label="Paper accounts"
+                  >
+                    {accounts.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`account-pill${item.id === accountId ? " selected" : ""}`}
+                        aria-pressed={item.id === accountId}
+                        onClick={() => setAccountId(item.id)}
+                      >
+                        <i
+                          className={`pill-dot${item.trading_paused || item.auto_paused ? " is-paused" : ""}`}
+                          aria-hidden="true"
+                        />
+                        {item.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  className="ghost extra-trigger"
+                  onClick={() => setExtraOpen(true)}
+                >
+                  Extra options
+                </button>
+              </div>
+              {account ? (
+                <div className="terminal-stats">
+                  <div className="tstat">
+                    <span>Equity</span>
+                    <strong>
+                      {amount(account.equity)} <em>{account.base_currency}</em>
+                    </strong>
+                  </div>
+                  <div className="tstat">
+                    <span>Cash</span>
+                    <strong>{amount(account.cash)}</strong>
+                  </div>
+                  <div className="tstat">
+                    <span>Positions</span>
+                    <strong>{amount(account.positions_value)}</strong>
+                  </div>
+                  <div className="tstat">
+                    <span>Today P&amp;L</span>
+                    <strong
+                      className={
+                        intradayPnl === null
+                          ? undefined
+                          : intradayPnl >= 0
+                            ? "up"
+                            : "down"
+                      }
+                    >
+                      {intraday
+                        ? `${intradayPnl !== null && intradayPnl > 0 ? "+" : ""}${amount(intraday.daily_pnl)} (${(intraday.daily_return * 100).toFixed(2)}%)`
+                        : "—"}
+                    </strong>
+                  </div>
+                  {accountPaused ? (
+                    <span className="status-badge">Paused</span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            {workspaces.length === 0 ? (
+              <p className="muted">
+                You are not a member of any workspace yet. Create one through the
+                workspaces API, then reload this page.
+              </p>
+            ) : null}
+
+            {workspaceId ? (
+              <>
+                {actionError ? (
+                  <p className="error" role="alert">
+                    {actionError}
+                  </p>
+                ) : null}
+                {account?.auto_paused ? (
+                  <p className="error" role="alert">
+                    Safety pause: {account.auto_pause_reason || "Safety rule triggered."}
+                  </p>
+                ) : null}
+
+                <div className="trade-layout">
+                  <section className="chart-panel" aria-label="Price chart">
+                    <div className="chart-toolbar">
+                      <div className="chart-symbol">
+                        <label htmlFor="chart-instrument">Chart instrument</label>
+                        <select
+                          id="chart-instrument"
+                          value={chartInstrumentId}
+                          onChange={(event) => {
+                            chartPickedRef.current = true;
+                            setChartInstrumentId(event.target.value);
+                          }}
+                        >
+                          {instruments.length === 0 ? (
+                            <option value="">No instruments</option>
+                          ) : null}
+                          {instruments.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.symbol} · {item.exchange}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="tf-group" role="group" aria-label="Timeframe">
+                        {CHART_TIMEFRAMES.map((item) => (
+                          <button
+                            key={item}
+                            type="button"
+                            className={chartTimeframe === item ? "selected" : ""}
+                            aria-pressed={chartTimeframe === item}
+                            onClick={() => setChartTimeframe(item)}
+                          >
+                            {item}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="chart-live" data-state={chartLiveState} role="status">
+                        <i aria-hidden="true" />
+                        <span>
+                          {chartLiveState === "live"
+                            ? "Live"
+                            : chartLiveState === "stale"
+                              ? "Reconnecting…"
+                              : "Loading…"}
+                        </span>
+                        {chartLiveAt ? (
+                          <time className="chart-live-time" suppressHydrationWarning>
+                            {chartLiveAt.toLocaleTimeString()}
+                          </time>
+                        ) : null}
+                      </div>
+                    </div>
+                    {chartError ? (
+                      <p className="error" role="alert">
+                        {chartError}
+                      </p>
+                    ) : null}
+                    <PriceChart
+                      symbol={chartInstrument?.symbol ?? ""}
+                      timeframe={chartTimeframe}
+                      candles={chartCandles}
+                      levels={chartLevels}
+                      loading={chartLoading}
+                      emptyMessage={`No candles stored for ${chartInstrument?.symbol ?? "this instrument"} (${chartTimeframe}). Pick another timeframe or use Extra options → Help to check how market data is loaded.`}
+                    />
+                    {chartLevels.length > 0 ? (
+                      <div className="pchart-chips">
+                        {chartLevels.map((level, index) => {
+                          const distance =
+                            chartLastClose && chartLastClose > 0
+                              ? ((level.price - chartLastClose) / chartLastClose) * 100
+                              : null;
+                          return (
+                            <span
+                              key={`${level.tone}-${level.price}-${index}`}
+                              className={`pchart-chip tone-${level.tone}`}
+                            >
+                              <i />
+                              {level.label}
+                              <strong>{formatPrice(level.price)}</strong>
+                              {distance !== null ? (
+                                <em>
+                                  {distance >= 0 ? "+" : ""}
+                                  {distance.toFixed(2)}%
+                                </em>
+                              ) : null}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </section>
+
+                  <form
+                    className="ticket"
+                    onSubmit={handlePlaceOrder}
+                    aria-label="Order ticket"
+                  >
+                    <div className="ticket-head">
+                      <div>
+                        <span className="ticket-eyebrow">Trade</span>
+                        <strong className="ticket-symbol">
+                          {orderInstrument ? orderInstrument.symbol : "No instrument"}
+                        </strong>
+                        {orderInstrument ? (
+                          <span className="ticket-exchange">
+                            {orderInstrument.exchange}
+                            {orderInstrument.name ? ` · ${orderInstrument.name}` : ""}
+                          </span>
+                        ) : null}
+                      </div>
+                      {ticketPrice !== null ? (
+                        <div className="ticket-price">
+                          <strong>{formatPrice(ticketPrice)}</strong>
+                          <span className="muted">{chartTimeframe} close</span>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="side-toggle" role="group" aria-label="Order side">
+                      <button
+                        type="button"
+                        className={`side-buy${side === "buy" ? " selected" : ""}`}
+                        aria-pressed={side === "buy"}
+                        onClick={() => setSide("buy")}
+                      >
+                        Buy
+                      </button>
+                      <button
+                        type="button"
+                        className={`side-sell${side === "sell" ? " selected" : ""}`}
+                        aria-pressed={side === "sell"}
+                        onClick={() => setSide("sell")}
+                      >
+                        Sell
+                      </button>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="order-type">Order type</label>
+                      <select
+                        id="order-type"
+                        value={orderType}
+                        onChange={(event) => setOrderType(event.target.value)}
+                      >
+                        <option value="market">Market</option>
+                        <option value="limit">Limit</option>
+                        <option value="stop">Stop</option>
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label htmlFor="order-quantity">Quantity</label>
+                      <input
+                        id="order-quantity"
+                        value={quantity}
+                        onChange={(event) => setQuantity(event.target.value)}
+                        inputMode="decimal"
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div className="quick-group" role="group" aria-label="Quick quantity">
+                      {[0.25, 0.5, 1].map((fraction) => (
+                        <button
+                          key={fraction}
+                          type="button"
+                          className="quick-btn"
+                          onClick={() => applyQuickQuantity(fraction)}
+                          disabled={ticketPrice === null || ticketPrice <= 0}
+                        >
+                          {`${fraction * 100}%`}
+                        </button>
+                      ))}
+                    </div>
+
+                    {orderType === "limit" ? (
+                      <div className="field">
+                        <label htmlFor="order-limit">Limit price</label>
+                        <input
+                          id="order-limit"
+                          value={limitPrice}
+                          onChange={(event) => setLimitPrice(event.target.value)}
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder={ticketPrice !== null ? formatPrice(ticketPrice) : undefined}
+                        />
+                      </div>
+                    ) : null}
+                    {orderType === "stop" ? (
+                      <div className="field">
+                        <label htmlFor="order-stop">Stop price</label>
+                        <input
+                          id="order-stop"
+                          value={stopPrice}
+                          onChange={(event) => setStopPrice(event.target.value)}
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder={ticketPrice !== null ? formatPrice(ticketPrice) : undefined}
+                        />
+                      </div>
+                    ) : null}
+
+                    <div className="ticket-estimate">
+                      <span className="muted">Estimated total</span>
+                      <strong>
+                        {estimatedTotal !== null
+                          ? `${amount(String(estimatedTotal))} ${orderInstrument?.quote_currency ?? account?.base_currency ?? ""}`.trim()
+                          : "—"}
+                      </strong>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className={`ticket-submit${side === "sell" ? " is-sell" : ""}`}
+                      disabled={busy === "order" || !instrumentId || !accountId}
+                    >
+                      {busy === "order"
+                        ? "Placing…"
+                        : `${side === "buy" ? "Buy" : "Sell"} ${orderInstrument?.symbol ?? "order"}`}
+                    </button>
+                    {!accountId ? (
+                      <p className="muted ticket-note">
+                        Select a paper account above, or open one in Extra
+                        options → Paper accounts, to place orders.
+                      </p>
+                    ) : null}
+                  </form>
+                </div>
+
+                <section className="card terminal-panel">
+                  <div
+                    className="panel-tabs"
+                    role="tablist"
+                    aria-label="Account activity"
+                  >
+                    <button
+                      id="panel-tab-positions"
+                      type="button"
+                      role="tab"
+                      aria-selected={panelTab === "positions"}
+                      aria-controls="panel-body"
+                      className={panelTab === "positions" ? "selected" : ""}
+                      onClick={() => setPanelTab("positions")}
+                    >
+                      Positions
+                      <span className="tab-count">
+                        {account ? account.positions.length : 0}
+                      </span>
+                    </button>
+                    <button
+                      id="panel-tab-orders"
+                      type="button"
+                      role="tab"
+                      aria-selected={panelTab === "orders"}
+                      aria-controls="panel-body"
+                      className={panelTab === "orders" ? "selected" : ""}
+                      onClick={() => setPanelTab("orders")}
+                    >
+                      Orders
+                      <span className="tab-count">{orders.length}</span>
+                    </button>
+                  </div>
+                  <div
+                    id="panel-body"
+                    role="tabpanel"
+                    aria-labelledby={
+                      panelTab === "positions"
+                        ? "panel-tab-positions"
+                        : "panel-tab-orders"
+                    }
+                  >
+                    {panelTab === "positions" ? (
+                      !account ? (
+                        <p className="muted">
+                          Select a paper account to see its positions.
+                        </p>
+                      ) : account.positions.length === 0 ? (
+                        <p className="muted">No open positions.</p>
+                      ) : (
+                        <div className="table-wrap">
+                          <table className="table">
+                            <thead>
+                              <tr>
+                                <th>Instrument</th>
+                                <th>Side</th>
+                                <th>Quantity</th>
+                                <th>Average cost</th>
+                                <th>Market price</th>
+                                <th>Market value</th>
+                                <th>Unrealized P&amp;L</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {account.positions.map((position) => {
+                                const pnl = Number(position.unrealized_pnl);
+                                return (
+                                  <tr key={position.instrument_id}>
+                                    <td>
+                                      {position.exchange}:{position.symbol}
+                                    </td>
+                                    <td>
+                                      {Number(position.quantity) < 0 ? "Short" : "Long"}
+                                    </td>
+                                    <td>{formatQuantity(position.quantity)}</td>
+                                    <td>{amount(position.average_cost)}</td>
+                                    <td>{amount(position.market_price)}</td>
+                                    <td>{amount(position.market_value)}</td>
+                                    <td
+                                      className={
+                                        Number.isFinite(pnl)
+                                          ? pnl >= 0
+                                            ? "pnl-up"
+                                            : "pnl-down"
+                                          : undefined
+                                      }
+                                    >
+                                      {amount(position.unrealized_pnl)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )
+                    ) : orders.length === 0 ? (
                       <p className="muted">No orders yet.</p>
                     ) : (
                       <div className="table-wrap">
@@ -2045,12 +2519,19 @@ export default function PaperPage() {
                                 <td>{order.side}</td>
                                 <td>
                                   {order.order_type}
-                                  {order.limit_price ? ` @ ${amount(order.limit_price)}` : ""}
+                                  {order.limit_price
+                                    ? ` @ ${amount(order.limit_price)}`
+                                    : ""}
+                                  {order.stop_price
+                                    ? ` @ ${amount(order.stop_price)}`
+                                    : ""}
                                 </td>
-                                <td>{order.quantity}</td>
+                                <td>{formatQuantity(order.quantity)}</td>
                                 <td>
                                   {order.status}
-                                  {order.reject_reason ? ` — ${order.reject_reason}` : ""}
+                                  {order.reject_reason
+                                    ? ` — ${order.reject_reason}`
+                                    : ""}
                                 </td>
                                 <td>
                                   {order.fills.length === 0
@@ -2058,7 +2539,7 @@ export default function PaperPage() {
                                     : order.fills
                                         .map(
                                           (fill) =>
-                                            `${amount(fill.quantity)} @ ${amount(fill.price)} (fee ${amount(fill.fee)})`,
+                                            `${formatQuantity(fill.quantity)} @ ${amount(fill.price)} (fee ${amount(fill.fee)})`,
                                         )
                                         .join(", ")}
                                 </td>
@@ -2082,20 +2563,104 @@ export default function PaperPage() {
                         </table>
                       </div>
                     )}
-                  </section>
+                  </div>
+                </section>
+              </>
+            ) : null}
+          </div>
 
-                  <AccountTools
-                    workspaceId={workspaceId}
-                    account={account}
-                    links={links}
-                    onChanged={async () => {
-                      if (accountId) await refreshAccountDetail(workspaceId, accountId);
-                      await refreshAccounts(workspaceId, accountId);
-                    }}
+          {extraOpen ? (
+            <div
+              className="extra-backdrop"
+              role="presentation"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) closeExtra();
+              }}
+            >
+              <aside
+                className="extra-drawer"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="extra-title"
+              >
+                <div className="extra-head">
+                  <div>
+                    <h2 id="extra-title">Extra options</h2>
+                    <p className="muted">
+                      Risk settings, strategy links and account tools. Search to
+                      jump straight to one.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={closeExtra}
+                    aria-label="Close extra options"
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="extra-search">
+                  <input
+                    id="extra-search"
+                    type="search"
+                    value={extraQuery}
+                    onChange={(event) => setExtraQuery(event.target.value)}
+                    placeholder="Search extra options…"
+                    aria-label="Search extra options"
+                    autoComplete="off"
+                    autoFocus
                   />
-                </>
-              ) : null}
-            </>
+                </div>
+                <div className="extra-content">
+                  {extraQuery.trim() === "" && !extraSection ? (
+                    <div className="extra-list">
+                      {EXTRA_SECTIONS.map((section) => (
+                        <button
+                          key={section.id}
+                          type="button"
+                          className="extra-item"
+                          onClick={() => setExtraSection(section.id)}
+                        >
+                          <span className="extra-item-text">
+                            <strong>{section.title}</strong>
+                            <span className="muted">{section.summary}</span>
+                          </span>
+                          <span className="extra-item-arrow" aria-hidden="true">
+                            ›
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : extraQuery.trim() === "" && extraSection ? (
+                    <>
+                      <button
+                        type="button"
+                        className="ghost extra-back"
+                        onClick={() => setExtraSection(null)}
+                      >
+                        ← All extra options
+                      </button>
+                      {renderExtraSection(extraSection)}
+                    </>
+                  ) : extraMatches.length === 0 ? (
+                    <p className="muted">
+                      No extra option matches “{extraQuery.trim()}”. Try “risk”,
+                      “kill switch”, “cash” or “account”.
+                    </p>
+                  ) : extraMatches.length === 1 ? (
+                    renderExtraSection(extraMatches[0].id)
+                  ) : (
+                    extraMatches.map((section) => (
+                      <div key={section.id} className="extra-result">
+                        <h3 className="extra-result-title">{section.title}</h3>
+                        {renderExtraSection(section.id)}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </aside>
+            </div>
           ) : null}
         </>
       )}

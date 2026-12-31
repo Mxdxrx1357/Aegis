@@ -191,6 +191,14 @@ class PaperAccountStreamView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    # EventSource sends "Accept: text/event-stream", which the default JSON
+    # and browsable renderers reject with 406. The response is a Django
+    # StreamingHttpResponse, so skip DRF content negotiation.
+    def perform_content_negotiation(self, request, force=False):
+        from rest_framework.renderers import JSONRenderer
+
+        return JSONRenderer(), "application/json"
+
     def get(self, request, workspace_id, account_id):
         get_membership_or_404(request.user, workspace_id)
         account = _get_account_or_404(workspace_id, account_id)
@@ -207,6 +215,9 @@ class PaperAccountStreamView(APIView):
         )
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
+        # Tell proxies (including the Next.js frontend proxy) not to gzip the
+        # stream: compression buffers chunks, so EventSource sees no events.
+        response["Content-Encoding"] = "identity"
         return response
 
 

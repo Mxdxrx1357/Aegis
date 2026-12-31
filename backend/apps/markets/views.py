@@ -12,10 +12,15 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .models import Candle, CorporateAction, Instrument, MarketQualityIncident
+from .live import refresh_recent_candles
 from .quality import check_candle_quality, market_quality_status
 from .selectors import DEFAULT_CANDLE_LIMIT, MAX_CANDLE_LIMIT, get_candles, list_instruments
 from .serializers import CandleSerializer, CorporateActionSerializer, InstrumentSerializer
 from .stream import market_price_events, normalise_symbols, price_snapshot
+
+
+def _truthy(value: str | None) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 class InstrumentListView(ListAPIView):
@@ -55,9 +60,13 @@ class CandleListView(APIView):
     """Return historical candles for one instrument.
 
     Query parameters: ``timeframe`` (required), ``start`` and ``end`` (ISO 8601
-    with timezone offset), ``limit`` (default 500, maximum 1000) and
-    ``latest`` (truthy to keep the newest candles in the window instead of the
-    oldest). Candles are returned oldest first.
+    with timezone offset), ``limit`` (default 500, maximum 1000), ``latest``
+    (truthy to keep the newest candles in the window instead of the oldest)
+    and ``refresh`` (truthy to first pull the newest closed bars from the
+    market data provider; throttled per instrument and timeframe, and provider
+    failures never fail the read). Candles are returned oldest first. The
+    ``X-Aegis-Candle-Status`` response header reports the refresh outcome:
+    ``refreshed``, ``throttled``, ``timeframe``, ``unsupported`` or ``error``.
     """
 
     permission_classes = [IsAuthenticated]
@@ -85,7 +94,12 @@ class CandleListView(APIView):
         start = self._parse_datetime(params.get("start"), "start")
         end = self._parse_datetime(params.get("end"), "end")
         limit = self._parse_limit(params.get("limit"))
-        latest = str(params.get("latest", "")).strip().lower() in {"1", "true", "yes", "on"}
+        latest = _truthy(params.get("latest"))
+        refresh = _truthy(params.get("refresh"))
+
+        refresh_status = None
+        if refresh:
+            refresh_status = refresh_recent_candles(instrument, timeframe)["status"]
 
         candles = get_candles(
             instrument=instrument,
@@ -95,7 +109,10 @@ class CandleListView(APIView):
             limit=limit,
             latest=latest,
         )
-        return Response(CandleSerializer(candles, many=True).data)
+        response = Response(CandleSerializer(candles, many=True).data)
+        if refresh_status is not None:
+            response["X-Aegis-Candle-Status"] = refresh_status
+        return response
 
     @staticmethod
     def _parse_datetime(raw: str | None, field: str):

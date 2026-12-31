@@ -102,3 +102,4 @@ Decision and Consequences. See [Development conventions](../conventions.md).
 | [0090](0090-live-provider-smoke-tests.md) | Opt-in live market data provider smoke tests |
 | [0091](0091-yahoo-finance-equities-provider.md) | Yahoo Finance equities provider as the default feed |
 | [0092](0092-live-trading-readiness-preflight.md) | Read-only live-trading readiness preflight |
+| [0093](0093-live-candles-and-paper-terminal.md) | Live candle refresh and the paper trading terminal |

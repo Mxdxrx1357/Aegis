@@ -4,7 +4,9 @@ The command is idempotent: run it more than once and it keeps existing rows.
 Use it after ``migrate`` to fill every dashboard page with real data.
 """
 
+import logging
 import math
+import random
 from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 
@@ -16,6 +18,7 @@ from apps.accounts.models import User
 from apps.backtesting.engine import Bar, simulate
 from apps.backtesting.models import BacktestRun
 from apps.markets.ingestion import CandleRecord, ingest_candles
+from apps.markets.live import fetch_candle_history
 from apps.markets.models import Candle, Instrument
 from apps.markets.provenance import SEED_SOURCE
 from apps.paper_trading.models import PaperAccount
@@ -46,26 +49,53 @@ MOMENTUM_CODE = '''def generate_signals(prices, parameters):
 '''
 
 
-def _make_candles(*, start: datetime, count: int, base: Decimal, step_seconds: int):
-    """Return deterministic candles with a gentle up-and-down trend."""
-    price = base
+def _price(value: float) -> Decimal:
+    return Decimal(f"{value:.2f}")
+
+
+def _make_candles(
+    *, start: datetime, count: int, base: Decimal, step_seconds: int, seed: str = ""
+):
+    """Return deterministic, market-like candles for offline demos.
+
+    Used only when no market data provider is reachable (and by
+    ``--synthetic``). Prices follow a seeded random walk whose volatility
+    clusters and whose wicks and volume change bar by bar, so the chart looks
+    like a price series instead of a smooth wave. The rows are generated demo
+    data and are labelled with the seed source, never passed off as real.
+    """
+    rng = random.Random(f"{seed}:{base}:{step_seconds}")
+    price = float(base)
+    # Hourly bars move roughly 0.35%; longer bars scale with the square root
+    # of their length.
+    unit_vol = 0.0035 * math.sqrt(max(step_seconds, 60) / 3600.0)
+    drift = rng.uniform(-0.15, 0.3) * unit_vol
     records = []
     for index in range(count):
         timestamp = start + timedelta(seconds=step_seconds * index)
-        wave = Decimal(str(round(math.sin(index / 9.0), 6)))
-        drift = Decimal("0.0012") + wave * Decimal("0.006")
+        vol = unit_vol * (0.5 + 0.9 * rng.random())
+        if rng.random() < 0.05:
+            vol *= 2.0
+        change = rng.gauss(drift, vol)
         open_price = price
-        close_price = (open_price * (Decimal("1") + drift)).quantize(Decimal("0.0000000001"))
-        high = max(open_price, close_price) * Decimal("1.002")
-        low = min(open_price, close_price) * Decimal("0.998")
+        close_price = max(1.0, open_price * (1 + change))
+        top = max(open_price, close_price)
+        bottom = min(open_price, close_price)
+        upper = top + max(top * vol * abs(rng.gauss(0, 1)) * 0.55, 0.02)
+        lower = max(0.01, bottom - max(bottom * vol * abs(rng.gauss(0, 1)) * 0.55, 0.02))
+        open_q = _price(open_price)
+        close_q = _price(close_price)
+        high_q = max(_price(upper), open_q, close_q)
+        low_q = min(_price(lower), open_q, close_q)
+        volume = (2 + rng.expovariate(1 / 6.0)) * (1 + 6 * abs(change))
         records.append(
             CandleRecord(
                 timestamp=timestamp,
-                open=open_price.quantize(Decimal("0.0000000001")),
-                high=high.quantize(Decimal("0.0000000001")),
-                low=low.quantize(Decimal("0.0000000001")),
-                close=close_price,
-                volume=(Decimal("10") + Decimal(index % 7)).quantize(Decimal("0.000000000001")),
+                open=open_q,
+                high=high_q,
+                low=low_q,
+                close=close_q,
+                volume=Decimal(f"{volume:.6f}"),
             )
         )
         price = close_price
@@ -87,6 +117,14 @@ class Command(BaseCommand):
         parser.add_argument("--email", default=DEMO_EMAIL)
         parser.add_argument("--password", default=DEMO_PASSWORD)
         parser.add_argument("--workspace", default=DEMO_WORKSPACE_NAME)
+        parser.add_argument(
+            "--synthetic",
+            action="store_true",
+            help=(
+                "Skip market data providers and generate deterministic demo "
+                "candles instead of real Binance history."
+            ),
+        )
 
     def handle(self, *args, **options):
         email = options["email"].strip().lower()
@@ -111,7 +149,9 @@ class Command(BaseCommand):
                 defaults={"role": Membership.Role.OWNER},
             )
 
-            instruments = self._ensure_instruments(now)
+            instruments = self._ensure_instruments(
+                now, synthetic=options["synthetic"]
+            )
             strategy = self._ensure_strategy(workspace=workspace, user=user)
             version = strategy.versions.order_by("-version").first()
             account = self._ensure_account(workspace=workspace, user=user)
@@ -149,7 +189,47 @@ class Command(BaseCommand):
         if account is not None:
             self.stdout.write(f"Paper account: {account.name}")
 
-    def _ensure_instruments(self, now):
+    def _seed_series(
+        self,
+        *,
+        instrument,
+        timeframe,
+        count,
+        now,
+        base,
+        step,
+        start,
+        synthetic,
+    ):
+        """Fill one empty series: real provider history first, else demo bars."""
+        if not synthetic:
+            try:
+                result = fetch_candle_history(
+                    instrument, timeframe, bars=count, now=now
+                )
+            except Exception as exc:  # provider unreachable or refused
+                self.stderr.write(
+                    f"Real market data unavailable for {instrument.symbol} "
+                    f"{timeframe} ({exc}); using generated demo candles."
+                )
+            else:
+                if result.accepted > 0:
+                    return
+        records = _make_candles(
+            start=start,
+            count=count,
+            base=base,
+            step_seconds=step,
+            seed=instrument.symbol,
+        )
+        ingest_candles(
+            instrument=instrument,
+            timeframe=timeframe,
+            records=records,
+            source=SEED_SOURCE,
+        )
+
+    def _ensure_instruments(self, now, *, synthetic=False):
         specs = [
             ("BTCUSDT", "Bitcoin / USDT", "BTC", Decimal("60000"), 240, 3600),
             ("ETHUSDT", "Ether / USDT", "ETH", Decimal("3000"), 240, 3600),
@@ -166,39 +246,31 @@ class Command(BaseCommand):
                     "quote_currency": "USDT",
                 },
             )
-            has_candles = Candle.objects.filter(
+            if not Candle.objects.filter(
                 instrument=instrument, timeframe=Candle.Timeframe.H1
-            ).exists()
-            if not has_candles:
-                start = _floor_hour(now) - timedelta(seconds=step * count)
-                records = _make_candles(
-                    start=start,
-                    count=count,
-                    base=price,
-                    step_seconds=step,
-                )
-                ingest_candles(
+            ).exists():
+                self._seed_series(
                     instrument=instrument,
                     timeframe=Candle.Timeframe.H1,
-                    records=records,
-                    source=SEED_SOURCE,
-                )
-            has_daily = Candle.objects.filter(
-                instrument=instrument, timeframe=Candle.Timeframe.D1
-            ).exists()
-            if not has_daily:
-                start = _floor_day(now) - timedelta(days=60)
-                records = _make_candles(
-                    start=start,
-                    count=60,
+                    count=count,
+                    now=now,
                     base=price,
-                    step_seconds=86400,
+                    step=step,
+                    start=_floor_hour(now) - timedelta(seconds=step * count),
+                    synthetic=synthetic,
                 )
-                ingest_candles(
+            if not Candle.objects.filter(
+                instrument=instrument, timeframe=Candle.Timeframe.D1
+            ).exists():
+                self._seed_series(
                     instrument=instrument,
                     timeframe=Candle.Timeframe.D1,
-                    records=records,
-                    source=SEED_SOURCE,
+                    count=60,
+                    now=now,
+                    base=price,
+                    step=86400,
+                    start=_floor_day(now) - timedelta(days=60),
+                    synthetic=synthetic,
                 )
             instruments.append(instrument)
         return instruments

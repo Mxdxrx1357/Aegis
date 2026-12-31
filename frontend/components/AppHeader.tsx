@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 
 import ThemeToggle from "@/components/ThemeToggle";
 import type { User } from "@/features/strategies/types";
@@ -17,6 +18,10 @@ const LINKS = [
   { href: "/", label: "Strategies" },
   { href: "/backtests", label: "Backtests" },
   { href: "/paper", label: "Paper trading" },
+];
+
+// Broker and operations pages live behind "More" so the main bar stays short.
+const MORE_LINKS = [
   { href: "/brokers", label: "Brokers" },
   { href: "/operations", label: "Operations" },
 ];
@@ -48,9 +53,36 @@ function ShieldMark() {
 
 export default function AppHeader({ title, user, onSignOut, signingOut }: Props) {
   const pathname = usePathname();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
   const initial = user
     ? (user.full_name || "").trim().charAt(0) || user.email.charAt(0)
     : "";
+
+  // Close the menu after navigating to another page.
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (moreRef.current && !moreRef.current.contains(event.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreOpen]);
+
+  const moreActive = MORE_LINKS.some((link) => isActive(pathname, link.href));
 
   return (
     <header className="appbar">
@@ -75,6 +107,32 @@ export default function AppHeader({ title, user, onSignOut, signingOut }: Props)
               </Link>
             );
           })}
+          <div className="appbar-more" ref={moreRef}>
+            <button
+              type="button"
+              className={`appbar-more-button${moreActive ? " active" : ""}`}
+              aria-expanded={moreOpen}
+              aria-haspopup="menu"
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              More <span aria-hidden="true">▾</span>
+            </button>
+            {moreOpen ? (
+              <div className="appbar-menu" role="menu" aria-label="More pages">
+                {MORE_LINKS.map((link) => (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    role="menuitem"
+                    aria-current={isActive(pathname, link.href) ? "page" : undefined}
+                    onClick={() => setMoreOpen(false)}
+                  >
+                    {link.label}
+                  </Link>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </nav>
         <div className="appbar-actions">
           <ThemeToggle />

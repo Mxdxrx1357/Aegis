@@ -85,9 +85,13 @@ test("mobile 390px layout: every logged-in route fits and every table stacks", a
     if (route.path === "/paper") {
       await page.goto("/paper");
       await page.getByRole("button", { name: /Paper Desk/ }).click();
-      await expect(page.getByRole("heading", { name: "Equity history" })).toBeVisible({
-        timeout: 20000,
-      });
+      // The orders table is one tab click away on the terminal layout.
+      const ordersTab = page.getByRole("tab", { name: /Orders/ });
+      await expect(ordersTab).toBeVisible({ timeout: 20000 });
+      await ordersTab.click();
+      await expect(
+        page.locator("#panel-body").getByText("filled").first(),
+      ).toBeVisible({ timeout: 20000 });
     } else if (route.path === "/brokers") {
       await page.goto("/brokers");
       const select = page.locator("#broker-connection");

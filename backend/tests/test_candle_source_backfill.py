@@ -183,7 +183,7 @@ class LegacyMigrationTests(TestCase):
 
 class SyntheticSourceLabelTests(TestCase):
     def test_seed_demo_labels_generated_candles(self):
-        call_command("seed_demo", stdout=StringIO())
+        call_command("seed_demo", "--synthetic", stdout=StringIO())
         sources = set(
             Candle.objects.filter(instrument__symbol="BTCUSDT").values_list(
                 "source", flat=True

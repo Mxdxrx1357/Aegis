@@ -13,6 +13,10 @@ const nextConfig: NextConfig = {
   output: staticExport ? "export" : undefined,
   agentRules: false,
   experimental: { agentUpgrade: false },
+  // Next.js buffers proxied responses when it compresses them, which stops
+  // server-sent events (the live paper account stream) from reaching the
+  // browser. Leave compression to the HTTPS reverse proxy in front of the app.
+  compress: false,
   // Django URLs end with a slash. Keep it instead of redirecting.
   skipTrailingSlashRedirect: true,
   ...(staticExport
