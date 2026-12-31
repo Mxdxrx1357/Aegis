@@ -215,8 +215,14 @@ export default function SignInCard({ session }: { session: Session }) {
         ) : null}
       </form>
       {!isSignup ? (
-        <div className="field">
-          <label htmlFor="workspace-slug">Workspace slug for SSO</label>
+        <details className="auth-sso">
+          <summary>Sign in with single sign-on (for teams)</summary>
+          <p className="field-hint">
+            Used when your team signs in through its own identity provider.
+            Ask your workspace admin for the workspace name.
+          </p>
+          <div className="field">
+          <label htmlFor="workspace-slug">Workspace name or slug</label>
           <input
             id="workspace-slug"
             value={workspaceSlug}
@@ -255,7 +261,8 @@ export default function SignInCard({ session }: { session: Session }) {
             <SsoSignInButton workspaceSlug={workspaceSlug} provider={provider} />
           ) : null}
           <div ref={buttonRef} />
-        </div>
+          </div>
+        </details>
       ) : null}
     </section>
   );

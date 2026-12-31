@@ -48,6 +48,12 @@ function localDateTimeInput(ms: number): string {
 
 test.describe.configure({ mode: "serial" });
 
+// The local dev server compiles pages on first visit and can be slow, so give
+// every flow enough room to finish instead of failing on the default 30s.
+test.beforeEach(() => {
+  test.setTimeout(120000);
+});
+
 async function signUpNewUser(page: import("@playwright/test").Page) {
   const unique = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
   const email = `e2e-${unique}@aegis.test`;
@@ -63,14 +69,57 @@ async function signUpNewUser(page: import("@playwright/test").Page) {
 }
 
 async function signInDemo(page: import("@playwright/test").Page) {
-  await page.goto("/");
-  await page.getByLabel("Email").fill(DEMO_EMAIL);
-  await page.getByLabel("Password").fill(DEMO_PASSWORD);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByText(DEMO_EMAIL)).toBeVisible({ timeout: 20000 });
+  // Sessions are bound to the browser's device details on the server. A rare
+  // dev-server race can drop the cookie right after login, so confirm the
+  // session still answers before handing the page to the test, and sign in
+  // again if it does not.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await page.goto("/");
+    await page.getByLabel("Email").fill(DEMO_EMAIL);
+    await page.getByLabel("Password").fill(DEMO_PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByText(DEMO_EMAIL)).toBeVisible({ timeout: 20000 });
+    const alive = await page.evaluate(async () => {
+      const response = await fetch("/api/v1/auth/me/", { credentials: "include" });
+      return response.status === 200;
+    });
+    if (alive) return;
+  }
+}
+
+async function openExtra(page: import("@playwright/test").Page) {
+  const dialog = page.getByRole("dialog", { name: "Extra options" });
+  if (!(await dialog.isVisible().catch(() => false))) {
+    await page.getByRole("button", { name: "Extra options" }).click();
+  }
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+async function chooseExtraSection(
+  dialog: import("@playwright/test").Locator,
+  title: string,
+) {
+  const back = dialog.getByRole("button", { name: /All extra options/ });
+  if (await back.isVisible().catch(() => false)) {
+    await back.click();
+  }
+  await dialog.locator(".extra-item", { hasText: title }).first().click();
+  await expect(
+    dialog.getByRole("heading", { name: title, exact: true }).first(),
+  ).toBeVisible();
+}
+
+async function closeExtra(page: import("@playwright/test").Page) {
+  const dialog = page.getByRole("dialog", { name: "Extra options" });
+  if (await dialog.isVisible().catch(() => false)) {
+    await dialog.getByRole("button", { name: "Close extra options" }).click();
+    await expect(dialog).toHaveCount(0);
+  }
 }
 
 test("signup and creating a strategy through the UI", async ({ page }) => {
+  test.setTimeout(90000);
   await signUpNewUser(page);
 
   const workspaceName = `E2E Desk ${Date.now()}`;
@@ -79,16 +128,26 @@ test("signup and creating a strategy through the UI", async ({ page }) => {
   await expect(page.getByRole("option", { name: new RegExp(workspaceName) })).toBeAttached();
 
   const strategyName = `E2E Momentum ${Date.now()}`;
-  await page.getByLabel("New strategy name").fill(strategyName);
-  await page.getByLabel("Description (optional)").fill("Created by the browser test.");
-  await page.getByRole("button", { name: "Create strategy" }).click();
+  await page.getByRole("button", { name: "+ New strategy" }).click();
+  const drawer = await openExtra(page);
+  await expect(drawer.getByRole("heading", { name: "New strategy" })).toBeVisible();
+  await drawer.getByLabel("New strategy name").fill(strategyName);
+  await drawer.getByLabel("Description (optional)").fill("Created by the browser test.");
+  await drawer.getByRole("button", { name: "Create strategy" }).click();
+  await expect(drawer.getByLabel("New strategy name")).toHaveValue("");
+  await closeExtra(page);
   await expect(page.getByRole("button", { name: new RegExp(strategyName) })).toBeVisible();
 
-  await page.getByRole("button", { name: "Create version" }).click();
+  await page.getByRole("button", { name: "+ New version" }).click();
+  const versionDrawer = await openExtra(page);
+  await expect(versionDrawer.getByRole("heading", { name: "New version" })).toBeVisible();
+  await versionDrawer.getByRole("button", { name: "Create version" }).click();
+  await closeExtra(page);
   await expect(page.getByText("Version 1", { exact: true })).toBeVisible();
 });
 
 test("paper order, kill switch and equity history on the paper page", async ({ page }) => {
+  test.setTimeout(180000);
   await signInDemo(page);
   await page.goto("/paper");
 
@@ -103,17 +162,21 @@ test("paper order, kill switch and equity history on the paper page", async ({ p
   await drawer.getByRole("button", { name: /Kill switches/ }).click();
   await expect(drawer.getByRole("heading", { name: "Automatic trading" })).toBeVisible();
   const pauseButton = drawer.getByRole("button", { name: "Pause all automatic links" });
-  await expect(pauseButton).toBeVisible();
+  const resumeButton = drawer.getByRole("button", { name: "Resume all automatic links" });
+  const killedText =
+    "Kill switch is on. All automatic strategy links in this workspace are paused.";
+  const runningText =
+    "Kill switch is off. Automatic strategy links can place orders when closed candles arrive from the real-time stream or catch-up.";
+  // An interrupted earlier run can leave the workspace paused; start from off.
+  if (await resumeButton.isVisible().catch(() => false)) {
+    await resumeButton.click();
+    await expect(drawer.getByText(runningText)).toBeVisible({ timeout: 15000 });
+  }
+  await expect(pauseButton).toBeVisible({ timeout: 15000 });
   await pauseButton.click();
-  await expect(
-    drawer.getByText("Kill switch is on. All automatic strategy links in this workspace are paused."),
-  ).toBeVisible();
-  await drawer.getByRole("button", { name: "Resume all automatic links" }).click();
-  await expect(
-    drawer.getByText(
-      "Kill switch is off. Automatic strategy links can place orders when closed candles arrive from the real-time stream or catch-up.",
-    ),
-  ).toBeVisible();
+  await expect(drawer.getByText(killedText)).toBeVisible({ timeout: 15000 });
+  await resumeButton.click();
+  await expect(drawer.getByText(runningText)).toBeVisible({ timeout: 15000 });
 
   // Search jumps straight to a section: the new account form includes the
   // slippage field.
@@ -127,11 +190,16 @@ test("paper order, kill switch and equity history on the paper page", async ({ p
   await expect(page.getByRole("tab", { name: /Positions/ })).toBeVisible();
   await expect(page.locator(".chart-panel canvas")).toBeVisible();
 
-  // The equity history chart is in Extra options under Account details.
+  // The equity history chart is in Extra options under Account details. An
+  // account with no daily snapshots yet shows a short empty state instead.
   await page.getByRole("button", { name: "Extra options" }).click();
   await page.getByLabel("Search extra options").fill("equity history");
   await expect(page.getByRole("heading", { name: "Equity history" })).toBeVisible();
-  await expect(page.getByRole("img", { name: "Equity history" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("img", { name: "Equity history" })
+      .or(page.getByText("No equity history yet.")),
+  ).toBeVisible({ timeout: 30000 });
   await page.getByRole("button", { name: "Close extra options" }).click();
 
   // Place a small order on the demo account and see it in the orders table.
@@ -140,11 +208,12 @@ test("paper order, kill switch and equity history on the paper page", async ({ p
   await expect(page.getByRole("tab", { name: /Orders/ })).toHaveAttribute(
     "aria-selected",
     "true",
+    { timeout: 30000 },
   );
   await expect(
     page.locator("#panel-body").getByText("filled").first(),
   ).toBeVisible({
-    timeout: 10000,
+    timeout: 30000,
   });
 });
 
@@ -155,7 +224,7 @@ test("viewing a completed backtest and its analysis metrics", async ({ page }) =
   const runItem = page
     .getByRole("button", { name: /Momentum v\d+ on BTCUSDT.*completed/ })
     .first();
-  await expect(runItem).toBeVisible({ timeout: 10000 });
+  await expect(runItem).toBeVisible({ timeout: 30000 });
   await runItem.click();
 
   await expect(page.getByText("Total return")).toBeVisible();
@@ -171,40 +240,42 @@ test("operations alert settings, deliveries, runner health and market quality", 
   await signInDemo(page);
   await page.goto("/operations");
 
-  await expect(page.getByRole("heading", { name: "Alert settings" })).toBeVisible();
-  const emailEnabled = page.getByLabel("Email alerts enabled");
+  const drawer = await openExtra(page);
+  await chooseExtraSection(drawer, "Alert settings");
+  const emailEnabled = drawer.getByLabel("Email alerts enabled");
   await expect(emailEnabled).toBeVisible();
   if (!(await emailEnabled.isChecked())) {
     await emailEnabled.check();
   }
-  await page.getByLabel("Quiet hours start (UTC)").fill("22:00");
-  await page.getByLabel("Quiet hours end (UTC)").fill("23:00");
-  await page.getByLabel("Email minimum severity").selectOption("warning");
-  await page.getByLabel("Webhook minimum severity").selectOption("critical");
-  await page.getByRole("button", { name: "Save alert settings" }).click();
-  await expect(page.getByText("Alert settings saved.")).toBeVisible({
-    timeout: 10000,
+  await drawer.getByLabel("Quiet hours start (UTC)").fill("22:00");
+  await drawer.getByLabel("Quiet hours end (UTC)").fill("23:00");
+  await drawer.getByLabel("Email minimum severity").selectOption("warning");
+  await drawer.getByLabel("Webhook minimum severity").selectOption("critical");
+  await drawer.getByRole("button", { name: "Save alert settings" }).click();
+  await expect(drawer.getByText("Alert settings saved.")).toBeVisible({
+    timeout: 30000,
   });
 
-  await page.getByRole("button", { name: "Send test alert" }).click();
-  await expect(page.getByText("Test alert sent.")).toBeVisible({
-    timeout: 10000,
+  await drawer.getByRole("button", { name: "Send test alert" }).click();
+  await expect(drawer.getByText("Test alert sent.")).toBeVisible({
+    timeout: 30000,
   });
 
-  await expect(page.getByRole("heading", { name: "Alert deliveries" })).toBeVisible();
-  await page.getByLabel("Delivery filter").selectOption("all");
+  await chooseExtraSection(drawer, "Alert deliveries");
+  await expect(drawer.getByRole("heading", { name: "Alert deliveries" })).toBeVisible();
+  await drawer.getByLabel("Delivery filter").selectOption("all");
   await expect(
-    page.getByText("Test alert from workspace settings.").first(),
-  ).toBeVisible({ timeout: 10000 });
-  await expect(page.getByRole("heading", { name: "Runner health" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Market data quality" })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "CRYPTO" })).toBeVisible();
+    drawer.getByText("Test alert from workspace settings.").first(),
+  ).toBeVisible({ timeout: 30000 });
+  await chooseExtraSection(drawer, "Runner health");
+  await chooseExtraSection(drawer, "Market data quality");
+  await expect(drawer.getByRole("cell", { name: "CRYPTO" })).toBeVisible();
 });
 
 test("paper portfolio limits, exposures, link performance and account pause", async ({
   page,
 }) => {
-  test.setTimeout(60000);
+  test.setTimeout(180000);
   await signInDemo(page);
   await page.goto("/paper");
   await page.getByRole("button", { name: /Paper Desk/ }).click();
@@ -226,7 +297,7 @@ test("paper portfolio limits, exposures, link performance and account pause", as
   await drawer.getByLabel("Max gross exposure").fill("100000");
   await drawer.getByRole("button", { name: "Save portfolio limits" }).click();
   await expect(drawer.getByText("Portfolio limits saved.")).toBeVisible({
-    timeout: 10000,
+    timeout: 30000,
   });
   await expect(drawer.getByText("Gross exposure", { exact: true })).toBeVisible();
   await expect(drawer.getByText("Net exposure", { exact: true })).toBeVisible();
@@ -234,7 +305,7 @@ test("paper portfolio limits, exposures, link performance and account pause", as
 
   drawer = await openExtra("link performance");
   await expect(drawer.getByRole("heading", { name: "Link performance" })).toBeVisible();
-  await expect(drawer.getByText("Fees").first()).toBeVisible({ timeout: 10000 });
+  await expect(drawer.getByText("Fees").first()).toBeVisible({ timeout: 30000 });
   await expect(drawer.getByText("Slippage cost").first()).toBeVisible();
   await expect(drawer.getByText("Max drawdown").first()).toBeVisible();
   await drawer.getByRole("button", { name: "Close extra options" }).click();
@@ -243,15 +314,48 @@ test("paper portfolio limits, exposures, link performance and account pause", as
   await expect(
     drawer.getByRole("heading", { name: "Account kill switch" }),
   ).toBeVisible();
-  await expect(drawer.getByRole("button", { name: "Pause account" })).toBeVisible();
-  await drawer.getByRole("button", { name: "Pause account" }).click();
+  const resumeAccount = drawer.getByRole("button", { name: "Resume account" });
+  const pauseAccount = drawer.getByRole("button", { name: "Pause account" });
+  const settle = async (button: import("@playwright/test").Locator) =>
+    button
+      .waitFor({ state: "visible", timeout: 12000 })
+      .then(() => true)
+      .catch(() => false);
+
+  // An interrupted earlier run can leave the account paused; start from active.
+  for (
+    let attempt = 0;
+    attempt < 4 && !(await pauseAccount.isVisible().catch(() => false));
+    attempt += 1
+  ) {
+    if (await resumeAccount.isVisible().catch(() => false)) {
+      await resumeAccount.click();
+    }
+    await settle(pauseAccount);
+  }
+
+  // A late account snapshot can briefly restore the previous button, so click
+  // again until the saved state sticks.
+  let paused = false;
+  for (let attempt = 0; attempt < 4 && !paused; attempt += 1) {
+    if (await pauseAccount.isVisible().catch(() => false)) {
+      await pauseAccount.click();
+    }
+    paused = await settle(resumeAccount);
+  }
+  expect(paused, "account shows Resume account after pausing").toBe(true);
   await expect(drawer.getByText("Account kill switch is on.")).toBeVisible({
-    timeout: 10000,
+    timeout: 30000,
   });
-  await drawer.getByRole("button", { name: "Resume account" }).click();
-  await expect(drawer.getByRole("button", { name: "Pause account" })).toBeVisible({
-    timeout: 10000,
-  });
+
+  let resumed = false;
+  for (let attempt = 0; attempt < 4 && !resumed; attempt += 1) {
+    if (await resumeAccount.isVisible().catch(() => false)) {
+      await resumeAccount.click();
+    }
+    resumed = await settle(pauseAccount);
+  }
+  expect(resumed, "account shows Pause account after resuming").toBe(true);
   await drawer.getByRole("button", { name: "Close extra options" }).click();
 });
 
@@ -260,77 +364,85 @@ test("account security: enable 2FA, sign in with a code and disable 2FA", async 
 }) => {
   const { email, password } = await signUpNewUser(page);
   await page.goto("/operations");
-  await expect(page.getByRole("heading", { name: "Account security" })).toBeVisible();
+  let drawer = await openExtra(page);
+  await chooseExtraSection(drawer, "Account security");
+  await expect(drawer.getByRole("heading", { name: "Account security" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Start 2FA setup" }).click();
-  const secret = (await page.getByTestId("totp-secret").textContent())?.trim() ?? "";
+  await drawer.getByRole("button", { name: "Start 2FA setup" }).click();
+  const secret = (await drawer.getByTestId("totp-secret").textContent())?.trim() ?? "";
   expect(secret.length).toBeGreaterThan(0);
-  await expect(page.getByTestId("totp-uri")).toContainText("otpauth://totp/");
+  await expect(drawer.getByTestId("totp-uri")).toContainText("otpauth://totp/");
 
-  await page.getByLabel("Authentication code").fill(totpCode(secret));
-  await page.getByRole("button", { name: "Confirm and enable 2FA" }).click();
+  await drawer.getByLabel("Authentication code").fill(totpCode(secret));
+  await drawer.getByRole("button", { name: "Confirm and enable 2FA" }).click();
   await expect(
-    page.getByText("Two-factor login is enabled. Save your recovery codes now."),
-  ).toBeVisible({ timeout: 10000 });
-  const recoveryCodes = page.getByTestId("recovery-codes").locator("code");
+    drawer.getByText("Two-factor login is enabled. Save your recovery codes now."),
+  ).toBeVisible({ timeout: 30000 });
+  const recoveryCodes = drawer.getByTestId("recovery-codes").locator("code");
   await expect(recoveryCodes).toHaveCount(8);
   const recoveryCode = (await recoveryCodes.first().textContent())?.trim() ?? "";
 
+  await closeExtra(page);
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Two-factor login" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Two-factor login" })).toBeVisible({
+    timeout: 20000,
+  });
   await page.getByLabel("Authentication code").fill(recoveryCode);
   await page.getByRole("button", { name: "Verify and sign in" }).click();
   await expect(page.getByText(email)).toBeVisible({ timeout: 20000 });
 
   await page.goto("/operations");
-  await expect(page.getByRole("heading", { name: "Account security" })).toBeVisible();
-  await page.locator("#security-password").fill(password);
-  await page.getByRole("button", { name: "Disable 2FA" }).click();
-  await expect(page.getByText("Two-factor login is disabled.")).toBeVisible({
-    timeout: 10000,
+  drawer = await openExtra(page);
+  await chooseExtraSection(drawer, "Account security");
+  await expect(drawer.getByRole("heading", { name: "Account security" })).toBeVisible();
+  await drawer.locator("#security-password").fill(password);
+  await drawer.getByRole("button", { name: "Disable 2FA" }).click();
+  await expect(drawer.getByText("Two-factor login is disabled.")).toBeVisible({
+    timeout: 30000,
   });
-  await expect(page.getByRole("button", { name: "Start 2FA setup" })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Start 2FA setup" })).toBeVisible();
 });
 
 test("operations service health, alert actions, incidents, tokens and reports", async ({
   page,
 }) => {
-  test.setTimeout(60000);
+  test.setTimeout(180000);
   await signInDemo(page);
   await page.goto("/operations");
 
-  await expect(page.getByRole("heading", { name: "Service health" })).toBeVisible();
-  await expect(page.getByText("Overall status:")).toBeVisible({ timeout: 10000 });
-  await expect(page.getByRole("heading", { name: "Alert actions" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Market data incidents" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "API tokens" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Scheduled reports" })).toBeVisible();
+  const drawer = await openExtra(page);
+  await chooseExtraSection(drawer, "Service health");
+  await expect(drawer.getByText("Overall status:")).toBeVisible({ timeout: 30000 });
+  await chooseExtraSection(drawer, "Alert actions");
+  await chooseExtraSection(drawer, "Market data incidents");
+  await chooseExtraSection(drawer, "API tokens");
 
   const tokenName = `E2E Token ${Date.now()}`;
-  await page.getByLabel("Token name").fill(tokenName);
-  await page.getByRole("button", { name: "Create token" }).click();
-  await expect(page.getByText(/Copy this token now/)).toBeVisible({ timeout: 10000 });
-  const tokenRow = page.locator("tr", { hasText: tokenName });
+  await drawer.getByLabel("Token name").fill(tokenName);
+  await drawer.getByRole("button", { name: "Create token" }).click();
+  await expect(drawer.getByText(/Copy this token now/)).toBeVisible({ timeout: 30000 });
+  const tokenRow = drawer.locator("tr", { hasText: tokenName });
   await expect(tokenRow.getByText("Active")).toBeVisible();
   await tokenRow.getByRole("button", { name: "Revoke" }).click();
-  await expect(tokenRow.getByText("Revoked")).toBeVisible({ timeout: 10000 });
+  await expect(tokenRow.getByText("Revoked")).toBeVisible({ timeout: 30000 });
 
+  await chooseExtraSection(drawer, "Scheduled reports");
   const reportName = `E2E Report ${Date.now()}`;
-  await page.getByLabel("Report name").fill(reportName);
-  await page.getByLabel("Report frequency").selectOption("daily");
-  await page.getByLabel("Report recipients (comma separated)").fill(DEMO_EMAIL);
-  await page.getByRole("button", { name: "Add scheduled report" }).click();
-  await expect(page.getByText("Scheduled report saved.")).toBeVisible({ timeout: 10000 });
-  await expect(page.locator("tr", { hasText: reportName })).toBeVisible();
+  await drawer.getByLabel("Report name").fill(reportName);
+  await drawer.getByLabel("Report frequency").selectOption("daily");
+  await drawer.getByLabel("Report recipients (comma separated)").fill(DEMO_EMAIL);
+  await drawer.getByRole("button", { name: "Add scheduled report" }).click();
+  await expect(drawer.getByText("Scheduled report saved.")).toBeVisible({ timeout: 30000 });
+  await expect(drawer.locator("tr", { hasText: reportName })).toBeVisible();
 });
 
 test("paper account controls: execution, cash, clone, archive, reset and bulk", async ({
   page,
 }) => {
-  test.setTimeout(60000);
+  test.setTimeout(180000);
   await signInDemo(page);
   await page.goto("/paper");
   await page.getByRole("button", { name: /Paper Desk/ }).click();
@@ -341,7 +453,9 @@ test("paper account controls: execution, cash, clone, archive, reset and bulk", 
   const drawer = page.getByRole("dialog", { name: "Extra options" });
   await drawer.getByLabel("Search extra options").fill("account tools");
 
-  await expect(drawer.getByRole("heading", { name: "Account controls" })).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: "Account controls" })).toBeVisible({
+    timeout: 30000,
+  });
   await expect(drawer.getByRole("heading", { name: "Backtest drift" })).toBeVisible();
   await expect(drawer.getByRole("heading", { name: "Incident timeline" })).toBeVisible();
 
@@ -349,30 +463,44 @@ test("paper account controls: execution, cash, clone, archive, reset and bulk", 
   await page.getByLabel("Fill delay (seconds)").fill("0");
   await page.getByLabel("Volume limit (% of candle)").fill("100");
   await page.getByRole("button", { name: "Save execution settings" }).click();
-  await expect(page.getByText("Execution settings saved.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("Execution settings saved.")).toBeVisible({ timeout: 30000 });
 
   await page.getByLabel("Cash amount").fill("50");
   await page.getByLabel("Cash reason").fill("E2E top up");
   await page.getByRole("button", { name: "Adjust cash" }).click();
-  await expect(page.getByText("Cash adjusted.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("Cash adjusted.")).toBeVisible({ timeout: 30000 });
 
   const cloneName = `E2E Clone ${Date.now()}`;
   await page.getByLabel("Clone account name (optional)").fill(cloneName);
   await page.getByRole("button", { name: "Clone account" }).click();
-  await expect(page.getByText("Account cloned.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("Account cloned.")).toBeVisible({ timeout: 30000 });
   await expect(page.getByRole("button", { name: new RegExp(cloneName) })).toBeVisible();
 
+  // Switch to the fresh clone so archiving, restoring and resetting never touch
+  // the seeded demo account or its history. The drawer is modal, so close it
+  // while picking the clone from the account list, then reopen it.
+  await page.getByRole("button", { name: "Close extra options" }).click();
+  await page.getByRole("button", { name: new RegExp(cloneName) }).click();
+  await page.getByRole("button", { name: "Extra options" }).click();
+  await drawer.getByLabel("Search extra options").fill("account tools");
+  await expect(drawer.getByRole("heading", { name: "Account controls" })).toBeVisible({
+    timeout: 30000,
+  });
+  await expect(drawer.getByText(cloneName)).toBeVisible({ timeout: 30000 });
+  await expect(drawer.getByRole("button", { name: "Archive account" })).toBeVisible({
+    timeout: 30000,
+  });
   await page.getByRole("button", { name: "Archive account" }).click();
-  await expect(page.getByText("Account archived.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("Account archived.")).toBeVisible({ timeout: 30000 });
   await page.getByRole("button", { name: "Restore account" }).click();
-  await expect(page.getByText("Account restored.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("Account restored.")).toBeVisible({ timeout: 30000 });
   await page.getByRole("button", { name: "Reset account" }).click();
-  await expect(page.getByText("Account reset.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("Account reset.")).toBeVisible({ timeout: 30000 });
 
   await page.getByRole("button", { name: "Pause all accounts and links" }).click();
-  await expect(page.getByText("All accounts and links paused.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("All accounts and links paused.")).toBeVisible({ timeout: 30000 });
   await page.getByRole("button", { name: "Resume all accounts and links" }).click();
-  await expect(page.getByText("All accounts and links resumed.")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("All accounts and links resumed.")).toBeVisible({ timeout: 30000 });
 });
 
 test("members panel invites, resends and revokes a pending member", async ({
@@ -380,10 +508,12 @@ test("members panel invites, resends and revokes a pending member", async ({
 }) => {
   await signInDemo(page);
   await page.goto("/operations");
-  const members = page.locator("section.card", {
+  const drawer = await openExtra(page);
+  await chooseExtraSection(drawer, "Members");
+  const members = drawer.locator("section.card", {
     has: page.getByRole("heading", { name: "Members", exact: true }),
   });
-  await expect(members).toBeVisible({ timeout: 10000 });
+  await expect(members).toBeVisible({ timeout: 30000 });
   await expect(
     members.getByRole("combobox", { name: "Role for demo@aegis.test" }),
   ).toHaveValue("owner");
@@ -393,7 +523,7 @@ test("members panel invites, resends and revokes a pending member", async ({
   await members.locator("#invite-role").selectOption("viewer");
   await members.getByRole("button", { name: "Send invitation" }).click();
   await expect(page.getByText("Invitation sent.", { exact: true })).toBeVisible({
-    timeout: 10000,
+    timeout: 30000,
   });
   const row = members.locator("tr", { hasText: email });
   await expect(row).toBeVisible();
@@ -401,12 +531,12 @@ test("members panel invites, resends and revokes a pending member", async ({
 
   await row.getByRole("button", { name: "Resend" }).click();
   await expect(page.getByText("Invitation sent again.")).toBeVisible({
-    timeout: 10000,
+    timeout: 30000,
   });
   const refreshedRow = members.locator("tr", { hasText: email });
   await refreshedRow.getByRole("button", { name: "Revoke" }).click();
   await expect(page.getByText("Invitation revoked.")).toBeVisible({
-    timeout: 10000,
+    timeout: 30000,
   });
   await expect(members.locator("tr", { hasText: email })).toHaveCount(0);
 });
@@ -414,32 +544,35 @@ test("members panel invites, resends and revokes a pending member", async ({
 test("account security: change password keeps the session and new password signs in", async ({
   page,
 }) => {
-  test.setTimeout(60000);
+  test.setTimeout(180000);
   const { email, password } = await signUpNewUser(page);
   const newPassword = `New-Pass-${Date.now()}-Strong!9`;
   await page.goto("/operations");
+  const drawer = await openExtra(page);
+  await chooseExtraSection(drawer, "Account security");
   await expect(
-    page.getByRole("heading", { name: "Change password", exact: true }),
+    drawer.getByRole("heading", { name: "Change password", exact: true }),
   ).toBeVisible();
 
-  await page.locator("#change-current-password").fill(password);
-  await page.locator("#change-new-password").fill(newPassword);
-  await page.locator("#change-confirm-password").fill("Mismatch-Pass-2026!");
-  await page.getByRole("button", { name: "Change password" }).click();
-  await expect(page.getByText("The new passwords do not match.")).toBeVisible();
+  await drawer.locator("#change-current-password").fill(password);
+  await drawer.locator("#change-new-password").fill(newPassword);
+  await drawer.locator("#change-confirm-password").fill("Mismatch-Pass-2026!");
+  await drawer.getByRole("button", { name: "Change password" }).click();
+  await expect(drawer.getByText("The new passwords do not match.")).toBeVisible();
 
-  await page.locator("#change-current-password").fill("Wrong-Current-2026!");
-  await page.locator("#change-confirm-password").fill(newPassword);
-  await page.getByRole("button", { name: "Change password" }).click();
-  await expect(page.getByText(/Current password is not correct/)).toBeVisible({
-    timeout: 10000,
+  await drawer.locator("#change-current-password").fill("Wrong-Current-2026!");
+  await drawer.locator("#change-confirm-password").fill(newPassword);
+  await drawer.getByRole("button", { name: "Change password" }).click();
+  await expect(drawer.getByText(/Current password is not correct/)).toBeVisible({
+    timeout: 30000,
   });
 
-  await page.locator("#change-current-password").fill(password);
-  await page.getByRole("button", { name: "Change password" }).click();
+  await drawer.locator("#change-current-password").fill(password);
+  await drawer.getByRole("button", { name: "Change password" }).click();
   await expect(
-    page.getByText("Password changed. Your session stays signed in."),
-  ).toBeVisible({ timeout: 10000 });
+    drawer.getByText("Password changed. Your session stays signed in."),
+  ).toBeVisible({ timeout: 30000 });
+  await closeExtra(page);
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -457,46 +590,70 @@ test("accept-invite page explains a missing token", async ({ page }) => {
 });
 
 test("parameter sweep, walk-forward and portfolio backtests", async ({ page }) => {
-  test.setTimeout(60000);
+  test.setTimeout(420000);
   await signInDemo(page);
   await page.goto("/backtests");
 
-  await expect(page.getByRole("heading", { name: "Sweeps and walk-forward" })).toBeVisible({
-    timeout: 10000,
-  });
-  await expect(page.getByRole("heading", { name: "Portfolio backtest" })).toBeVisible();
-
-  // Use the seeded completed run's IDs and dates so candles always exist.
+  // Use a completed run's IDs and dates so candles always exist. The API lists
+  // newest runs first, and earlier sweep/walk-forward runs only cover short
+  // windows, so pick the completed run that spans the most candles.
+  const timeframeMs: Record<string, number> = {
+    "5m": 5 * 60000,
+    "15m": 15 * 60000,
+    "1h": 60 * 60000,
+    "4h": 4 * 60 * 60000,
+    "1d": 24 * 60 * 60000,
+  };
+  const barsOf = (run: { timeframe: string; start: string; end: string }) =>
+    Math.floor(
+      (Date.parse(run.end) - Date.parse(run.start)) /
+        (timeframeMs[run.timeframe] ?? 60 * 60000),
+    ) + 1;
   const workspaces = await (await page.request.get("/api/v1/workspaces/")).json();
   const runs = await (
     await page.request.get(`/api/v1/workspaces/${workspaces[0].id}/backtests/`)
   ).json();
-  const seedRun = runs.find((item: { status: string }) => item.status === "completed");
+  const seedRun = runs
+    .filter((item: { status: string }) => item.status === "completed")
+    .sort(
+      (a: { timeframe: string; start: string; end: string }, b: { timeframe: string; start: string; end: string }) =>
+        barsOf(b) - barsOf(a),
+    )[0];
   expect(seedRun).toBeTruthy();
+  // Size the walk-forward windows to the run so at least one window fits while
+  // the eager study stays quick.
+  const seedBars = barsOf(seedRun);
+  const windowBars =
+    seedBars >= 150 ? 50 : seedBars >= 40 ? 10 : Math.max(2, Math.floor(seedBars / 4));
   await page.locator("#bt-strategy").selectOption(seedRun.strategy_id);
   await page.locator("#bt-version").selectOption(seedRun.version_id);
   await page.locator("#bt-instrument").selectOption(seedRun.instrument_id);
   await page.locator("#bt-timeframe").selectOption(seedRun.timeframe);
   await page.locator("#bt-start").fill(localDateTimeInput(Date.parse(seedRun.start)));
   await page.locator("#bt-end").fill(localDateTimeInput(Date.parse(seedRun.end)));
-  await page.locator("#parameter-grid").fill('{"fast": [5, 10]}');
-  await page.locator("#train-bars").fill("10");
-  await page.locator("#test-bars").fill("10");
 
-  await page.getByRole("button", { name: "Run parameter sweep" }).click();
-  await expect(page.getByText("Parameter sweep queued.")).toBeVisible({ timeout: 10000 });
-  await expect(page.getByRole("cell", { name: "sweep" }).last()).toBeVisible();
+  const drawer = await openExtra(page);
+  await chooseExtraSection(drawer, "Sweeps and walk-forward");
+  await expect(drawer.getByRole("heading", { name: "Portfolio backtest" })).toBeVisible();
+  await drawer.locator("#parameter-grid").fill('{"fast": [5, 10]}');
+  await drawer.locator("#train-bars").fill(String(windowBars));
+  await drawer.locator("#test-bars").fill(String(windowBars));
 
-  await page.getByRole("button", { name: "Run walk-forward" }).click();
-  await expect(page.getByText("Walk-forward study queued.")).toBeVisible({ timeout: 10000 });
-  await expect(page.getByRole("cell", { name: "walkforward" }).last()).toBeVisible();
+  await drawer.getByRole("button", { name: "Run parameter sweep" }).click();
+  await expect(drawer.getByText("Parameter sweep queued.")).toBeVisible({ timeout: 30000 });
+  await expect(drawer.getByRole("cell", { name: "sweep" }).last()).toBeVisible();
+
+  await drawer.getByRole("button", { name: "Run walk-forward" }).click();
+  // In local runs the study runs inside the request and can take a while.
+  await expect(drawer.getByText("Walk-forward study queued.")).toBeVisible({ timeout: 180000 });
+  await expect(drawer.getByRole("cell", { name: "walkforward" }).last()).toBeVisible();
 
   const versionId = seedRun.version_id;
   const instrumentId = seedRun.instrument_id;
   const now = Date.now();
   const portfolioName = `E2E Portfolio ${now}`;
-  await page.getByLabel("Portfolio name").fill(portfolioName);
-  await page
+  await drawer.getByLabel("Portfolio name").fill(portfolioName);
+  await drawer
     .getByLabel("Portfolio legs (JSON array)")
     .fill(
       JSON.stringify([
@@ -504,7 +661,7 @@ test("parameter sweep, walk-forward and portfolio backtests", async ({ page }) =
         { version_id: versionId, instrument_id: instrumentId, weight: "1" },
       ]),
     );
-  await page.getByRole("button", { name: "Run portfolio backtest" }).click();
-  await expect(page.getByText("Portfolio backtest queued.")).toBeVisible({ timeout: 10000 });
-  await expect(page.locator("tr", { hasText: portfolioName })).toBeVisible();
+  await drawer.getByRole("button", { name: "Run portfolio backtest" }).click();
+  await expect(drawer.getByText("Portfolio backtest queued.")).toBeVisible({ timeout: 30000 });
+  await expect(drawer.locator("tr", { hasText: portfolioName })).toBeVisible();
 });

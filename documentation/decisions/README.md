@@ -103,3 +103,4 @@ Decision and Consequences. See [Development conventions](../conventions.md).
 | [0091](0091-yahoo-finance-equities-provider.md) | Yahoo Finance equities provider as the default feed |
 | [0092](0092-live-trading-readiness-preflight.md) | Read-only live-trading readiness preflight |
 | [0093](0093-live-candles-and-paper-terminal.md) | Live candle refresh and the paper trading terminal |
+| [0094](0094-plain-language-frontend-extra-options.md) | Plain-language frontend with a shared Extra options drawer |

@@ -183,13 +183,19 @@ export default function AccountSecurity({
             </button>
           ) : (
             <>
-              <p>
-                Secret: <code data-testid="totp-secret">{setup.secret}</code>
+              <p className="field-hint">
+                In your authenticator app, add a new account and enter this
+                setup key, or open the manual setup link below.
               </p>
               <p>
-                Authenticator URI:{" "}
-                <code data-testid="totp-uri">{setup.otpauth_uri}</code>
+                Setup key: <code data-testid="totp-secret">{setup.secret}</code>
               </p>
+              <details>
+                <summary>Manual setup link (advanced)</summary>
+                <p>
+                  <code data-testid="totp-uri">{setup.otpauth_uri}</code>
+                </p>
+              </details>
               <form onSubmit={handleConfirm}>
                 <div className="field">
                   <label htmlFor="security-code">Authentication code</label>

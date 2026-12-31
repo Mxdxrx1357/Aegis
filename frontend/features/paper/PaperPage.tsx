@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
+import ExtraOptions from "@/components/ExtraOptions";
+import type { ExtraOptionSection } from "@/components/ExtraOptions";
 import AccountTools from "./AccountTools";
 import PriceChart, { formatPrice } from "./PriceChart";
 import type { ChartLevel, ChartLevelTone } from "./PriceChart";
@@ -147,7 +149,7 @@ const CHART_TIMEFRAMES = ["5m", "15m", "1h", "4h", "1d"];
 // throttles provider calls, so polling faster than this is pointless.
 const CHART_REFRESH_MS = 15000;
 
-const EXTRA_SECTIONS = [
+const EXTRA_SECTIONS: ExtraOptionSection[] = [
   {
     id: "account",
     title: "Account details",
@@ -216,7 +218,7 @@ const EXTRA_SECTIONS = [
     summary: "How the chart, take-profit and stop-loss orders work",
     keywords: "help chart take profit stop loss order type limit market support",
   },
-] as const;
+];
 
 function formatQuantity(value: string): string {
   const number = Number(value);
@@ -404,8 +406,6 @@ export default function PaperPage() {
   );
   const [panelTab, setPanelTab] = useState<"positions" | "orders">("positions");
   const [extraOpen, setExtraOpen] = useState(false);
-  const [extraQuery, setExtraQuery] = useState("");
-  const [extraSection, setExtraSection] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) {
@@ -801,19 +801,6 @@ export default function PaperPage() {
     if (chartInstrumentId) setInstrumentId(chartInstrumentId);
   }, [chartInstrumentId]);
 
-  useEffect(() => {
-    if (!extraOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setExtraOpen(false);
-        setExtraQuery("");
-        setExtraSection(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [extraOpen]);
-
   async function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy("account");
@@ -1056,23 +1043,6 @@ export default function PaperPage() {
   const accountPaused = Boolean(
     account && (account.trading_paused || account.auto_paused),
   );
-
-  const extraMatches = useMemo(() => {
-    const tokens = extraQuery.toLowerCase().split(/\s+/).filter(Boolean);
-    if (tokens.length === 0) return [];
-    return EXTRA_SECTIONS.filter((section) => {
-      const haystack =
-        section.title + " " + section.summary + " " + section.keywords;
-      const lower = haystack.toLowerCase();
-      return tokens.every((token) => lower.includes(token));
-    });
-  }, [extraQuery]);
-
-  function closeExtra() {
-    setExtraOpen(false);
-    setExtraQuery("");
-    setExtraSection(null);
-  }
 
   function applyQuickQuantity(fraction: number) {
     if (ticketPrice === null || ticketPrice <= 0) return;
@@ -2569,99 +2539,14 @@ export default function PaperPage() {
             ) : null}
           </div>
 
-          {extraOpen ? (
-            <div
-              className="extra-backdrop"
-              role="presentation"
-              onMouseDown={(event) => {
-                if (event.target === event.currentTarget) closeExtra();
-              }}
-            >
-              <aside
-                className="extra-drawer"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="extra-title"
-              >
-                <div className="extra-head">
-                  <div>
-                    <h2 id="extra-title">Extra options</h2>
-                    <p className="muted">
-                      Risk settings, strategy links and account tools. Search to
-                      jump straight to one.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={closeExtra}
-                    aria-label="Close extra options"
-                  >
-                    Close
-                  </button>
-                </div>
-                <div className="extra-search">
-                  <input
-                    id="extra-search"
-                    type="search"
-                    value={extraQuery}
-                    onChange={(event) => setExtraQuery(event.target.value)}
-                    placeholder="Search extra options…"
-                    aria-label="Search extra options"
-                    autoComplete="off"
-                    autoFocus
-                  />
-                </div>
-                <div className="extra-content">
-                  {extraQuery.trim() === "" && !extraSection ? (
-                    <div className="extra-list">
-                      {EXTRA_SECTIONS.map((section) => (
-                        <button
-                          key={section.id}
-                          type="button"
-                          className="extra-item"
-                          onClick={() => setExtraSection(section.id)}
-                        >
-                          <span className="extra-item-text">
-                            <strong>{section.title}</strong>
-                            <span className="muted">{section.summary}</span>
-                          </span>
-                          <span className="extra-item-arrow" aria-hidden="true">
-                            ›
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : extraQuery.trim() === "" && extraSection ? (
-                    <>
-                      <button
-                        type="button"
-                        className="ghost extra-back"
-                        onClick={() => setExtraSection(null)}
-                      >
-                        ← All extra options
-                      </button>
-                      {renderExtraSection(extraSection)}
-                    </>
-                  ) : extraMatches.length === 0 ? (
-                    <p className="muted">
-                      No extra option matches “{extraQuery.trim()}”. Try “risk”,
-                      “kill switch”, “cash” or “account”.
-                    </p>
-                  ) : extraMatches.length === 1 ? (
-                    renderExtraSection(extraMatches[0].id)
-                  ) : (
-                    extraMatches.map((section) => (
-                      <div key={section.id} className="extra-result">
-                        <h3 className="extra-result-title">{section.title}</h3>
-                        {renderExtraSection(section.id)}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </aside>
-            </div>
-          ) : null}
+          <ExtraOptions
+            open={extraOpen}
+            onClose={() => setExtraOpen(false)}
+            sections={EXTRA_SECTIONS}
+            renderSection={renderExtraSection}
+            subtitle="Risk settings, strategy links and account tools. Search to jump straight to one."
+            emptyHint={'Try "risk", "kill switch", "cash" or "account".'}
+          />
         </>
       )}
     </Page>

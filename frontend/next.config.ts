@@ -12,7 +12,15 @@ const staticExport = process.env.AEGIS_STATIC_EXPORT === "1";
 const nextConfig: NextConfig = {
   output: staticExport ? "export" : undefined,
   agentRules: false,
-  experimental: { agentUpgrade: false },
+  experimental: {
+    agentUpgrade: false,
+    // Batch backtests (sweeps, walk-forward) queue a worker task and answer at
+    // once in production. In local runs Celery executes the task inside the
+    // request, which can take longer than the 30 second proxy default; give
+    // slow upstream responses time to finish instead of turning them into a
+    // 500 at the Next.js proxy.
+    proxyTimeout: 180000,
+  },
   // Next.js buffers proxied responses when it compresses them, which stops
   // server-sent events (the live paper account stream) from reaching the
   // browser. Leave compression to the HTTPS reverse proxy in front of the app.

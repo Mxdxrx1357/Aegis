@@ -404,22 +404,29 @@ process. Aegis separates them:
 
 ### Dashboard
 
-- Next.js App Router dashboard with these pages:
-  - `/` — strategies, immutable versions and sandbox runs
-  - `/backtests` — submit and inspect backtests, metrics, equity curve and trades
-  - `/paper` — accounts, equity history chart, risk limits, kill switch,
-    account safety pause, orders, fills, strategy links, workspace portfolio
-    limits and exposures, and per-link performance with backtest comparison
-  - `/brokers` — connect broker accounts, verify them, stream live equity,
-    positions and orders, run pre-trade order checks, manage symbol maps and
-    live approval, use the live kill switch, run reconciliation, handle
-    incidents and link strategy versions for automatic broker execution
-  - `/operations` — account security (password change, 2FA setup and disable),
-    workspace members and invitations, alert settings,
-    test send, alert deliveries, runner health, market data quality, service
-    health, alert actions, market data incident triage, single sign-on
-    settings, API token expiry controls, scheduled reports, workspace alerts
-    and recent audit events
+- Next.js App Router dashboard with these pages. Each page keeps its everyday
+  flow on screen in plain language and puts the rest in a searchable
+  **Extra options** drawer opened from the page header:
+  - `/` — three steps: pick a strategy, choose a version, try it with sample
+    prices. Creating workspaces, strategies and versions, code, approval
+    requests and comments are in Extra options.
+  - `/backtests` — set up a backtest, pick a run, and read its metrics, equity
+    curve and trades. Costs, data quality, sweeps and walk-forward, portfolio
+    backtests, experiments, comparison, corporate actions, verification and
+    comments are in Extra options.
+  - `/paper` — live candlestick chart, order ticket, positions, orders, fills
+    and account history first; equity history, risk limits, kill switch,
+    account safety pause, strategy links, workspace portfolio limits and
+    exposures, per-link performance and account details are in Extra options.
+  - `/brokers` — the active account, order ticket and orders first. The kill
+    switch, connections, adding a connection, account tools, symbol map,
+    reconciliation, strategy links and live readiness are in Extra options.
+  - `/operations` — open alerts and system status first. Account security
+    (password change, 2FA setup and disable), alert settings and test send,
+    alert deliveries, runner health, market data quality, audit log, usage,
+    service health, alert actions, market data incident triage, workspace
+    members and invitations, single sign-on, API token controls and scheduled
+    reports are in Extra options.
   - `/reset-password` — request a reset link and set a new password
   - `/verify-email` — verify an email address from a link
 - The Next.js server proxies `/api/v1/*` to Django, so the session cookie works

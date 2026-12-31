@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
+import ExtraOptions from "@/components/ExtraOptions";
+import type { ExtraOptionSection } from "@/components/ExtraOptions";
 import CommentsPanel from "@/features/collaboration/CommentsPanel";
 import SignInCard from "@/components/SignInCard";
 import { useSession } from "@/hooks/useSession";
@@ -97,6 +99,47 @@ function parsePrices(raw: string): number[] {
   return prices;
 }
 
+const EXTRA_SECTIONS: ExtraOptionSection[] = [
+  {
+    id: "new-workspace",
+    title: "New workspace",
+    summary: "Create another workspace to keep strategies and results separate",
+    keywords: "new workspace create team desk add",
+  },
+  {
+    id: "new-strategy",
+    title: "New strategy",
+    summary: "Add a strategy with a name and an optional description",
+    keywords: "new strategy create add idea name description",
+  },
+  {
+    id: "new-version",
+    title: "New version",
+    summary: "Write the strategy code, set parameters and check it for errors",
+    keywords:
+      "new version code editor python parameters json check validate errors create",
+  },
+  {
+    id: "code",
+    title: "Strategy code",
+    summary: "Read the code and parameters saved in every version",
+    keywords: "code source parameters versions view inspect json read",
+  },
+  {
+    id: "approval",
+    title: "Live approval, diff and rollback",
+    summary: "Request or approve live use, compare versions and roll back",
+    keywords:
+      "approval approve reject live diff compare rollback version review",
+  },
+  {
+    id: "comments",
+    title: "Comments",
+    summary: "Discussion notes on the selected version",
+    keywords: "comments discussion notes team messages",
+  },
+];
+
 export default function StrategiesPage() {
   const session = useSession();
   const { user, checking: checkingSession } = session;
@@ -133,6 +176,10 @@ export default function StrategiesPage() {
   const [diffError, setDiffError] = useState<string | null>(null);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
+  const [extraOpen, setExtraOpen] = useState(false);
+  const [extraSectionHint, setExtraSectionHint] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!user) {
@@ -497,6 +544,312 @@ ${result.parameters_diff}`);
   const selectedStrategy = strategies.find((item) => item.id === strategyId);
   const selectedVersion = versions.find((item) => item.id === versionId);
 
+  function openExtra(section: string | null = null) {
+    setExtraSectionHint(section);
+    setExtraOpen(true);
+  }
+
+  const pickFirst = (
+    <section className="card">
+      <p className="muted">Pick a strategy on the page first.</p>
+    </section>
+  );
+
+  function renderExtraSection(sectionId: string) {
+    switch (sectionId) {
+      case "new-workspace":
+        return (
+          <section className="card">
+            <h2>New workspace</h2>
+            <p className="muted">
+              Workspaces keep strategies, backtests and paper accounts separate.
+            </p>
+            <form onSubmit={handleCreateWorkspace} className="row">
+              <div className="field grow">
+                <label htmlFor="workspace-name">Workspace name</label>
+                <input
+                  id="workspace-name"
+                  value={workspaceName}
+                  onChange={(event) => setWorkspaceName(event.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <button type="submit" disabled={busy === "workspace"}>
+                  {busy === "workspace" ? "Creating…" : "Create workspace"}
+                </button>
+              </div>
+            </form>
+          </section>
+        );
+      case "new-strategy":
+        if (!workspaceId) {
+          return (
+            <section className="card">
+              <h2>New strategy</h2>
+              <p className="muted">
+                Create a workspace first (Extra options → New workspace).
+              </p>
+            </section>
+          );
+        }
+        return (
+          <section className="card">
+            <h2>New strategy</h2>
+            <p className="muted">
+              Give the idea a name now; you can add its rules in a version next.
+            </p>
+            <form onSubmit={handleCreateStrategy}>
+              <div className="field">
+                <label htmlFor="strategy-name">New strategy name</label>
+                <input
+                  id="strategy-name"
+                  value={strategyName}
+                  onChange={(event) => setStrategyName(event.target.value)}
+                  required
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="strategy-description">
+                  Description (optional)
+                </label>
+                <input
+                  id="strategy-description"
+                  value={strategyDescription}
+                  onChange={(event) =>
+                    setStrategyDescription(event.target.value)
+                  }
+                />
+              </div>
+              <button type="submit" disabled={busy === "strategy"}>
+                {busy === "strategy" ? "Creating…" : "Create strategy"}
+              </button>
+            </form>
+          </section>
+        );
+      case "new-version":
+        if (!selectedStrategy) return pickFirst;
+        return (
+          <section className="card">
+            <h2>New version</h2>
+            <p className="muted">
+              Each version is a saved copy of the strategy rules, written as
+              Python code. Check it before saving to catch mistakes early.
+            </p>
+            <form onSubmit={handleCreateVersion}>
+              {createError ? (
+                <p className="error" role="alert">
+                  {createError}
+                </p>
+              ) : null}
+              <div className="field">
+                <label htmlFor="code">Code</label>
+                <textarea
+                  id="code"
+                  rows={7}
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  spellCheck={false}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="parameters">
+                  Parameters (JSON object)
+                </label>
+                <textarea
+                  id="parameters"
+                  rows={3}
+                  value={parametersText}
+                  onChange={(event) => setParametersText(event.target.value)}
+                  spellCheck={false}
+                />
+                <span className="muted field-hint">
+                  Default settings for the inputs your code reads, for example
+                  {' '}
+                  {'{"lookback": 3}'}.
+                </span>
+              </div>
+              <button type="submit" disabled={busy === "create"}>
+                {busy === "create" ? "Creating…" : "Create version"}
+              </button>{' '}
+              <button
+                type="button"
+                className="secondary"
+                disabled={checkBusy || !workspaceId}
+                onClick={handleCheckCode}
+              >
+                {checkBusy ? "Checking…" : "Check code"}
+              </button>
+              {checkError ? (
+                <p className="error" role="alert">{checkError}</p>
+              ) : null}
+              {checkResult ? (
+                <div role="status">
+                  {checkResult.valid ? (
+                    <p className="muted">Code check passed.</p>
+                  ) : null}
+                  {checkResult.errors.map((item, index) => (
+                    <p className="error" key={`err-${index}`}>
+                      Line {item.line}: {item.message}
+                    </p>
+                  ))}
+                  {checkResult.warnings.map((item, index) => (
+                    <p className="muted" key={`warn-${index}`}>
+                      Line {item.line}: {item.message}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+            </form>
+          </section>
+        );
+      case "code":
+        if (!selectedStrategy) return pickFirst;
+        return (
+          <section className="card">
+            <h2>Strategy code</h2>
+            {versions.length === 0 ? (
+              <p className="muted">No versions yet.</p>
+            ) : (
+              versions.map((version) => (
+                <div key={version.id} className="version-card">
+                  <div className="version-head">
+                    <strong>Version {version.version}</strong>
+                    <span className="muted">
+                      {approvalStatusLabel(version.live_approval_status)}
+                    </span>
+                  </div>
+                  <pre>{version.code}</pre>
+                  <p className="muted">
+                    Parameters: {JSON.stringify(version.parameters)}
+                  </p>
+                </div>
+              ))
+            )}
+          </section>
+        );
+      case "approval":
+        if (!selectedVersion) return pickFirst;
+        return (
+          <section className="card">
+            <h2>Version approval and diff</h2>
+            <p className="muted">
+              Live trading is off in this build; approval here records which
+              version is cleared for live use and keeps a review trail.
+            </p>
+            {approvalError ? (
+              <p className="error" role="alert">
+                {approvalError}
+              </p>
+            ) : null}
+            <p className="muted">
+              Live approval status:{' '}
+              <strong>
+                {approvalStatusLabel(selectedVersion.live_approval_status)}
+              </strong>
+            </p>
+            {selectedVersion.live_approval_rejection_reason ? (
+              <p className="muted">
+                Reason: {selectedVersion.live_approval_rejection_reason}
+              </p>
+            ) : null}
+            {selectedVersion.live_approval_requested_by_email ? (
+              <p className="muted">
+                Requested by{" "}
+                {selectedVersion.live_approval_requested_by_email}
+              </p>
+            ) : null}
+            {selectedVersion.live_approval_approved_by_email ? (
+              <p className="muted">
+                Approved by{" "}
+                {selectedVersion.live_approval_approved_by_email}
+              </p>
+            ) : null}
+            <div className="row">
+              <button
+                type="button"
+                onClick={handleRequestApproval}
+                disabled={approvalBusy === "request"}
+              >
+                {approvalBusy === "request"
+                  ? "Requesting…"
+                  : "Request live approval"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={handleApproveApproval}
+                disabled={approvalBusy === "approve"}
+              >
+                {approvalBusy === "approve" ? "Approving…" : "Approve"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={handleRejectApproval}
+                disabled={approvalBusy === "reject"}
+              >
+                {approvalBusy === "reject" ? "Rejecting…" : "Reject"}
+              </button>
+            </div>
+
+            <div className="field">
+              <label htmlFor="base-version">Compare to version</label>
+              <select
+                id="base-version"
+                value={baseVersionId}
+                onChange={(event) => setBaseVersionId(event.target.value)}
+              >
+                <option value="">Select a version</option>
+                {versions
+                  .filter((item) => item.id !== versionId)
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      Version {item.version}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={handleLoadDiff}
+              disabled={busy === "diff" || !baseVersionId}
+            >
+              {busy === "diff" ? "Loading…" : "Show diff"}
+            </button>{' '}
+            <button
+              type="button"
+              onClick={handleRollback}
+              disabled={busy === "rollback"}
+            >
+              {busy === "rollback"
+                ? "Rolling back…"
+                : "Rollback to this version"}
+            </button>
+            {diffError ? (
+              <p className="error" role="alert">
+                {diffError}
+              </p>
+            ) : null}
+            {diffText ? <pre className="code-block">{diffText}</pre> : null}
+          </section>
+        );
+      case "comments":
+        if (!selectedVersion || !workspaceId) return pickFirst;
+        return (
+          <section className="card">
+            <CommentsPanel
+              workspaceId={workspaceId}
+              targetType="strategy_version"
+              targetId={selectedVersion.id}
+            />
+          </section>
+        );
+      default:
+        return null;
+    }
+  }
+
   return (
     <Page>
       <AppHeader
@@ -517,36 +870,11 @@ ${result.parameters_diff}`);
               {loadError}
             </p>
           ) : null}
-          <section className="card">
-            <h2>New workspace</h2>
-            <form onSubmit={handleCreateWorkspace} className="row">
-              <div className="field grow">
-                <label htmlFor="workspace-name">Workspace name</label>
-                <input
-                  id="workspace-name"
-                  value={workspaceName}
-                  onChange={(event) => setWorkspaceName(event.target.value)}
-                  required
-                />
-              </div>
-              <div className="field">
-                <button type="submit" disabled={busy === "workspace"}>
-                  {busy === "workspace" ? "Creating…" : "Create workspace"}
-                </button>
-              </div>
-            </form>
-          </section>
 
-          {workspaces.length === 0 ? (
-            <section className="card">
-              <p className="muted">
-                Create your first workspace above to add strategies.
-              </p>
-            </section>
-          ) : (
-            <>
-              <section className="card">
-                <div className="field">
+          <div className="terminal-bar">
+            <div className="terminal-bar-row">
+              {workspaces.length > 0 ? (
+                <div className="terminal-workspace">
                   <label htmlFor="workspace">Workspace</label>
                   <select
                     id="workspace"
@@ -555,183 +883,163 @@ ${result.parameters_diff}`);
                   >
                     {workspaces.map((workspace) => (
                       <option key={workspace.id} value={workspace.id}>
-                        {workspace.name} ({workspace.role})
+                        {workspace.name}
                       </option>
                     ))}
                   </select>
                 </div>
-              </section>
+              ) : (
+                <strong>Welcome to Aegis</strong>
+              )}
+              <button
+                type="button"
+                className="ghost extra-trigger"
+                onClick={() => openExtra(null)}
+              >
+                Extra options
+              </button>
+            </div>
+          </div>
 
+          {workspaces.length === 0 ? (
+            <section className="card">
+              <h2>Create your workspace</h2>
+              <p className="lead muted">
+                A workspace keeps your strategies, backtests and paper trading
+                accounts together. You can create more later.
+              </p>
+              <form onSubmit={handleCreateWorkspace} className="row">
+                <div className="field grow">
+                  <label htmlFor="workspace-name">Workspace name</label>
+                  <input
+                    id="workspace-name"
+                    value={workspaceName}
+                    onChange={(event) => setWorkspaceName(event.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <button type="submit" disabled={busy === "workspace"}>
+                    {busy === "workspace" ? "Creating…" : "Create workspace"}
+                  </button>
+                </div>
+              </form>
+            </section>
+          ) : (
+            <>
               <section className="card">
-                <h2>Strategies</h2>
-                <form onSubmit={handleCreateStrategy} className="row">
-                  <div className="field grow">
-                    <label htmlFor="strategy-name">New strategy name</label>
-                    <input
-                      id="strategy-name"
-                      value={strategyName}
-                      onChange={(event) => setStrategyName(event.target.value)}
-                      required
-                    />
+                <div className="card-head">
+                  <div>
+                    <h2>1. Pick a strategy</h2>
+                    <p className="muted">
+                      A strategy is the idea you want to test, like a rule for
+                      when to buy or sell.
+                    </p>
                   </div>
-                  <div className="field grow">
-                    <label htmlFor="strategy-description">
-                      Description (optional)
-                    </label>
-                    <input
-                      id="strategy-description"
-                      value={strategyDescription}
-                      onChange={(event) =>
-                        setStrategyDescription(event.target.value)
-                      }
-                    />
-                  </div>
-                  <div className="field">
-                    <button type="submit" disabled={busy === "strategy"}>
-                      {busy === "strategy" ? "Creating…" : "Create strategy"}
-                    </button>
-                  </div>
-                </form>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => openExtra("new-strategy")}
+                  >
+                    + New strategy
+                  </button>
+                </div>
                 {strategies.length === 0 ? (
                   <p className="muted">
-                    No strategies in this workspace yet.
+                    No strategies in this workspace yet. Create one to get
+                    started.
                   </p>
                 ) : (
-                  strategies.map((strategy) => (
-                    <button
-                      key={strategy.id}
-                      type="button"
-                      className={`list-item${
-                        strategy.id === strategyId ? " selected" : ""
-                      }`}
-                      onClick={() => setStrategyId(strategy.id)}
-                    >
-                      <strong>{strategy.name}</strong>
-                      {strategy.description ? (
-                        <span className="muted"> — {strategy.description}</span>
-                      ) : null}
-                    </button>
-                  ))
+                  <>
+                    <div className="account-pills">
+                      {strategies.map((strategy) => (
+                        <button
+                          key={strategy.id}
+                          type="button"
+                          className={`account-pill${
+                            strategy.id === strategyId ? " selected" : ""
+                          }`}
+                          onClick={() => setStrategyId(strategy.id)}
+                        >
+                          {strategy.name}
+                        </button>
+                      ))}
+                    </div>
+                    {selectedStrategy?.description ? (
+                      <p className="muted" style={{ margin: "10px 0 0" }}>
+                        {selectedStrategy.description}
+                      </p>
+                    ) : null}
+                  </>
                 )}
               </section>
 
               {selectedStrategy ? (
                 <>
                   <section className="card">
-                    <h2>Versions</h2>
-                    {versions.length === 0 ? (
-                      <p className="muted">
-                        No versions yet. Create the first version below.
-                      </p>
-                    ) : (
-                      versions.map((version) => (
-                        <div
-                          key={version.id}
-                          className={`version-card${
-                            version.id === versionId ? " selected" : ""
-                          }`}
-                        >
-                          <div className="version-head">
-                            <strong>Version {version.version}</strong>
-                            <button
-                              type="button"
-                              className="secondary"
-                              onClick={() => {
-                                setVersionId(version.id);
-                                setSignals(null);
-                                setRunError(null);
-                              }}
-                            >
-                              {version.id === versionId
-                                ? "Selected for run"
-                                : "Select for run"}
-                            </button>
-                          </div>
-                          <p className="muted">
-                            Created{" "}
-                            {new Date(version.created_at).toLocaleString()}
-                          </p>
-                          <pre>{version.code}</pre>
-                          <p className="muted">
-                            Parameters: {JSON.stringify(version.parameters)}
-                          </p>
-                        </div>
-                      ))
-                    )}
-                  </section>
-
-                  <section className="card">
-                    <h2>New version</h2>
-                    <form onSubmit={handleCreateVersion}>
-                      {createError ? (
-                        <p className="error" role="alert">
-                          {createError}
+                    <div className="card-head">
+                      <div>
+                        <h2>2. Choose a version</h2>
+                        <p className="muted">
+                          A version is a saved copy of the strategy&apos;s
+                          rules. Pick the one you want to try.
                         </p>
-                      ) : null}
-                      <div className="field">
-                        <label htmlFor="code">Code</label>
-                        <textarea
-                          id="code"
-                          rows={7}
-                          value={code}
-                          onChange={(event) => setCode(event.target.value)}
-                          spellCheck={false}
-                        />
                       </div>
-                      <div className="field">
-                        <label htmlFor="parameters">
-                          Parameters (JSON object)
-                        </label>
-                        <textarea
-                          id="parameters"
-                          rows={3}
-                          value={parametersText}
-                          onChange={(event) =>
-                            setParametersText(event.target.value)
-                          }
-                          spellCheck={false}
-                        />
-                      </div>
-                      <button type="submit" disabled={busy === "create"}>
-                        {busy === "create"
-                          ? "Creating…"
-                          : "Create version"}
-                      </button>{" "}
                       <button
                         type="button"
                         className="secondary"
-                        disabled={checkBusy || !workspaceId}
-                        onClick={handleCheckCode}
+                        onClick={() => openExtra("new-version")}
                       >
-                        {checkBusy ? "Checking…" : "Check code"}
+                        + New version
                       </button>
-                      {checkError ? (
-                        <p className="error" role="alert">{checkError}</p>
-                      ) : null}
-                      {checkResult ? (
-                        <div role="status">
-                          {checkResult.valid ? (
-                            <p className="muted">Code check passed.</p>
-                          ) : null}
-                          {checkResult.errors.map((item, index) => (
-                            <p className="error" key={`err-${index}`}>
-                              Line {item.line}: {item.message}
-                            </p>
-                          ))}
-                          {checkResult.warnings.map((item, index) => (
-                            <p className="muted" key={`warn-${index}`}>
-                              Line {item.line}: {item.message}
-                            </p>
-                          ))}
-                        </div>
-                      ) : null}
-                    </form>
+                    </div>
+                    {versions.length === 0 ? (
+                      <p className="muted">
+                        No versions yet. Add the first version to try this
+                        strategy.
+                      </p>
+                    ) : (
+                      <div className="pick-list">
+                        {versions.map((version) => (
+                          <button
+                            key={version.id}
+                            type="button"
+                            className={`pick-item${
+                              version.id === versionId ? " selected" : ""
+                            }`}
+                            onClick={() => {
+                              setVersionId(version.id);
+                              setSignals(null);
+                              setRunError(null);
+                            }}
+                          >
+                            <span className="pick-item-text">
+                              <strong>Version {version.version}</strong>
+                              <span className="muted">
+                                Saved{" "}
+                                {new Date(version.created_at).toLocaleString()}
+                                {version.live_approval_status &&
+                                version.live_approval_status !== "not_requested"
+                                  ? ` · ${approvalStatusLabel(version.live_approval_status)}`
+                                  : ""}
+                              </span>
+                            </span>
+                            <span className="pick-item-side">
+                              {version.id === versionId ? "In use" : "Use"}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </section>
 
                   {selectedVersion ? (
-                    <>
                     <section className="card">
-                      <h2>Run version {selectedVersion.version}</h2>
+                      <h2>3. Try Version {selectedVersion.version}</h2>
+                      <p className="lead muted">
+                        Run the rules on a few sample prices to see what they
+                        would do. Nothing is bought or sold.
+                      </p>
                       <form onSubmit={handleRun}>
                         {runError ? (
                           <p className="error" role="alert">
@@ -739,26 +1047,27 @@ ${result.parameters_diff}`);
                           </p>
                         ) : null}
                         <div className="field">
-                          <label htmlFor="prices">
-                            Prices (comma-separated numbers)
-                          </label>
+                          <label htmlFor="prices">Sample prices</label>
                           <input
                             id="prices"
                             value={pricesText}
                             onChange={(event) =>
                               setPricesText(event.target.value)
                             }
+                            aria-describedby="prices-hint"
                           />
+                          <span id="prices-hint" className="muted field-hint">
+                            Closing prices in order, separated by commas, for
+                            example 100, 101, 102, 103, 104.
+                          </span>
                         </div>
-                        <div className="field">
-                          <label htmlFor="run-parameters">
-                            Run parameters
-                          </label>
-                          {parameterSchema && parameterSchema.fields.length > 0 ? (
-                            parameterSchema.fields.map((field) => (
+                        {parameterSchema && parameterSchema.fields.length > 0 ? (
+                          <div className="field">
+                            <span className="field-label">Strategy settings</span>
+                            {parameterSchema.fields.map((field) => (
                               <div className="field" key={field.name}>
                                 <label htmlFor={`param-${field.name}`}>
-                                  {field.name} ({field.type})
+                                  {field.name}
                                 </label>
                                 <input
                                   id={`param-${field.name}`}
@@ -776,20 +1085,16 @@ ${result.parameters_diff}`);
                                   }
                                 />
                               </div>
-                            ))
-                          ) : (
-                            <p className="muted">
-                              This version has no parameters.
-                            </p>
-                          )}
-                        </div>
+                            ))}
+                          </div>
+                        ) : null}
                         <button type="submit" disabled={busy === "run"}>
-                          {busy === "run" ? "Running…" : "Run version"}
+                          {busy === "run" ? "Running…" : "Run strategy"}
                         </button>
                       </form>
                       {signals !== null ? (
                         <div>
-                          <p className="muted">Signals:</p>
+                          <p className="muted">What it would do at each price:</p>
                           <div className="signals">
                             {signals.map((signal, index) => (
                               <span
@@ -802,134 +1107,32 @@ ${result.parameters_diff}`);
                                       : ""
                                 }`}
                               >
-                                {signal}
+                                {signal > 0
+                                  ? "Buy"
+                                  : signal < 0
+                                    ? "Sell"
+                                    : "Hold"}
                               </span>
                             ))}
                           </div>
                         </div>
                       ) : null}
                     </section>
-
-                    <section className="card">
-                      <h2>Version approval and diff</h2>
-                      {approvalError ? (
-                        <p className="error" role="alert">
-                          {approvalError}
-                        </p>
-                      ) : null}
-                      <p className="muted">
-                        Live approval status:{" "}
-                        <strong>
-                          {approvalStatusLabel(selectedVersion.live_approval_status)}
-                        </strong>
-                      </p>
-                      {selectedVersion.live_approval_rejection_reason ? (
-                        <p className="muted">
-                          Reason: {selectedVersion.live_approval_rejection_reason}
-                        </p>
-                      ) : null}
-                      {selectedVersion.live_approval_requested_by_email ? (
-                        <p className="muted">
-                          Requested by{" "}
-                          {selectedVersion.live_approval_requested_by_email}
-                        </p>
-                      ) : null}
-                      {selectedVersion.live_approval_approved_by_email ? (
-                        <p className="muted">
-                          Approved by{" "}
-                          {selectedVersion.live_approval_approved_by_email}
-                        </p>
-                      ) : null}
-                      <div className="row">
-                        <button
-                          type="button"
-                          onClick={handleRequestApproval}
-                          disabled={approvalBusy === "request"}
-                        >
-                          {approvalBusy === "request"
-                            ? "Requesting…"
-                            : "Request live approval"}
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={handleApproveApproval}
-                          disabled={approvalBusy === "approve"}
-                        >
-                          {approvalBusy === "approve"
-                            ? "Approving…"
-                            : "Approve"}
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={handleRejectApproval}
-                          disabled={approvalBusy === "reject"}
-                        >
-                          {approvalBusy === "reject"
-                            ? "Rejecting…"
-                            : "Reject"}
-                        </button>
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor="base-version">Compare to version</label>
-                        <select
-                          id="base-version"
-                          value={baseVersionId}
-                          onChange={(event) =>
-                            setBaseVersionId(event.target.value)
-                          }
-                        >
-                          <option value="">Select a version</option>
-                          {versions
-                            .filter((item) => item.id !== versionId)
-                            .map((item) => (
-                              <option key={item.id} value={item.id}>
-                                Version {item.version}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleLoadDiff}
-                        disabled={
-                          busy === "diff" || !baseVersionId
-                        }
-                      >
-                        {busy === "diff" ? "Loading…" : "Show diff"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleRollback}
-                        disabled={busy === "rollback"}
-                      >
-                        {busy === "rollback" ? "Rolling back…" : "Rollback to this version"}
-                      </button>
-                      {diffError ? (
-                        <p className="error" role="alert">
-                          {diffError}
-                        </p>
-                      ) : null}
-                      {diffText ? (
-                        <pre className="code-block">{diffText}</pre>
-                      ) : null}
-                    </section>
-
-                    <section className="card">
-                      <CommentsPanel
-                        workspaceId={workspaceId}
-                        targetType="strategy_version"
-                        targetId={selectedVersion.id}
-                      />
-                    </section>
-                    </>
                   ) : null}
                 </>
               ) : null}
             </>
           )}
+
+          <ExtraOptions
+            open={extraOpen}
+            onClose={() => setExtraOpen(false)}
+            sections={EXTRA_SECTIONS}
+            renderSection={renderExtraSection}
+            initialSection={extraSectionHint}
+            subtitle="Write code, approve versions and manage workspaces. Search to jump straight to one."
+            emptyHint={'Try "code", "approval", "workspace" or "comments".'}
+          />
         </>
       )}
     </Page>

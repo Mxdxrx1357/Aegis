@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import AppHeader from "@/components/AppHeader";
+import ExtraOptions from "@/components/ExtraOptions";
+import type { ExtraOptionSection } from "@/components/ExtraOptions";
 import CommentsPanel from "@/features/collaboration/CommentsPanel";
 import ShareLinkButton from "@/features/collaboration/ShareLinkButton";
 import BatchBacktests from "./BatchBacktests";
@@ -153,6 +155,61 @@ async function waitForBacktest(
   return run;
 }
 
+const EXTRA_SECTIONS: ExtraOptionSection[] = [
+  {
+    id: "costs",
+    title: "Costs & parameters",
+    summary:
+      "Starting capital, fee rate, slippage, limit offset and parameter overrides",
+    keywords:
+      "costs capital fee slippage limit offset parameters json settings advanced",
+  },
+  {
+    id: "quality",
+    title: "Data quality check",
+    summary: "Check the stored candles cover the chosen dates without gaps",
+    keywords: "data quality check candles gaps missing stale coverage",
+  },
+  {
+    id: "sweeps",
+    title: "Sweeps and walk-forward",
+    summary:
+      "Run a parameter sweep, a walk-forward study or a portfolio backtest",
+    keywords:
+      "sweeps walk forward walkforward parameter grid portfolio batch legs train test bars",
+  },
+  {
+    id: "experiments",
+    title: "Experiments",
+    summary: "Pre-registered experiments and research notes",
+    keywords: "experiments research pre-registered registry",
+  },
+  {
+    id: "compare",
+    title: "Compare runs",
+    summary: "Compare two to five runs side by side with equity curves",
+    keywords: "compare comparison side by side runs equity curves",
+  },
+  {
+    id: "corporate",
+    title: "Corporate actions",
+    summary: "Splits, dividends and other corporate actions for the instrument",
+    keywords: "corporate actions splits dividends ex date ratio amount",
+  },
+  {
+    id: "verify",
+    title: "Verify this run",
+    summary: "Rerun the selected backtest and check the results still match",
+    keywords: "verify rerun reproducibility engine data hash check",
+  },
+  {
+    id: "comments",
+    title: "Comments",
+    summary: "Discussion notes on the selected run",
+    keywords: "comments discussion notes team messages",
+  },
+];
+
 export default function BacktestsPage() {
   const session = useSession();
   const { user, checking } = session;
@@ -192,6 +249,10 @@ export default function BacktestsPage() {
   const [dataQuality, setDataQuality] = useState<BacktestDataQuality | null>(null);
   const [dataQualityError, setDataQualityError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [extraOpen, setExtraOpen] = useState(false);
+  const [extraSectionHint, setExtraSectionHint] = useState<string | null>(
+    null,
+  );
 
   function toggleCompare(id: string) {
     setCompareIds((current) => {
@@ -485,6 +546,350 @@ export default function BacktestsPage() {
     }
   }
 
+  function openExtra(section: string | null = null) {
+    setExtraSectionHint(section);
+    setExtraOpen(true);
+  }
+
+  const pickRunFirst = (
+    <section className="card">
+      <p className="muted">Open a backtest run on the page first.</p>
+    </section>
+  );
+
+  function renderExtraSection(sectionId: string) {
+    if (!workspaceId) {
+      return (
+        <section className="card">
+          <p className="muted">Pick a workspace first.</p>
+        </section>
+      );
+    }
+    switch (sectionId) {
+      case "costs":
+        return (
+          <section className="card">
+            <h2>Costs &amp; parameters</h2>
+            <p className="muted">
+              These apply to the next backtest you run. The defaults suit most
+              tests: 10,000 starting capital, 0.1% fee per trade, no slippage.
+            </p>
+            <div className="grid">
+              <div className="field">
+                <label htmlFor="bt-capital">Initial capital</label>
+                <input
+                  id="bt-capital"
+                  value={initialCapital}
+                  onChange={(event) => setInitialCapital(event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="bt-fee">Fee rate (0.001 = 0.1%)</label>
+                <input
+                  id="bt-fee"
+                  value={feeRate}
+                  onChange={(event) => setFeeRate(event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="bt-slippage">Slippage (basis points)</label>
+                <input
+                  id="bt-slippage"
+                  value={slippageBps}
+                  onChange={(event) => setSlippageBps(event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="bt-limit-offset">
+                  Limit offset (basis points, optional)
+                </label>
+                <input
+                  id="bt-limit-offset"
+                  value={limitOffsetBps}
+                  onChange={(event) => setLimitOffsetBps(event.target.value)}
+                  placeholder="market orders if blank"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="bt-parameters">
+                  Parameters (JSON, optional)
+                </label>
+                <input
+                  id="bt-parameters"
+                  value={parametersText}
+                  onChange={(event) => setParametersText(event.target.value)}
+                  placeholder="{}"
+                />
+              </div>
+            </div>
+          </section>
+        );
+      case "quality":
+        return (
+          <section className="card">
+            <h2>Data quality check</h2>
+            <p className="muted">
+              Check that stored candles cover the chosen dates without gaps.
+            </p>
+            <button type="button" onClick={handleDataQuality}>
+              Check data quality
+            </button>
+            {dataQualityError ? (
+              <p className="error" role="alert">
+                {dataQualityError}
+              </p>
+            ) : null}
+            {dataQuality ? (
+              <p className="muted">
+                Candles: {dataQuality.candle_count}/{dataQuality.expected_count};
+                missing {dataQuality.missing_count}; gaps{" "}
+                {dataQuality.gaps.length};
+                {dataQuality.stale
+                  ? " data ends before requested end."
+                  : ""}
+              </p>
+            ) : null}
+          </section>
+        );
+      case "sweeps":
+        return (
+          <BatchBacktests
+            workspaceId={workspaceId}
+            strategyId={strategyId}
+            versionId={versionId}
+            instrumentId={instrumentId}
+            timeframe={timeframe}
+            start={start}
+            end={end}
+            initialCapital={initialCapital}
+            feeRate={feeRate}
+            slippageBps={slippageBps}
+          />
+        );
+      case "experiments":
+        return <ExperimentsPanel workspaceId={workspaceId} />;
+      case "compare":
+        return (
+          <>
+            <section className="card">
+              <h2>Compare runs</h2>
+              <p className="muted">
+                Tick two to five runs to compare their results side by side.
+              </p>
+              {runs.length === 0 ? (
+                <p className="muted">No backtest runs yet.</p>
+              ) : (
+                <div className="pick-list">
+                  {runs.map((run) => (
+                    <label key={run.id} className="compare-row">
+                      <input
+                        type="checkbox"
+                        checked={compareIds.includes(run.id)}
+                        onChange={() => toggleCompare(run.id)}
+                        disabled={
+                          !compareIds.includes(run.id) &&
+                          compareIds.length >= 5
+                        }
+                      />
+                      <span>
+                        <strong>
+                          {run.strategy_name} v{run.version} on{" "}
+                          {run.instrument_symbol} ({run.timeframe})
+                        </strong>{" "}
+                        <span className="muted">
+                          {run.status}
+                          {typeof run.metrics.total_return === "number"
+                            ? `, return ${percent(run.metrics.total_return)}`
+                            : ""}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              <div style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  disabled={compareIds.length < 2 || compareBusy}
+                  onClick={handleCompare}
+                >
+                  {compareBusy
+                    ? "Comparing…"
+                    : `Compare selected (${compareIds.length}/5)`}
+                </button>
+              </div>
+            </section>
+            {compareError ? (
+              <p className="error" role="alert">
+                {compareError}
+              </p>
+            ) : null}
+            {comparison ? (
+              <section className="card">
+                <h2>Backtest comparison</h2>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Metric</th>
+                        {comparison.map((run) => (
+                          <th key={run.id}>
+                            {run.strategy_name} v{run.version} (
+                            {run.instrument_symbol})
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[
+                        [
+                          "Total return",
+                          (run: BacktestRun) => percent(run.metrics.total_return),
+                        ],
+                        [
+                          "Sharpe",
+                          (run: BacktestRun) => ratio(run.metrics.sharpe_ratio),
+                        ],
+                        [
+                          "Max drawdown",
+                          (run: BacktestRun) => percent(run.metrics.max_drawdown),
+                        ],
+                        [
+                          "Trades",
+                          (run: BacktestRun) =>
+                            String(run.metrics.number_of_trades ?? 0),
+                        ],
+                        [
+                          "Win rate",
+                          (run: BacktestRun) =>
+                            percent(run.metrics.win_rate, 1),
+                        ],
+                        [
+                          "Parameters",
+                          (run: BacktestRun) =>
+                            JSON.stringify(run.parameters ?? {}),
+                        ],
+                      ].map(([label, value]) => (
+                        <tr key={String(label)}>
+                          <td>{String(label)}</td>
+                          {comparison.map((run) => (
+                            <td key={run.id}>
+                              {(value as (run: BacktestRun) => string)(run)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <h3>Equity curves</h3>
+                {comparison.map((run) => (
+                  <div key={run.id} style={{ marginBottom: 12 }}>
+                    <strong>
+                      {run.strategy_name} v{run.version} ({run.instrument_symbol})
+                    </strong>
+                    <EquityChart points={run.equity_curve} />
+                  </div>
+                ))}
+              </section>
+            ) : null}
+          </>
+        );
+      case "corporate":
+        return (
+          <section className="card">
+            <h2>Corporate actions</h2>
+            {corporateActions.length === 0 ? (
+              <p className="muted">
+                No corporate actions for the selected instrument.
+              </p>
+            ) : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th>Ex date</th>
+                      <th>Amount</th>
+                      <th>Ratio</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {corporateActions.map((action) => (
+                      <tr key={action.id}>
+                        <td>{action.action_type}</td>
+                        <td>{action.status}</td>
+                        <td>{action.ex_date}</td>
+                        <td>{action.amount ?? "—"}</td>
+                        <td>{action.ratio ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        );
+      case "verify":
+        if (!selectedRun) return pickRunFirst;
+        return (
+          <section className="card">
+            <h2>Verify this run</h2>
+            <p className="muted">
+              Rerun the same settings and check the results still match the
+              stored run.
+            </p>
+            <p className="muted">
+              Engine: {selectedRun.engine_version || "unknown"} · Data hash:{" "}
+              {selectedRun.data_hash || "unknown"}
+            </p>
+            <button
+              type="button"
+              onClick={handleVerifySelected}
+              disabled={verifyBusy}
+            >
+              {verifyBusy ? "Rerunning and verifying…" : "Rerun and verify"}
+            </button>
+            {verifyError ? (
+              <p className="error" role="alert">
+                {verifyError}
+              </p>
+            ) : null}
+            {verification ? (
+              <div
+                className={verification.matched ? "notice" : "error"}
+                role="status"
+              >
+                {verification.matched
+                  ? "Results match the stored run."
+                  : `Results changed: ${verification.changed_fields.join(", ")}.`}
+                {verification.data_changed
+                  ? " Market data changed since this run."
+                  : ""}
+                {verification.engine_changed
+                  ? " Engine version changed since this run."
+                  : ""}
+              </div>
+            ) : null}
+          </section>
+        );
+      case "comments":
+        if (!selectedRun) return pickRunFirst;
+        return (
+          <section className="card">
+            <CommentsPanel
+              workspaceId={selectedRun.workspace_id}
+              targetType="backtest_run"
+              targetId={selectedRun.id}
+            />
+          </section>
+        );
+      default:
+        return null;
+    }
+  }
+
   return (
     <Page>
       <AppHeader
@@ -506,35 +911,53 @@ export default function BacktestsPage() {
             </p>
           ) : null}
 
-          <section className="card">
-            <div className="row">
-              <div className="field grow">
-                <label htmlFor="workspace">Workspace</label>
-                <select
-                  id="workspace"
-                  value={workspaceId}
-                  onChange={(event) => setWorkspaceId(event.target.value)}
-                >
-                  {workspaces.map((workspace) => (
-                    <option key={workspace.id} value={workspace.id}>
-                      {workspace.name} ({workspace.role})
-                    </option>
-                  ))}
-                </select>
-              </div>
+          <div className="terminal-bar">
+            <div className="terminal-bar-row">
+              {workspaces.length > 0 ? (
+                <div className="terminal-workspace">
+                  <label htmlFor="workspace">Workspace</label>
+                  <select
+                    id="workspace"
+                    value={workspaceId}
+                    onChange={(event) => setWorkspaceId(event.target.value)}
+                  >
+                    {workspaces.map((workspace) => (
+                      <option key={workspace.id} value={workspace.id}>
+                        {workspace.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <strong>Backtests</strong>
+              )}
+              <button
+                type="button"
+                className="ghost extra-trigger"
+                onClick={() => openExtra(null)}
+              >
+                Extra options
+              </button>
             </div>
-            {workspaces.length === 0 ? (
+          </div>
+
+          {workspaces.length === 0 ? (
+            <section className="card">
               <p className="muted">
-                You are not a member of any workspace yet. Create one through the
-                workspaces API, then reload this page.
+                You are not a member of any workspace yet. Create a workspace on
+                the Strategies page, then come back here.
               </p>
-            ) : null}
-          </section>
+            </section>
+          ) : null}
 
           {workspaceId ? (
             <>
               <section className="card">
-                <h2>New backtest</h2>
+                <h2>1. Set up a backtest</h2>
+                <p className="lead muted">
+                  A backtest replays a strategy on past prices so you can see
+                  how it would have done. Nothing is bought or sold.
+                </p>
                 <form onSubmit={handleSubmit}>
                   {submitError ? (
                     <p className="error" role="alert">
@@ -631,48 +1054,6 @@ export default function BacktestsPage() {
                         }}
                       />
                     </div>
-                    <div className="field">
-                      <label htmlFor="bt-capital">Initial capital</label>
-                      <input
-                        id="bt-capital"
-                        value={initialCapital}
-                        onChange={(event) => setInitialCapital(event.target.value)}
-                      />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="bt-fee">Fee rate (0.001 = 0.1%)</label>
-                      <input
-                        id="bt-fee"
-                        value={feeRate}
-                        onChange={(event) => setFeeRate(event.target.value)}
-                      />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="bt-slippage">Slippage (basis points)</label>
-                      <input
-                        id="bt-slippage"
-                        value={slippageBps}
-                        onChange={(event) => setSlippageBps(event.target.value)}
-                      />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="bt-limit-offset">Limit offset (basis points, optional)</label>
-                      <input
-                        id="bt-limit-offset"
-                        value={limitOffsetBps}
-                        onChange={(event) => setLimitOffsetBps(event.target.value)}
-                        placeholder="market orders if blank"
-                      />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="bt-parameters">Parameters (JSON, optional)</label>
-                      <input
-                        id="bt-parameters"
-                        value={parametersText}
-                        onChange={(event) => setParametersText(event.target.value)}
-                        placeholder="{}"
-                      />
-                    </div>
                   </div>
                   {candleRange ? (
                     rangeFromCoverage(candleRange) ? (
@@ -685,10 +1066,12 @@ export default function BacktestsPage() {
                         }}
                       >
                         <p className="muted" style={{ margin: 0 }}>
-                          Stored candles ({candleRange.timeframe}):{" "}
-                          {formatTimestamp(candleRange.first_timestamp as string)} →{" "}
-                          {formatTimestamp(candleRange.last_timestamp as string)} (
-                          {candleRange.candle_count} candles)
+                          Data available:{" "}
+                          {formatTimestamp(candleRange.first_timestamp as string)}{" "}
+                          →{" "}
+                          {formatTimestamp(candleRange.last_timestamp as string)}{" "}
+                          ({candleRange.candle_count} candles at{" "}
+                          {candleRange.timeframe})
                         </p>
                         <button
                           type="button"
@@ -701,167 +1084,105 @@ export default function BacktestsPage() {
                     ) : (
                       <p className="muted">
                         {candleRange.candle_count === 0
-                          ? `No candles stored for this instrument and timeframe yet. Pick another timeframe or fetch market data first.`
-                          : `Only one candle stored for this instrument and timeframe; at least two are needed.`}
+                          ? "No price history is stored for this instrument and timeframe yet. Pick another timeframe or load market data first."
+                          : "Only one candle is stored for this instrument and timeframe; at least two are needed."}
                       </p>
                     )
                   ) : null}
                   {candleRangeError ? (
                     <p className="muted">
-                      Could not load stored candle coverage: {candleRangeError}
+                      Could not load the available data range:{" "}
+                      {candleRangeError}
                     </p>
                   ) : null}
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button type="button" onClick={handleDataQuality}>
-                      Check data quality
-                    </button>
-                    <button type="submit" disabled={busy === "submit"}>
-                      {busy === "submit" ? "Submitting backtest…" : "Run backtest"}
-                    </button>
-                  </div>
-                  {dataQualityError ? (
-                    <p className="error" role="alert">
-                      {dataQualityError}
-                    </p>
-                  ) : null}
-                  {dataQuality ? (
-                    <p className="muted">
-                      Candles: {dataQuality.candle_count}/{dataQuality.expected_count};
-                      missing {dataQuality.missing_count}; gaps {dataQuality.gaps.length};
-                      {dataQuality.stale ? " data ends before requested end." : ""}
-                    </p>
-                  ) : null}
+                  <p className="muted">
+                    Costs and strategy settings come from Extra options →
+                    Costs &amp; parameters (defaults: 10,000 capital, 0.1% fee).
+                  </p>
+                  <button type="submit" disabled={busy === "submit"}>
+                    {busy === "submit"
+                      ? "Running backtest…"
+                      : "Run backtest"}
+                  </button>
                 </form>
               </section>
 
               <section className="card">
-                <h2>Backtest runs</h2>
+                <h2>2. Backtest runs</h2>
+                <p className="lead muted">
+                  Pick a run to see how the strategy did.
+                </p>
                 {hasActiveRuns ? (
                   <p className="muted">
-                    Pending runs need a Celery worker: start Redis and a worker
-                    process, or run the backend with
+                    Some runs are still waiting. They need a Celery worker, or
+                    the backend started with
                     AEGIS_CELERY_TASK_ALWAYS_EAGER=true to run backtests inline.
                   </p>
                 ) : null}
                 {runs.length === 0 ? (
-                  <p className="muted">No backtest runs in this workspace yet.</p>
+                  <p className="muted">
+                    No backtest runs in this workspace yet. Run one above to get
+                    started.
+                  </p>
                 ) : (
-                  <>
+                  <div className="pick-list">
                     {runs.map((run) => (
-                      <div key={run.id} style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-                        <label style={{ display: "flex", gap: 6, alignItems: "center", minHeight: 44 }}>
-                          <input
-                            type="checkbox"
-                            checked={compareIds.includes(run.id)}
-                            onChange={() => toggleCompare(run.id)}
-                            disabled={!compareIds.includes(run.id) && compareIds.length >= 5}
-                            aria-label={`Select ${run.strategy_name} run for comparison`}
-                            style={{ width: "auto", minHeight: 0 }}
-                          />
-                          <span className="muted">Compare</span>
-                        </label>
-                        <button
-                          type="button"
-                          className={`list-item${selectedRun?.id === run.id ? " selected" : ""}`}
-                          onClick={() => handleSelectRun(run.id)}
-                          style={{ flex: 1, marginBottom: 8 }}
-                        >
+                      <button
+                        key={run.id}
+                        type="button"
+                        className={`pick-item${
+                          selectedRun?.id === run.id ? " selected" : ""
+                        }`}
+                        onClick={() => handleSelectRun(run.id)}
+                      >
+                        <span className="pick-item-text">
                           <strong>
-                            {run.strategy_name} v{run.version} on {run.instrument_symbol} ({run.timeframe})
-                          </strong>{" "}
+                            {run.strategy_name} v{run.version} on{" "}
+                            {run.instrument_symbol} ({run.timeframe})
+                          </strong>
                           <span className="muted">
-                            — {run.status}
+                            {run.status}
                             {run.cached ? ", cached" : ""}
                             {typeof run.metrics.total_return === "number"
                               ? `, return ${percent(run.metrics.total_return)}`
                               : ""}
                           </span>
-                        </button>
-                      </div>
+                        </span>
+                        <span className="pick-item-side">
+                          {selectedRun?.id === run.id ? "Showing" : "View"}
+                        </span>
+                      </button>
                     ))}
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={compareIds.length < 2 || compareBusy}
-                      onClick={handleCompare}
-                    >
-                      {compareBusy
-                        ? "Comparing…"
-                        : `Compare selected (${compareIds.length}/5)`}
-                    </button>
-                  </>
+                  </div>
                 )}
               </section>
 
-              <ExperimentsPanel workspaceId={workspaceId} />
-
-              {compareError ? (
-                <p className="error" role="alert">{compareError}</p>
-              ) : null}
-
-              {comparison ? (
-                <section className="card">
-                  <h2>Backtest comparison</h2>
-                  <div className="table-wrap">
-                    <table className="table">
-                      <thead>
-                        <tr>
-                          <th>Metric</th>
-                          {comparison.map((run) => (
-                            <th key={run.id}>
-                              {run.strategy_name} v{run.version} ({run.instrument_symbol})
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[
-                          ["Total return", (run: BacktestRun) => percent(run.metrics.total_return)],
-                          ["Sharpe", (run: BacktestRun) => ratio(run.metrics.sharpe_ratio)],
-                          ["Max drawdown", (run: BacktestRun) => percent(run.metrics.max_drawdown)],
-                          ["Trades", (run: BacktestRun) => String(run.metrics.number_of_trades ?? 0)],
-                          ["Win rate", (run: BacktestRun) => percent(run.metrics.win_rate, 1)],
-                          ["Parameters", (run: BacktestRun) => JSON.stringify(run.parameters ?? {})],
-                        ].map(([label, value]) => (
-                          <tr key={String(label)}>
-                            <td>{String(label)}</td>
-                            {comparison.map((run) => (
-                              <td key={run.id}>
-                                {(value as (run: BacktestRun) => string)(run)}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  <h3>Equity curves</h3>
-                  {comparison.map((run) => (
-                    <div key={run.id} style={{ marginBottom: 12 }}>
-                      <strong>
-                        {run.strategy_name} v{run.version} ({run.instrument_symbol})
-                      </strong>
-                      <EquityChart points={run.equity_curve} />
-                    </div>
-                  ))}
-                </section>
-              ) : null}
-
               {selectedRun ? (
                 <section className="card">
-                  <h2>
-                    {selectedRun.strategy_name} v{selectedRun.version} on{" "}
-                    {selectedRun.instrument_symbol}
-                    {selectedRun.cached ? " (cached result)" : ""}
-                  </h2>
-                  <ShareLinkButton
-                    workspaceId={selectedRun.workspace_id}
-                    backtestRunId={selectedRun.id}
-                  />
-                  {selectedRun.status === "pending" || selectedRun.status === "running" ? (
+                  <div className="card-head">
+                    <div>
+                      <h2>
+                        {selectedRun.strategy_name} v{selectedRun.version} on{" "}
+                        {selectedRun.instrument_symbol}
+                        {selectedRun.cached ? " (cached result)" : ""}
+                      </h2>
+                      <p className="muted">
+                        {selectedRun.timeframe} ·{" "}
+                        {formatTimestamp(selectedRun.start)} →{" "}
+                        {formatTimestamp(selectedRun.end)}
+                      </p>
+                    </div>
+                    <ShareLinkButton
+                      workspaceId={selectedRun.workspace_id}
+                      backtestRunId={selectedRun.id}
+                    />
+                  </div>
+                  {selectedRun.status === "pending" ||
+                  selectedRun.status === "running" ? (
                     <p className="muted">
-                      Backtest is {selectedRun.status === "pending" ? "queued" : "running"}…
-                      This page updates automatically.
+                      Backtest is{" "}
+                      {selectedRun.status === "pending" ? "queued" : "running"}
+                      … This page updates automatically.
                     </p>
                   ) : selectedRun.status === "failed" ? (
                     <p className="error" role="alert">
@@ -872,99 +1193,87 @@ export default function BacktestsPage() {
                       <div className="metrics">
                         <div className="metric">
                           <span className="muted">Total return</span>
-                          <strong>{percent(selectedRun.metrics.total_return)}</strong>
+                          <strong>
+                            {percent(selectedRun.metrics.total_return)}
+                          </strong>
                         </div>
                         <div className="metric">
                           <span className="muted">Final equity</span>
                           <strong>{money(selectedRun.metrics.final_equity)}</strong>
                         </div>
                         <div className="metric">
-                          <span className="muted">Max drawdown</span>
-                          <strong>{percent(selectedRun.metrics.max_drawdown)}</strong>
-                        </div>
-                        <div className="metric">
-                          <span className="muted">Annualized return</span>
-                          <strong>{percent(selectedRun.metrics.annualized_return)}</strong>
-                        </div>
-                        <div className="metric">
-                          <span className="muted">Volatility</span>
-                          <strong>{percent(selectedRun.metrics.annualized_volatility)}</strong>
-                        </div>
-                        <div className="metric">
-                          <span className="muted">Sharpe ratio</span>
-                          <strong>{ratio(selectedRun.metrics.sharpe_ratio)}</strong>
-                        </div>
-                        <div className="metric">
-                          <span className="muted">Sortino ratio</span>
-                          <strong>{ratio(selectedRun.metrics.sortino_ratio)}</strong>
-                        </div>
-                        <div className="metric">
-                          <span className="muted">Calmar ratio</span>
-                          <strong>{ratio(selectedRun.metrics.calmar_ratio)}</strong>
-                        </div>
-                        <div className="metric">
-                          <span className="muted">Trades</span>
-                          <strong>{selectedRun.metrics.number_of_trades ?? 0}</strong>
-                        </div>
-                        <div className="metric">
                           <span className="muted">Buy and hold</span>
-                          <strong>{percent(selectedRun.metrics.buy_and_hold_return)}</strong>
+                          <strong>
+                            {percent(selectedRun.metrics.buy_and_hold_return)}
+                          </strong>
+                        </div>
+                        <div className="metric">
+                          <span className="muted">Max drawdown</span>
+                          <strong>
+                            {percent(selectedRun.metrics.max_drawdown)}
+                          </strong>
                         </div>
                         <div className="metric">
                           <span className="muted">Win rate</span>
-                          <strong>{percent(selectedRun.metrics.win_rate, 1)}</strong>
+                          <strong>
+                            {percent(selectedRun.metrics.win_rate, 1)}
+                          </strong>
                         </div>
                         <div className="metric">
-                          <span className="muted">Exposure</span>
+                          <span className="muted">Trades</span>
+                          <strong>
+                            {selectedRun.metrics.number_of_trades ?? 0}
+                          </strong>
+                        </div>
+                      </div>
+
+                      <div className="metric-strip" aria-label="More statistics">
+                        <div>
+                          <span>Annualized return</span>
+                          <strong>
+                            {percent(selectedRun.metrics.annualized_return)}
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Volatility</span>
+                          <strong>
+                            {percent(
+                              selectedRun.metrics.annualized_volatility,
+                            )}
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Sharpe ratio</span>
+                          <strong>
+                            {ratio(selectedRun.metrics.sharpe_ratio)}
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Sortino ratio</span>
+                          <strong>
+                            {ratio(selectedRun.metrics.sortino_ratio)}
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Calmar ratio</span>
+                          <strong>
+                            {ratio(selectedRun.metrics.calmar_ratio)}
+                          </strong>
+                        </div>
+                        <div>
+                          <span>Exposure</span>
                           <strong>{percent(selectedRun.metrics.exposure)}</strong>
                         </div>
-                        <div className="metric">
-                          <span className="muted">Turnover</span>
-                          <strong>{ratio(selectedRun.metrics.turnover)}x</strong>
+                        <div>
+                          <span>Turnover</span>
+                          <strong>
+                            {ratio(selectedRun.metrics.turnover)}x
+                          </strong>
                         </div>
                       </div>
 
                       <h3>Equity curve</h3>
                       <EquityChart points={selectedRun.equity_curve} />
-
-                      <p className="muted">
-                        Engine: {selectedRun.engine_version || "unknown"} · Data
-                        hash: {selectedRun.data_hash || "unknown"}
-                      </p>
-                      <div className="row">
-                        <button
-                          type="button"
-                          onClick={handleVerifySelected}
-                          disabled={verifyBusy}
-                        >
-                          {verifyBusy
-                            ? "Rerunning and verifying…"
-                            : "Rerun and verify"}
-                        </button>
-                      </div>
-                      {verifyError ? (
-                        <p className="error" role="alert">
-                          {verifyError}
-                        </p>
-                      ) : null}
-                      {verification ? (
-                        <div
-                          className={
-                            verification.matched ? "notice" : "error"
-                          }
-                          role="status"
-                        >
-                          {verification.matched
-                            ? "Results match the stored run."
-                            : `Results changed: ${verification.changed_fields.join(", ")}.`}
-                          {verification.data_changed
-                            ? " Market data changed since this run."
-                            : ""}
-                          {verification.engine_changed
-                            ? " Engine version changed since this run."
-                            : ""}
-                        </div>
-                      ) : null}
 
                       <h3>Trades</h3>
                       <p>
@@ -1004,60 +1313,20 @@ export default function BacktestsPage() {
                       )}
                     </>
                   )}
-                  <CommentsPanel
-                    workspaceId={selectedRun.workspace_id}
-                    targetType="backtest_run"
-                    targetId={selectedRun.id}
-                  />
                 </section>
               ) : null}
-
-              <section className="card">
-                <h2>Corporate actions</h2>
-                {corporateActions.length === 0 ? (
-                  <p className="muted">No corporate actions for the selected instrument.</p>
-                ) : (
-                  <div className="table-wrap">
-                    <table className="table">
-                      <thead>
-                        <tr>
-                          <th>Type</th>
-                          <th>Status</th>
-                          <th>Ex date</th>
-                          <th>Amount</th>
-                          <th>Ratio</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {corporateActions.map((action) => (
-                          <tr key={action.id}>
-                            <td>{action.action_type}</td>
-                            <td>{action.status}</td>
-                            <td>{action.ex_date}</td>
-                            <td>{action.amount ?? "—"}</td>
-                            <td>{action.ratio ?? "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-
-              <BatchBacktests
-                workspaceId={workspaceId}
-                strategyId={strategyId}
-                versionId={versionId}
-                instrumentId={instrumentId}
-                timeframe={timeframe}
-                start={start}
-                end={end}
-                initialCapital={initialCapital}
-                feeRate={feeRate}
-                slippageBps={slippageBps}
-              />
             </>
           ) : null}
+
+          <ExtraOptions
+            open={extraOpen}
+            onClose={() => setExtraOpen(false)}
+            sections={EXTRA_SECTIONS}
+            renderSection={renderExtraSection}
+            initialSection={extraSectionHint}
+            subtitle="Costs, sweeps, experiments, comparison and verification. Search to jump straight to one."
+            emptyHint={'Try "sweep", "costs", "compare", "experiment" or "verify".'}
+          />
         </>
       )}
     </Page>

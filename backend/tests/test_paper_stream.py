@@ -102,6 +102,20 @@ class PaperAccountStreamTests(TestCase):
         response.close()
         self.assertIn("event: snapshot", body)
 
+    def test_stream_snapshot_reflects_changes_made_while_open(self):
+        url = f"/api/v1/workspaces/{self.workspace.id}/paper/accounts/{self.account.id}/stream/"
+        response = self.client.get(url + "?max_events=2")
+        events = iter(response.streaming_content)
+        first = next(events).decode()
+        self.assertIn('"trading_paused": false', first)
+        # Another request pauses the account while the stream is open. The
+        # stream must build the next snapshot from the database, not resend
+        # the account object it loaded when the connection opened.
+        PaperAccount.objects.filter(pk=self.account.pk).update(trading_paused=True)
+        second = next(events).decode()
+        response.close()
+        self.assertIn('"trading_paused": true', second)
+
     def test_stream_rejects_other_workspace(self):
         other = User.objects.create_user(email="other@example.com")
         other_workspace = create_workspace(name="Other", owner=other)

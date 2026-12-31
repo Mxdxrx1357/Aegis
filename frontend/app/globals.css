@@ -428,6 +428,31 @@ button.ghost:hover:not(:disabled) {
   margin-bottom: 10px;
 }
 
+.card details {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.card details summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.card details summary:hover {
+  color: var(--text);
+}
+
+.card details > *:not(summary) {
+  margin-top: 10px;
+}
+
+.auth-sso {
+  margin-top: 18px;
+}
+
 @media (max-width: 768px) {
   .auth-card {
     margin-top: 20px;
@@ -1725,7 +1750,7 @@ button.ticket-submit.is-sell:hover:not(:disabled) {
 .extra-drawer {
   display: flex;
   flex-direction: column;
-  width: min(580px, 100vw);
+  width: min(680px, 100vw);
   height: 100%;
   border-left: 1px solid var(--border);
   background: var(--panel);
@@ -1788,6 +1813,20 @@ button.ticket-submit.is-sell:hover:not(:disabled) {
 .extra-content .card {
   margin-bottom: 14px;
   box-shadow: none;
+}
+
+.extra-content .table {
+  font-size: 0.8rem;
+}
+
+.extra-content .table th,
+.extra-content .table td {
+  padding: 7px 9px;
+  overflow-wrap: anywhere;
+}
+
+.extra-content .table th {
+  letter-spacing: 0.03em;
 }
 
 .extra-list {
@@ -1860,6 +1899,165 @@ button.extra-back {
   text-transform: uppercase;
 }
 
+/* --- Simple page flow (essentials first) --------------------------------- */
+
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+
+.card-head h2 {
+  margin: 0 0 3px;
+}
+
+.card-head p {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 0.86rem;
+}
+
+.card-head button {
+  flex: none;
+  margin: 0;
+}
+
+p.lead {
+  margin: -6px 0 14px;
+  max-width: 72ch;
+  font-size: 0.88rem;
+}
+
+.field-hint {
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.field-label {
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.pick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+button.pick-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin: 0;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--panel-2);
+  color: var(--text);
+  box-shadow: none;
+  text-align: left;
+  font-weight: 500;
+}
+
+button.pick-item:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+button.pick-item.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.pick-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pick-item-text strong {
+  font-size: 0.93rem;
+  font-weight: 650;
+}
+
+.pick-item-text .muted {
+  font-size: 0.8rem;
+}
+
+.pick-item-side {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+button.pick-item.selected .pick-item-side {
+  color: var(--accent);
+}
+
+.metric-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 12px 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.metric-strip > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.metric-strip span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.metric-strip strong {
+  font-size: 0.88rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--panel-2);
+}
+
+.compare-row input {
+  flex: none;
+  width: auto;
+  min-height: 0;
+  margin: 3px 0 0;
+}
+
+.compare-row > span {
+  min-width: 0;
+  font-size: 0.86rem;
+}
+
+.compare-row strong {
+  font-weight: 650;
+}
 @media (max-width: 1024px) {
   .chart-panel .pchart-canvas-wrap {
     height: 320px;

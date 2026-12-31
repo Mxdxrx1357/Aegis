@@ -827,6 +827,32 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Changed
 
+- Plain-language frontend with a shared Extra options drawer (ADR 0094).
+  `/` walks through three steps - pick a strategy, choose a version, try it
+  with sample prices - and moves creating strategies and versions, code,
+  approval requests and comments into the drawer. `/backtests` opens with the
+  setup form, the run list and the selected run's metrics, equity curve and
+  trades; costs, data quality, sweeps and walk-forward, portfolio backtests,
+  experiments, comparison, corporate actions, verification and comments moved
+  into the drawer. `/brokers` keeps the account, order ticket and orders on
+  screen and moves the kill switch, connections, adding a connection, account
+  tools, symbol map, reconciliation, strategy links and readiness into the
+  drawer. `/operations` shows open alerts and system status first and moves
+  account security, alert settings, alert deliveries, runner health, market
+  data quality, audit log, usage, service health, alert actions, incidents,
+  members, single sign-on, API tokens and scheduled reports into the drawer.
+  The drawer is searchable, lists every section with a one-line summary and
+  backs onto the section list; `+ New strategy` and `+ New version` open it on
+  the matching form. The sign-in single sign-on form and the manual 2FA setup
+  link are collapsed behind plain-language summaries. Browser tests were
+  updated for the drawer.
+- Next.js dev proxy timeout raised for long requests. `frontend/next.config.ts`
+  sets `experimental.proxyTimeout` to 180 seconds so slow inline batch runs
+  (sweeps and walk-forward studies with eager Celery) no longer make the local
+  dev proxy answer 500 "socket hang up" after its 30-second default. Browser
+  test timeouts were widened for the slower dev backend, the account tools flow
+  now works on a freshly cloned paper account instead of a fixed seeded one, and
+  the walk-forward study picks the widest stored price window.
 - Frontend visual refresh and dark mode. The shared stylesheet now uses a warm
   light palette and a matching dark palette through CSS variables, with the
   remaining hard-coded badge and status colours moved to variables too
@@ -888,6 +914,12 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Fixed
 
+- Paper account live stream freshness. The server-sent event stream
+  (`GET .../paper/accounts/{id}/stream/`) built every snapshot from the account
+  object loaded when the connection opened, so a pause or resume made while the
+  page was open was pushed back to the browser as the previous state and the
+  button flipped back. `paper_account_stream_events` now reloads the account
+  for each snapshot; `backend/tests/test_paper_stream.py` covers the change.
 - Running the same backtest twice no longer creates a duplicate row in the run
   list. When the second request returns a cached run that is already listed,
   the existing row moves to the top instead of being added again under the

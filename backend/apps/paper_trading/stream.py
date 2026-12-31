@@ -29,10 +29,21 @@ def paper_account_stream_events(
     sleep=time.sleep,
     clock=time.monotonic,
 ):
-    """Yield SSE text chunks for one paper account."""
+    """Yield SSE text chunks for one paper account.
+
+    The account is read again for every snapshot. The view loaded its copy
+    when the stream opened, while other requests (kill switch, orders, fills)
+    change the account in the database for as long as the stream stays open.
+    """
+    account_id = account.pk
+
+    def snapshot() -> dict:
+        fresh = PaperAccount.objects.select_related("workspace").get(pk=account_id)
+        return _snapshot_payload(fresh)
+
     return snapshot_events(
-        paper_account_topic(account.pk),
-        lambda: _snapshot_payload(account),
+        paper_account_topic(account_id),
+        snapshot,
         max_events=max_events,
         poll_interval=poll_interval,
         heartbeat_every=heartbeat_every,
