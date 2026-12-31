@@ -1665,8 +1665,9 @@ void (empty response body)
 Return historical candles for one instrument.
 
 Query parameters: ``timeframe`` (required), ``start`` and ``end`` (ISO 8601
-with timezone offset), ``limit`` (default 500, maximum 1000). Candles are
-returned oldest first.
+with timezone offset), ``limit`` (default 500, maximum 1000) and
+``latest`` (truthy to keep the newest candles in the window instead of the
+oldest). Candles are returned oldest first.
 
 ### Example
 
