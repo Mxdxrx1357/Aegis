@@ -166,6 +166,12 @@ test("mobile 390px layout: every logged-in route fits and every table stacks", a
       await page.goto(route.path);
       await expect(page.locator("main")).toBeVisible({ timeout: 20000 });
     }
+    // Tables render after the page heading and the data requests finish, so
+    // wait for the expected tables instead of a fixed pause; the dev server
+    // can take several seconds to answer.
+    await expect
+      .poll(() => page.locator("main table").count(), { timeout: 30000 })
+      .toBeGreaterThanOrEqual(route.minTables);
     await page.waitForTimeout(500);
     const audit = await auditLayout(page);
     expect(audit.problems, `layout problems on ${route.path}`).toEqual([]);

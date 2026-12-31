@@ -362,6 +362,7 @@ export default function PaperPage() {
   const [busy, setBusy] = useState<string | null>(null);
 
   const [controlPaused, setControlPaused] = useState(false);
+  const controlRequestRef = useRef(0);
   const [maxOrderValue, setMaxOrderValue] = useState("");
   const [maxPositionValue, setMaxPositionValue] = useState("");
   const [dailyLossLimit, setDailyLossLimit] = useState("");
@@ -429,11 +430,23 @@ export default function PaperPage() {
       .then((list) => {
         if (!active) return;
         setInstruments(list);
+        // Prefer an instrument with chart data, so the page does not open on
+        // one no provider can serve.
+        const preferred =
+          list.find(
+            (item) =>
+              !Array.isArray(item.available_timeframes) ||
+              item.available_timeframes.length > 0,
+          ) ?? list[0];
         setInstrumentId((current) =>
-          list.some((item) => item.id === current) ? current : (list[0]?.id ?? ""),
+          list.some((item) => item.id === current)
+            ? current
+            : (preferred?.id ?? ""),
         );
         setLinkInstrumentId((current) =>
-          list.some((item) => item.id === current) ? current : (list[0]?.id ?? ""),
+          list.some((item) => item.id === current)
+            ? current
+            : (preferred?.id ?? ""),
         );
       })
       .catch((error) => {
@@ -620,9 +633,14 @@ export default function PaperPage() {
     setControlPaused(false);
     if (!user || !workspaceId) return;
     let active = true;
+    const requestId = ++controlRequestRef.current;
     getPaperControl(workspaceId)
       .then((control) => {
-        if (active) setControlPaused(control.auto_trading_paused);
+        // A slow first read must not overwrite a pause or resume the user
+        // already asked for while it was in flight.
+        if (active && requestId === controlRequestRef.current) {
+          setControlPaused(control.auto_trading_paused);
+        }
       })
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
@@ -719,20 +737,40 @@ export default function PaperPage() {
     };
   }, [user, workspaceId, accountId]);
 
+  // Only instruments a market data provider can serve have chart candles:
+  // crypto pairs have intraday and daily bars, while US stocks only have
+  // daily candles. The order form still lists every instrument.
+  const chartInstruments = useMemo(
+    () =>
+      instruments.filter(
+        (item) =>
+          !Array.isArray(item.available_timeframes) ||
+          item.available_timeframes.length > 0,
+      ),
+    [instruments],
+  );
+
   // The chart follows the account: it prefers the instrument of an open
   // position, then a resting order, then whatever the order form points at,
   // until the user picks an instrument by hand.
   const chartDefaultInstrument = useMemo(() => {
+    const chartable = new Set(chartInstruments.map((item) => item.id));
     const position = account?.positions.find(
-      (item) => item.instrument_id && item.quantity !== "0",
+      (item) =>
+        item.instrument_id &&
+        item.quantity !== "0" &&
+        chartable.has(item.instrument_id),
     );
     if (position) return position.instrument_id;
-    const resting = orders.find((order) =>
-      RESTING_ORDER_STATUSES.includes(order.status),
+    const resting = orders.find(
+      (order) =>
+        RESTING_ORDER_STATUSES.includes(order.status) &&
+        chartable.has(order.instrument_id),
     );
     if (resting) return resting.instrument_id;
-    return instrumentId || instruments[0]?.id || "";
-  }, [account, orders, instrumentId, instruments]);
+    const orderPoint = chartable.has(instrumentId) ? instrumentId : "";
+    return orderPoint || chartInstruments[0]?.id || "";
+  }, [account, orders, instrumentId, chartInstruments]);
 
   useEffect(() => {
     if (!chartDefaultInstrument) return;
@@ -741,6 +779,29 @@ export default function PaperPage() {
       current === chartDefaultInstrument ? current : chartDefaultInstrument,
     );
   }, [chartDefaultInstrument, chartInstrumentId]);
+
+  // Keep the timeframe buttons to what the chosen instrument can load, and
+  // move to a supported one (for example 1d for a US stock) when it changes.
+  const chartTimeframes = useMemo(() => {
+    const instrument = instruments.find(
+      (item) => item.id === chartInstrumentId,
+    );
+    const available = instrument?.available_timeframes;
+    if (!available || available.length === 0) return CHART_TIMEFRAMES;
+    const supported = CHART_TIMEFRAMES.filter((item) =>
+      available.includes(item),
+    );
+    return supported.length > 0 ? supported : CHART_TIMEFRAMES;
+  }, [instruments, chartInstrumentId]);
+
+  useEffect(() => {
+    if (chartTimeframes.includes(chartTimeframe)) return;
+    const preferred = ["1h", "4h", "15m", "5m", "1d"];
+    const next =
+      preferred.find((item) => chartTimeframes.includes(item)) ??
+      chartTimeframes[0];
+    if (next) setChartTimeframe(next);
+  }, [chartTimeframes, chartTimeframe]);
 
   useEffect(() => {
     if (!user || !chartInstrumentId) {
@@ -972,6 +1033,8 @@ export default function PaperPage() {
     if (!workspaceId) return;
     setBusy("control");
     setActionError(null);
+    // The toggle's answer is newer than any control read still in flight.
+    controlRequestRef.current += 1;
     try {
       const control = await setPaperControl(workspaceId, !controlPaused);
       setControlPaused(control.auto_trading_paused);
@@ -1012,7 +1075,7 @@ export default function PaperPage() {
     );
   }
 
-  const chartInstrument = instruments.find(
+  const chartInstrument = chartInstruments.find(
     (item) => item.id === chartInstrumentId,
   );
   const chartPosition = account?.positions.find(
@@ -2152,10 +2215,10 @@ export default function PaperPage() {
                             setChartInstrumentId(event.target.value);
                           }}
                         >
-                          {instruments.length === 0 ? (
+                          {chartInstruments.length === 0 ? (
                             <option value="">No instruments</option>
                           ) : null}
-                          {instruments.map((item) => (
+                          {chartInstruments.map((item) => (
                             <option key={item.id} value={item.id}>
                               {item.symbol} · {item.exchange}
                             </option>
@@ -2163,7 +2226,7 @@ export default function PaperPage() {
                         </select>
                       </div>
                       <div className="tf-group" role="group" aria-label="Timeframe">
-                        {CHART_TIMEFRAMES.map((item) => (
+                        {chartTimeframes.map((item) => (
                           <button
                             key={item}
                             type="button"
@@ -2202,7 +2265,13 @@ export default function PaperPage() {
                       candles={chartCandles}
                       levels={chartLevels}
                       loading={chartLoading}
-                      emptyMessage={`No candles stored for ${chartInstrument?.symbol ?? "this instrument"} (${chartTimeframe}). Pick another timeframe or use Extra options → Help to check how market data is loaded.`}
+                      emptyMessage={
+                        !chartInstrument
+                          ? "Pick an instrument to see its price chart."
+                          : chartTimeframes.length > 1
+                            ? `No candles stored for ${chartInstrument.symbol} (${chartTimeframe}). Pick another timeframe or use Extra options → Help to check how market data is loaded.`
+                            : `No candles stored for ${chartInstrument.symbol} (${chartTimeframe}) yet. The chart refreshes automatically once the market data provider returns data.`
+                      }
                     />
                     {chartLevels.length > 0 ? (
                       <div className="pchart-chips">

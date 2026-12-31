@@ -90,6 +90,32 @@ class InstrumentApiTests(MarketsApiTestCase):
         self.assertEqual(Decimal(btc["lot_size"]), Decimal("0.001"))
         self.assertEqual(btc["quote_currency"], "USDT")
 
+    def test_list_reports_timeframes_each_provider_can_serve(self):
+        response = self.client.get(reverse("markets:instrument-list"))
+
+        results = {item["symbol"]: item for item in response.data["results"]}
+        # Crypto pairs have intraday and daily providers.
+        self.assertIn("1h", results["BTCUSDT"]["available_timeframes"])
+        self.assertIn("1d", results["BTCUSDT"]["available_timeframes"])
+        # The equities providers only return daily bars, so intraday
+        # timeframes are not advertised for stocks.
+        self.assertIn("1d", results["AAPL"]["available_timeframes"])
+        self.assertNotIn("1h", results["AAPL"]["available_timeframes"])
+        self.assertNotIn("5m", results["AAPL"]["available_timeframes"])
+
+    def test_available_timeframes_is_empty_without_a_provider(self):
+        make_instrument(
+            symbol="EURUSD",
+            name="Euro / US Dollar",
+            market=Instrument.Market.FOREX,
+            exchange="AEGIS",
+        )
+
+        response = self.client.get(reverse("markets:instrument-list"))
+
+        results = {item["symbol"]: item for item in response.data["results"]}
+        self.assertEqual(results["EURUSD"]["available_timeframes"], [])
+
     def test_list_filters_by_market(self):
         response = self.client.get(reverse("markets:instrument-list"), {"market": "crypto"})
 

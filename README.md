@@ -554,12 +554,14 @@ python manage.py seed_demo
 
 The command is safe to run more than once. It creates the user
 `demo@aegis.test` with password `Vault-9-River-2026!`, a `Demo Desk`
-workspace, BTCUSDT and ETHUSDT candles, a `Momentum` strategy, a `Paper Desk`
-account with orders, equity snapshots and a strategy link, plus one completed
-backtest. It downloads real Binance candles for BTCUSDT and ETHUSDT when the
-providers are reachable; pass `--synthetic` to generate candles offline
-instead. Use `--email`, `--password` and `--workspace` to change the
-defaults.
+workspace, candle history for eight crypto pairs (BTCUSDT, ETHUSDT, BNBUSDT,
+SOLUSDT, XRPUSDT, ADAUSDT, DOGEUSDT, LTCUSDT) and nine US stocks and ETFs
+(AAPL, MSFT, NVDA, TSLA, AMZN, GOOGL, META, SPY, QQQ), a `Momentum`
+strategy, a `Paper Desk` account with orders, equity snapshots and a strategy
+link, plus one completed backtest. Crypto pairs get hourly and daily candles
+from Binance; stocks and ETFs get the daily candles the equities providers
+can serve. Pass `--synthetic` to generate candles offline instead. Use
+`--email`, `--password` and `--workspace` to change the defaults.
 
 #### 3. Optional: PostgreSQL and Redis
 
@@ -1297,9 +1299,12 @@ the synthetic `AEGIS` exchange to `aegis`); rows on other exchanges stay blank
 because the writer cannot be inferred. Revision numbers are not changed.
 `python manage.py backfill_candle_sources` runs the same backfill again (for
 example after restoring an old backup), with `--dry-run` and `--exchange`.
-`seed_demo` downloads real Binance history for its demo instruments first and
+`seed_demo` downloads real provider history for its demo instruments first and
 only falls back to generated bars (labelled `seed`) when no provider answers;
-`seed_demo --synthetic` forces generated bars.
+`seed_demo --synthetic` forces generated bars. Generated bars are never mixed
+with provider bars: a generated series is kept as one clean window and is
+replaced by provider history when `seed_demo` runs again with a provider
+reachable or when the chart refreshes that series.
 
 ### Deterministic market-data replay
 

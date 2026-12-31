@@ -827,6 +827,24 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Changed
 
+- Provider-aware chart timeframes and more demo instruments (ADR 0095). The
+  instruments API now returns `available_timeframes`: the timeframes a
+  registered market data provider can serve for that instrument's market and
+  exchange. On `/paper` the chart picker lists instruments that have at least
+  one such timeframe, the timeframe buttons show only the supported ones, and
+  switching instrument moves to a supported timeframe - picking a US stock
+  like AAPL now lands on `1d` instead of an empty `1h` chart. The order
+  ticket still lists every instrument. `seed_demo` now seeds eight crypto
+  pairs (BTC, ETH, BNB, SOL, XRP, ADA, DOGE, LTC) with hourly and daily
+  candles and nine US stocks and ETFs (AAPL, MSFT, NVDA, TSLA, AMZN, GOOGL,
+  META, SPY, QQQ) with daily candles, topping up series that hold only a few
+  bars. Generated demo bars and provider bars are never mixed: a generated
+  series is replaced as a whole by provider history - on a later
+  `seed_demo` run with a reachable provider, or when the chart refreshes it -
+  instead of being extended with real bars at a different price level. A
+  series whose generated fallback was refreshed with real bars used to show a
+  false price jump that blocked paper fills (ADAUSDT 1h). No model, migration
+  or environment key changed.
 - Plain-language frontend with a shared Extra options drawer (ADR 0094).
   `/` walks through three steps - pick a strategy, choose a version, try it
   with sample prices - and moves creating strategies and versions, code,
@@ -914,6 +932,10 @@ All notable changes to Project Aegis are listed here. The format follows
 
 ### Fixed
 
+- The paper page kill switch no longer flips back by itself. The first
+  `GET .../paper/control/` read made when the page opened could answer after
+  a pause or resume click and put the old state back on the button; a read
+  that a newer toggle has superseded is now ignored.
 - Paper account live stream freshness. The server-sent event stream
   (`GET .../paper/accounts/{id}/stream/`) built every snapshot from the account
   object loaded when the connection opened, so a pause or resume made while the

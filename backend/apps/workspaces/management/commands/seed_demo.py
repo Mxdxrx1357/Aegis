@@ -1,7 +1,10 @@
 """Create a demo user, workspace and sample data for local exploration.
 
-The command is idempotent: run it more than once and it keeps existing rows.
-Use it after ``migrate`` to fill every dashboard page with real data.
+The command is idempotent: run it more than once and it never duplicates rows.
+Existing provider candles are kept, missing or short series are filled, and a
+series holding only generated demo bars is replaced with provider history when
+a provider answers (see ADR 0095). Use it after ``migrate`` to fill every
+dashboard page with sample data.
 """
 
 import logging
@@ -36,6 +39,30 @@ from apps.workspaces.services import create_workspace
 DEMO_EMAIL = "demo@aegis.test"
 DEMO_PASSWORD = "Vault-9-River-2026!"
 DEMO_WORKSPACE_NAME = "Demo Desk"
+
+# Demo instruments: crypto pairs get hourly and daily history from Binance,
+# while US stocks and ETFs only have daily bars from the equities providers.
+CRYPTO_SPECS = [
+    ("BTCUSDT", "Bitcoin / USDT", "BTC", Decimal("60000")),
+    ("ETHUSDT", "Ether / USDT", "ETH", Decimal("3000")),
+    ("BNBUSDT", "BNB / USDT", "BNB", Decimal("600")),
+    ("SOLUSDT", "Solana / USDT", "SOL", Decimal("150")),
+    ("XRPUSDT", "XRP / USDT", "XRP", Decimal("0.60")),
+    ("ADAUSDT", "Cardano / USDT", "ADA", Decimal("0.50")),
+    ("DOGEUSDT", "Dogecoin / USDT", "DOGE", Decimal("0.15")),
+    ("LTCUSDT", "Litecoin / USDT", "LTC", Decimal("80")),
+]
+EQUITY_SPECS = [
+    ("AAPL", "Apple Inc.", Decimal("190")),
+    ("MSFT", "Microsoft Corporation", Decimal("430")),
+    ("NVDA", "NVIDIA Corporation", Decimal("130")),
+    ("TSLA", "Tesla, Inc.", Decimal("250")),
+    ("AMZN", "Amazon.com, Inc.", Decimal("210")),
+    ("GOOGL", "Alphabet Inc.", Decimal("180")),
+    ("META", "Meta Platforms, Inc.", Decimal("500")),
+    ("SPY", "SPDR S&P 500 ETF Trust", Decimal("550")),
+    ("QQQ", "Invesco QQQ Trust", Decimal("480")),
+]
 
 MOMENTUM_CODE = '''def generate_signals(prices, parameters):
     fast = int(parameters.get("fast", 5))
@@ -122,7 +149,7 @@ class Command(BaseCommand):
             action="store_true",
             help=(
                 "Skip market data providers and generate deterministic demo "
-                "candles instead of real Binance history."
+                "candles instead of real provider history."
             ),
         )
 
@@ -200,12 +227,18 @@ class Command(BaseCommand):
         step,
         start,
         synthetic,
+        generated=False,
     ):
-        """Fill one empty series: real provider history first, else demo bars."""
+        """Fill one series with real provider history, else generated demo bars.
+
+        Real history replaces whatever the series held before, so a series is
+        never a mix of provider and generated candles (their price levels
+        differ and the seam would look like a huge price jump).
+        """
         if not synthetic:
             try:
                 result = fetch_candle_history(
-                    instrument, timeframe, bars=count, now=now
+                    instrument, timeframe, bars=count, now=now, replace=True
                 )
             except Exception as exc:  # provider unreachable or refused
                 self.stderr.write(
@@ -215,6 +248,14 @@ class Command(BaseCommand):
             else:
                 if result.accepted > 0:
                     return
+                self.stderr.write(
+                    f"No real market data returned for {instrument.symbol} "
+                    f"{timeframe}; using generated demo candles."
+                )
+            if generated:
+                # The series already holds a complete generated window; keep
+                # it rather than layering a second generated window on top.
+                return
         records = _make_candles(
             start=start,
             count=count,
@@ -222,20 +263,59 @@ class Command(BaseCommand):
             step_seconds=step,
             seed=instrument.symbol,
         )
-        ingest_candles(
+        with transaction.atomic():
+            Candle.objects.filter(
+                instrument=instrument, timeframe=timeframe
+            ).delete()
+            ingest_candles(
+                instrument=instrument,
+                timeframe=timeframe,
+                records=records,
+                source=SEED_SOURCE,
+            )
+
+    def _ensure_series(
+        self,
+        *,
+        instrument,
+        timeframe,
+        minimum,
+        count,
+        now,
+        base,
+        step,
+        start,
+        synthetic,
+    ):
+        """Fill a missing or thin series; upgrade generated bars to real ones.
+
+        A series that holds fewer than `minimum` bars is filled (or topped
+        up into a clean provider-only series). A generated fallback series is
+        retried on every run, because the command prefers real provider
+        history whenever it is reachable.
+        """
+        stored_rows = Candle.objects.filter(
+            instrument=instrument, timeframe=timeframe
+        )
+        stored = stored_rows.count()
+        generated = stored_rows.filter(source=SEED_SOURCE).exists()
+        if stored >= minimum and (synthetic or not generated):
+            return
+        self._seed_series(
             instrument=instrument,
             timeframe=timeframe,
-            records=records,
-            source=SEED_SOURCE,
+            count=count,
+            now=now,
+            base=base,
+            step=step,
+            start=start,
+            synthetic=synthetic,
+            generated=generated,
         )
 
     def _ensure_instruments(self, now, *, synthetic=False):
-        specs = [
-            ("BTCUSDT", "Bitcoin / USDT", "BTC", Decimal("60000"), 240, 3600),
-            ("ETHUSDT", "Ether / USDT", "ETH", Decimal("3000"), 240, 3600),
-        ]
         instruments = []
-        for symbol, name, base, price, count, step in specs:
+        for symbol, name, base, price in CRYPTO_SPECS:
             instrument, _ = Instrument.objects.get_or_create(
                 market=Instrument.Market.CRYPTO,
                 exchange="BINANCE",
@@ -246,32 +326,54 @@ class Command(BaseCommand):
                     "quote_currency": "USDT",
                 },
             )
-            if not Candle.objects.filter(
-                instrument=instrument, timeframe=Candle.Timeframe.H1
-            ).exists():
-                self._seed_series(
-                    instrument=instrument,
-                    timeframe=Candle.Timeframe.H1,
-                    count=count,
-                    now=now,
-                    base=price,
-                    step=step,
-                    start=_floor_hour(now) - timedelta(seconds=step * count),
-                    synthetic=synthetic,
-                )
-            if not Candle.objects.filter(
-                instrument=instrument, timeframe=Candle.Timeframe.D1
-            ).exists():
-                self._seed_series(
-                    instrument=instrument,
-                    timeframe=Candle.Timeframe.D1,
-                    count=60,
-                    now=now,
-                    base=price,
-                    step=86400,
-                    start=_floor_day(now) - timedelta(days=60),
-                    synthetic=synthetic,
-                )
+            self._ensure_series(
+                instrument=instrument,
+                timeframe=Candle.Timeframe.H1,
+                minimum=100,
+                count=240,
+                now=now,
+                base=price,
+                step=3600,
+                start=_floor_hour(now) - timedelta(seconds=3600 * 240),
+                synthetic=synthetic,
+            )
+            self._ensure_series(
+                instrument=instrument,
+                timeframe=Candle.Timeframe.D1,
+                minimum=30,
+                count=60,
+                now=now,
+                base=price,
+                step=86400,
+                start=_floor_day(now) - timedelta(days=60),
+                synthetic=synthetic,
+            )
+            instruments.append(instrument)
+        # Equities providers (Yahoo, Stooq) only serve daily bars, so stocks
+        # and funds are seeded daily only; their chart timeframes follow the
+        # instrument's available_timeframes from the API.
+        for symbol, name, price in EQUITY_SPECS:
+            instrument, _ = Instrument.objects.get_or_create(
+                market=Instrument.Market.EQUITY,
+                exchange="NASDAQ",
+                symbol=symbol,
+                defaults={
+                    "name": name,
+                    "base_currency": symbol,
+                    "quote_currency": "USD",
+                },
+            )
+            self._ensure_series(
+                instrument=instrument,
+                timeframe=Candle.Timeframe.D1,
+                minimum=30,
+                count=180,
+                now=now,
+                base=price,
+                step=86400,
+                start=_floor_day(now) - timedelta(days=180),
+                synthetic=synthetic,
+            )
             instruments.append(instrument)
         return instruments
 

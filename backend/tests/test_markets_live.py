@@ -176,6 +176,73 @@ class LiveRefreshTests(TestCase):
         with self.assertRaises(ValueError):
             live.fetch_candle_history(self.btc, "1h", bars=5, now=NOW, adapters=[])
 
+    def _generated_bars(self, count=6):
+        hour = NOW.replace(minute=0)
+        return [
+            Candle.objects.create(
+                instrument=self.btc,
+                timeframe="1h",
+                timestamp=hour - timedelta(hours=offset),
+                open=Decimal("1.15"),
+                high=Decimal("1.15"),
+                low=Decimal("1.15"),
+                close=Decimal("1.15"),
+                volume=Decimal("1"),
+                source="seed",
+            )
+            for offset in range(1, count + 1)
+        ]
+
+    def test_refresh_replaces_generated_demo_bars_with_provider_history(self):
+        # Generated demo bars sit near 1.15 while provider history sits near
+        # 100; appending the two would create a false 98% price jump.
+        self._generated_bars()
+        adapter = FakeAdapter(records=[record(hour) for hour in range(0, 11)])
+
+        summary = live.refresh_recent_candles(
+            self.btc, "1h", now=NOW, min_interval=0, adapters=[adapter]
+        )
+
+        self.assertEqual(summary["status"], "refreshed")
+        stored = Candle.objects.filter(instrument=self.btc, timeframe="1h")
+        self.assertFalse(stored.filter(source="seed").exists())
+        self.assertEqual(stored.count(), 10)
+        self.assertEqual(set(stored.values_list("source", flat=True)), {"fake"})
+        self.assertEqual(
+            stored.order_by("timestamp").first().close, Decimal("105.0000000000")
+        )
+
+    def test_refresh_keeps_generated_bars_when_provider_returns_no_history(self):
+        self._generated_bars(count=1)
+        adapter = FakeAdapter(records=[])
+
+        summary = live.refresh_recent_candles(
+            self.btc, "1h", now=NOW, min_interval=0, adapters=[adapter]
+        )
+
+        self.assertEqual(summary["status"], "error")
+        self.assertFalse(summary["refreshed"])
+        stored = Candle.objects.get(instrument=self.btc, timeframe="1h")
+        self.assertEqual(stored.source, "seed")
+        self.assertEqual(stored.close, Decimal("1.1500000000"))
+
+    def test_fetch_history_with_replace_keeps_rows_when_provider_returns_nothing(self):
+        self._generated_bars(count=1)
+
+        result = live.fetch_candle_history(
+            self.btc,
+            "1h",
+            bars=5,
+            now=NOW,
+            adapters=[FakeAdapter(records=[])],
+            replace=True,
+        )
+
+        self.assertEqual(result.inserted, 0)
+        self.assertEqual(
+            Candle.objects.filter(instrument=self.btc, timeframe="1h").count(), 1
+        )
+
 
 class CandleRefreshEndpointTests(TestCase):
     def setUp(self):

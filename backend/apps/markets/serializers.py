@@ -1,9 +1,27 @@
 from rest_framework import serializers
 
+from .adapters.registry import providers_for
 from .models import Candle, CorporateAction, Instrument
 
 
 class InstrumentSerializer(serializers.ModelSerializer):
+    available_timeframes = serializers.SerializerMethodField()
+
+    def get_available_timeframes(self, obj) -> list[str]:
+        """Timeframes a market data provider can actually serve for this instrument.
+
+        Equities, for example, are daily-only through the Yahoo and Stooq
+        adapters, while crypto pairs support every intraday timeframe. The
+        chart uses this list so it never asks for candles nobody can supply.
+        """
+        return [
+            timeframe
+            for timeframe in Candle.Timeframe.values
+            if providers_for(
+                market=obj.market, timeframe=timeframe, exchange=obj.exchange
+            )
+        ]
+
     class Meta:
         model = Instrument
         fields = [
@@ -19,6 +37,7 @@ class InstrumentSerializer(serializers.ModelSerializer):
             "contract_size",
             "timezone",
             "is_active",
+            "available_timeframes",
             "metadata",
             "created_at",
             "updated_at",

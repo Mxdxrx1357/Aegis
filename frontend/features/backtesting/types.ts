@@ -7,6 +7,8 @@ export type Instrument = {
   base_currency: string;
   quote_currency: string;
   is_active: boolean;
+  /** Timeframes a market data provider can serve; empty when none can. */
+  available_timeframes?: string[];
 };
 
 export type CorporateAction = {

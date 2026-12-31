@@ -30,6 +30,7 @@ from .ingestion import (
     ingest_candles,
 )
 from .models import Candle, Instrument
+from .provenance import SEED_SOURCE
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,10 @@ REFRESH_MIN_INTERVAL_SECONDS = 10
 # How many closed bars behind the current one a refresh looks at, so a missed
 # poll or a restarted worker is caught up on the next request.
 REFRESH_LOOKBACK_BARS = 4
+# How many bars of provider history are fetched when a generated demo series
+# is replaced by real candles.
+GENERATED_UPGRADE_BARS = 240
+GENERATED_UPGRADE_DAILY_BARS = 180
 
 
 def _primary_provider_name(instrument: Instrument) -> str:
@@ -115,8 +120,43 @@ def refresh_recent_candles(
 
     current_open = floor_to_timeframe(now, timeframe)
     start = current_open - timedelta(seconds=seconds * REFRESH_LOOKBACK_BARS)
+    # Generated demo bars and provider bars do not share a price level, so
+    # appending one to the other looks like a huge price jump at the seam (and
+    # blocks paper fills). A refresh replaces a generated series with real
+    # provider history instead of extending it.
+    generated = Candle.objects.filter(
+        instrument=instrument, timeframe=timeframe, source=SEED_SOURCE
+    ).exists()
+    upgrade_bars = (
+        GENERATED_UPGRADE_DAILY_BARS
+        if timeframe == Candle.Timeframe.D1
+        else GENERATED_UPGRADE_BARS
+    )
     errors: list[str] = []
     for adapter in _build_adapters(instrument, timeframe, adapters):
+        if generated:
+            try:
+                history = fetch_candle_history(
+                    instrument,
+                    timeframe,
+                    bars=upgrade_bars,
+                    now=now,
+                    adapters=[adapter],
+                    replace=True,
+                )
+            except Exception as exc:  # provider errors, network errors, bad payloads
+                errors.append(str(exc))
+                continue
+            if history.accepted == 0:
+                errors.append(f"{adapter_source(adapter)} returned no history.")
+                continue
+            return _summary(
+                "refreshed",
+                provider=adapter_source(adapter),
+                inserted=history.inserted,
+                updated=history.updated,
+                revised=history.revised,
+            )
         try:
             records = adapter.fetch_candles(
                 instrument=instrument,
@@ -162,7 +202,8 @@ def fetch_candle_history(
 
     With ``replace=True`` the stored candles of that series that are not part
     of the fetched window are deleted in the same transaction, so the series
-    becomes exactly the provider history. Raises ``ValueError`` when no provider supports the instrument and
+    becomes exactly the provider history. Nothing is deleted when the provider
+    returns no bars. Raises ``ValueError`` when no provider supports the instrument and
     timeframe, and ``MarketDataProviderError`` (or another provider error)
     when every candidate provider fails. Returns the ingestion result.
     """
@@ -202,9 +243,10 @@ def fetch_candle_history(
                 source=adapter_source(adapter),
             )
         with transaction.atomic():
-            Candle.objects.filter(instrument=instrument, timeframe=timeframe).exclude(
-                timestamp__in=[record.timestamp for record in closed]
-            ).delete()
+            if closed:
+                Candle.objects.filter(
+                    instrument=instrument, timeframe=timeframe
+                ).exclude(timestamp__in=[record.timestamp for record in closed]).delete()
             return ingest_candles(
                 instrument=instrument,
                 timeframe=timeframe,
